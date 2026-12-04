@@ -196,7 +196,7 @@ impl Icon {
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_tooltip("Hermes")
+            .with_tooltip(hermes_client_core::profile::PROFILE.title)
             .with_icon(tray_icon(false)?)
             .build()
             .map_err(|e| e.to_string())?;
@@ -226,10 +226,11 @@ impl Icon {
             }
             Err(err) => tracing::warn!("tray icon: {err}"),
         }
+        let app = hermes_client_core::profile::PROFILE.title;
         let tooltip = if badge {
-            "Hermes · unread mentions or messages"
+            format!("{app} · unread mentions or messages")
         } else {
-            "Hermes"
+            app.to_owned()
         };
         let _ = self.icon.set_tooltip(Some(tooltip));
     }

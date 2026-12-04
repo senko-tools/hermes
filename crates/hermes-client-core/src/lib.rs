@@ -23,6 +23,7 @@ pub mod net;
 pub mod notify;
 pub mod os_open;
 pub mod picture;
+pub mod profile;
 pub mod read_marks;
 pub mod remote_file;
 pub mod rest;

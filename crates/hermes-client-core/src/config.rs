@@ -25,8 +25,11 @@ pub struct ConfigPaths {
 }
 
 impl ConfigPaths {
-    /// Portable mode if `config.toml` exists next to the executable, otherwise
-    /// `%APPDATA%\Hermes`, `~/.config/hermes` or `~/Library/Application Support/Hermes`.
+    /// Portable mode if `config.toml` exists next to the executable, otherwise this build's
+    /// profile folder ([`crate::profile`]): `%APPDATA%\Hermes`, `~/.config/hermes` or
+    /// `~/Library/Application Support/Hermes` for the official build, "Hermes Dev" (or
+    /// `hermes-dev`) for local ones. A local profile's first start copies the official one's
+    /// settings.
     pub fn detect() -> Option<Self> {
         if let Some(exe_dir) = std::env::current_exe()
             .ok()
@@ -39,13 +42,14 @@ impl ConfigPaths {
             });
         }
         let base = directories::BaseDirs::new()?;
-        let name = if cfg!(any(windows, target_os = "macos")) {
-            "Hermes"
-        } else {
-            "hermes"
-        };
+        let profile = crate::profile::PROFILE;
+        let dir = base.config_dir().join(profile.folder());
+        if !profile.is_default() {
+            let default = base.config_dir().join(crate::profile::DEFAULT.folder());
+            crate::profile::seed(&default, &dir);
+        }
         Some(ConfigPaths {
-            dir: base.config_dir().join(name),
+            dir,
             portable: false,
         })
     }
@@ -91,10 +95,11 @@ impl ConfigPaths {
     #[cfg(target_os = "linux")]
     fn linux_state_logs(&self) -> Option<PathBuf> {
         let base = directories::BaseDirs::new()?;
-        if self.portable || self.dir != base.config_dir().join("hermes") {
+        let folder = crate::profile::PROFILE.folder();
+        if self.portable || self.dir != base.config_dir().join(folder) {
             return None;
         }
-        Some(base.state_dir()?.join("hermes").join("logs"))
+        Some(base.state_dir()?.join(folder).join("logs"))
     }
 
     /// Moves the logs of older versions (in the config directory) to `logs()` once.

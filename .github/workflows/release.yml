@@ -44,6 +44,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   SQLX_OFFLINE: "true"
+  # Official builds use the default profile (settings folder "Hermes", credential service
+  # "hermes"); local builds are "Hermes Dev" and "Hermes Dev Debug" (#68).
+  HERMES_OFFICIAL: "1"
   IMAGE: ghcr.io/senko-tools/hermes-server
 
 jobs:

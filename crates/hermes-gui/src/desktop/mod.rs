@@ -84,13 +84,15 @@ pub fn set_start_on_login(on: bool) -> Result<(), String> {
     use std::os::windows::process::CommandExt as _;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    // One entry per build profile, so a test build never replaces the installed one's (#68).
+    let name = hermes_client_core::profile::PROFILE.title;
     let mut command = std::process::Command::new("reg");
     if on {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        command.args(["add", KEY, "/v", "Hermes", "/t", "REG_SZ", "/f", "/d"]);
+        command.args(["add", KEY, "/v", name, "/t", "REG_SZ", "/f", "/d"]);
         command.arg(format!("\"{}\"", exe.display()));
     } else {
-        command.args(["delete", KEY, "/v", "Hermes", "/f"]);
+        command.args(["delete", KEY, "/v", name, "/f"]);
     }
     let status = command
         .stdin(std::process::Stdio::null())

@@ -7,8 +7,9 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::config::{WriteOptions, write_atomic_with};
 
-/// Keyring service name; the account is `<username>@<instance id>`.
-const SERVICE: &str = "hermes";
+/// Keyring service name, one per build profile (`hermes` for the official build); the account
+/// is `<username>@<instance id>`.
+const SERVICE: &str = crate::profile::PROFILE.service;
 
 #[derive(Debug)]
 pub enum TokenStore {

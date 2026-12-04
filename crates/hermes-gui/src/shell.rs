@@ -1325,10 +1325,12 @@ impl Shell {
                     .unwrap_or_default(),
             }
         };
+        // "Hermes Dev" for local builds, so their windows are told apart (#68).
+        let app = hermes_client_core::profile::PROFILE.title;
         if place.is_empty() {
-            "Hermes".to_owned()
+            app.to_owned()
         } else {
-            format!("{place} - Hermes")
+            format!("{place} - {app}")
         }
     }
 
