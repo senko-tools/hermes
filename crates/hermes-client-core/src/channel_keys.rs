@@ -278,6 +278,10 @@ fn locked(err: impl std::fmt::Display) -> CoreError {
     CoreError::Encryption(format!("Could not encrypt: {err}"))
 }
 
+/// Why a send fails when this device lacks the channel's current key. A message that failed
+/// with it offers "Start a new key" to those allowed (#95).
+pub const KEYS_NOT_SHARED: &str = "This channel's keys have not been shared with this device yet";
+
 impl Core {
     /// Whether what is written in this channel is encrypted.
     pub fn channel_is_encrypted(&self, inst: &str, channel: Id) -> bool {
@@ -420,11 +424,14 @@ impl Core {
         let mut users: Vec<Id> = match state.policy.handover {
             KeyHandover::Automatic => members.users,
             // Nobody gets a key without having been approved: only those who hold it stay.
-            KeyHandover::Approved => members
-                .users
-                .into_iter()
-                .filter(|user| members.holders.contains(user))
-                .collect(),
+            KeyHandover::Approved => {
+                let holders: HashSet<Id> = members.holders.into_iter().collect();
+                members
+                    .users
+                    .into_iter()
+                    .filter(|user| holders.contains(user))
+                    .collect()
+            }
         };
         if !users.contains(&keys.me) {
             users.push(keys.me);
@@ -433,43 +440,43 @@ impl Core {
             .await?;
         let epoch = state.current + 1;
         let key = e2ee::new_channel_key();
-        let mut sealed = Vec::new();
-        {
+        // The devices are copied out first: sealing for a big channel takes a while, and the
+        // directory is needed elsewhere meanwhile.
+        let mut devices: Vec<_> = {
             let directory = keys
                 .directory
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            for user in users {
-                for device in directory.live_devices(user) {
-                    sealed.push(
-                        e2ee::seal_channel_key(
-                            &keys.identity,
-                            keys.me,
-                            channel,
-                            epoch,
-                            &key,
-                            user,
-                            &device,
-                        )
-                        .map_err(locked)?,
-                    );
-                }
-            }
-            if !sealed.iter().any(|k| k.device == keys.identity.device_id()) {
-                let device = keys.identity.public(keys.me);
-                sealed.push(
-                    e2ee::seal_channel_key(
-                        &keys.identity,
-                        keys.me,
-                        channel,
-                        epoch,
-                        &key,
-                        keys.me,
-                        &device,
-                    )
-                    .map_err(locked)?,
-                );
-            }
+            users
+                .iter()
+                .flat_map(|&user| {
+                    directory
+                        .live_devices(user)
+                        .into_iter()
+                        .map(move |d| (user, d))
+                })
+                .collect()
+        };
+        if !devices
+            .iter()
+            .any(|(_, d)| d.device_id == keys.identity.device_id())
+        {
+            devices.push((keys.me, keys.identity.public(keys.me)));
+        }
+        let mut sealed = Vec::with_capacity(devices.len());
+        for (user, device) in devices {
+            sealed.push(
+                e2ee::seal_channel_key(
+                    &keys.identity,
+                    keys.me,
+                    channel,
+                    epoch,
+                    &key,
+                    user,
+                    &device,
+                )
+                .map_err(locked)?,
+            );
         }
         let rest_of_keys = sealed.split_off(sealed.len().min(MAX_CHANNEL_KEYS));
         keys.ring
@@ -547,9 +554,7 @@ impl Core {
             Some(key) => Ok((state.current, key)),
             None => {
                 self.request_keys(inst, keys, channel).await;
-                Err(CoreError::Encryption(
-                    "This channel's keys have not been shared with this device yet".into(),
-                ))
+                Err(CoreError::Encryption(KEYS_NOT_SHARED.into()))
             }
         }
     }
@@ -698,6 +703,10 @@ impl Core {
             .epochs(channel)
             .is_empty()
         {
+            // Said in the log, so a request that waits forever shows why (#95).
+            tracing::debug!(
+                "a device asks for keys of channel {channel}, but this device holds none of them"
+            );
             return Ok(());
         }
         if check {
@@ -739,6 +748,18 @@ impl Core {
     ) -> Result<()> {
         let channel = request.channel_id;
         if !state.policy.new_members_read_history {
+            // A new key needs Send Messages or Manage Server; without them the server refuses
+            // it, so someone else who has them answers instead.
+            let may_start = self.store().instance(inst).is_some_and(|s| {
+                view::can(s, channel, Permissions::SEND_MESSAGES)
+                    || view::can_restart_channel_key(s, channel)
+            });
+            if !may_start {
+                tracing::debug!(
+                    "a device asks for keys of channel {channel}; I may not start a new one"
+                );
+                return Ok(());
+            }
             return self.start_epoch(inst, keys, channel, state).await;
         }
         self.fetch_devices(inst, keys, &[request.user_id], 0)
@@ -780,6 +801,26 @@ impl Core {
                 .deliver_channel_keys(channel, chunk.to_vec())
                 .await?;
         }
+        Ok(())
+    }
+
+    /// Starts a new key for a channel whose current one no online device holds (#95): everyone
+    /// can write again; messages under the old key stay unreadable on devices that never had it.
+    /// Only for the server's owner and those with Manage Server.
+    pub async fn restart_channel_key(&self, inst: &str, channel: Id) -> Result<()> {
+        let allowed = self
+            .store()
+            .instance(inst)
+            .is_some_and(|s| view::can_restart_channel_key(s, channel));
+        if !allowed {
+            return Err(CoreError::Refused(
+                "Only the owner or someone with Manage Server can start a new key".into(),
+            ));
+        }
+        let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
+        let state = self.channel_state(inst, &keys, channel, 0).await?;
+        self.start_epoch(inst, &keys, channel, state).await?;
+        self.changed(inst, [Changed::Channel(channel)]);
         Ok(())
     }
 

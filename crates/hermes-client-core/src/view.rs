@@ -500,6 +500,14 @@ pub fn can_in_space(store: &InstanceStore, space: Id, perm: Permissions) -> bool
     store.permissions(space, None).contains(perm)
 }
 
+/// Whether I may start a new key for an encrypted channel (#95), for when no device online
+/// holds the current one: the server's owner or someone with Manage Server.
+pub fn can_restart_channel_key(store: &InstanceStore, channel: Id) -> bool {
+    store
+        .space_of(channel)
+        .is_some_and(|space| can_in_space(store, space, Permissions::MANAGE_SPACE))
+}
+
 /// Whether I may edit, delete or assign `role`: `MANAGE_ROLES` and a higher role (the owner
 /// always may). `@everyone` can be edited but never assigned or deleted.
 pub fn can_manage_role(store: &InstanceStore, space: Id, role: Id) -> bool {
@@ -916,6 +924,18 @@ pub fn human_size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_the_owner_or_manage_server_restarts_a_channel_key() {
+        let mut s = crate::testing::fixtures::store();
+        assert!(can_restart_channel_key(&s, Id(11)), "the owner may");
+        assert!(!can_restart_channel_key(&s, Id(20)), "a DM has no server");
+        s.spaces.get_mut(&Id(10)).unwrap().space.owner_id = Id(3);
+        assert!(
+            !can_restart_channel_key(&s, Id(11)),
+            "@everyone has no Manage Server"
+        );
+    }
 
     #[test]
     fn a_channel_lists_only_who_can_see_it() {

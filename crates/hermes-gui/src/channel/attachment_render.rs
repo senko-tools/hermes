@@ -257,6 +257,20 @@ impl Shell {
                 .child(note);
             if let PendingState::Failed(reason) = &pending.state {
                 let (retry_inst, discard_inst) = (inst.clone(), inst.clone());
+                // No device online holds the key: those allowed can start a new one (#95).
+                let restart = (reason.contains(hermes_client_core::channel_keys::KEYS_NOT_SHARED)
+                    && hermes_client_core::view::can_restart_channel_key(s, channel))
+                .then(|| {
+                    let target = Target::Channel(inst.clone(), channel);
+                    Button::new(("pending-new-key", local_id as usize))
+                        .cursor_pointer()
+                        .small()
+                        .label("Start a new key")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.confirm = Some((target.clone(), Action::RestartChannelKey));
+                            cx.notify();
+                        }))
+                });
                 line = line
                     .child(
                         div()
@@ -285,7 +299,8 @@ impl Shell {
                             .on_click(cx.listener(move |this, _, _, _| {
                                 this.core.discard_message(&discard_inst, channel, local_id);
                             })),
-                    );
+                    )
+                    .children(restart);
             }
             body = body.child(line);
         }

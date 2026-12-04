@@ -235,6 +235,15 @@ impl Shell {
                     cx,
                 );
             }
+            (Target::Channel(inst, channel), Action::RestartChannelKey) => {
+                let core = self.core.clone();
+                self.run_status(cx, async move {
+                    core.restart_channel_key(&inst, channel)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok("A new key was started: everyone can write again".to_owned())
+                });
+            }
             (Target::Channel(inst, channel), Action::AcceptRequest) => {
                 self.call_status(
                     &inst,

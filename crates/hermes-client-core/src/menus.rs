@@ -95,6 +95,8 @@ pub enum Action {
     JoinVoice,
     EditChannel,
     ChannelPermissions,
+    /// A new key for an encrypted channel nobody online can hand the current one over in (#95).
+    RestartChannelKey,
     CopyChannelId,
     DeleteChannel,
     RenameGroup,
@@ -211,6 +213,7 @@ impl Action {
             Action::JoinVoice => "Join voice",
             Action::EditChannel => "Edit channel…",
             Action::ChannelPermissions => "Permissions…",
+            Action::RestartChannelKey => "Start a new key",
             Action::CopyChannelId => "Copy channel ID",
             Action::DeleteChannel => "Delete channel",
             Action::RenameGroup => "Rename group…",
@@ -379,6 +382,7 @@ impl Action {
                 | Action::DeleteRole
                 | Action::RevokeInvite
                 | Action::TransferOwnership
+                | Action::RestartChannelKey
         )
     }
 }
@@ -593,6 +597,12 @@ pub fn entries_with(
                     out.push(None);
                     if extra.developer {
                         push(&mut out, [Action::CopyChannelId]);
+                    }
+                    if c.kind == ChannelKind::Text
+                        && s.channel_encrypted(*channel)
+                        && view::can_restart_channel_key(s, *channel)
+                    {
+                        push(&mut out, [Action::RestartChannelKey]);
                     }
                     if manage {
                         push(&mut out, [Action::DeleteChannel]);

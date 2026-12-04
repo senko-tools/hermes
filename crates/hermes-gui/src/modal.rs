@@ -462,6 +462,10 @@ impl Shell {
                     .map(|c| hermes_client_core::view::dm_name(s, c)))
                     .unwrap_or_else(|| "this group".into())
             ),
+            (Target::Channel(..), Action::RestartChannelKey) => {
+                "Everyone in the channel can write again. Messages written with the old key stay                  unreadable on devices that never had it; devices that hold it still read them."
+                    .into()
+            }
             (Target::Channel(_, channel), _) => format!(
                 "{} and its messages are deleted for everyone. This cannot be undone.",
                 s.and_then(|s| s

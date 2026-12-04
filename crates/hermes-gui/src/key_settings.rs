@@ -5,6 +5,7 @@
 use crate::ui::ButtonKind;
 use std::collections::HashMap;
 
+use crate::menu_entries::{Action, Target};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, div};
 use hermes_client_core::InstanceId;
@@ -322,6 +323,43 @@ impl Shell {
             },
             rows,
         ));
+
+        // For a channel whose key only a device that is gone for good held (#95).
+        let restartable: Vec<&(Id, String)> = channels
+            .iter()
+            .filter(|(channel, _)| {
+                s.channel_encrypted(*channel) && view::can_restart_channel_key(s, *channel)
+            })
+            .collect();
+        if !restartable.is_empty() {
+            let rows = restartable
+                .into_iter()
+                .map(|(channel, name)| {
+                    let target = Target::Channel(inst.clone(), *channel);
+                    setting_fit(
+                        &format!("#{name}"),
+                        "",
+                        crate::ui::button(
+                            self,
+                            format!("key-restart-{channel}"),
+                            "Start a new key",
+                            ButtonKind::Secondary,
+                            true,
+                            move |this, _, cx| {
+                                this.confirm = Some((target.clone(), Action::RestartChannelKey));
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
+                })
+                .collect();
+            groups.push(section(
+                "Start a new key",
+                "When nobody online holds a channel's key (for example, the only device that had                  it is gone), sending there fails. A new key lets everyone write again.",
+                rows,
+            ));
+        }
         page_body("Encryption", Some(intro), groups)
     }
 
