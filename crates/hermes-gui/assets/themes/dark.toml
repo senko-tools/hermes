@@ -32,8 +32,8 @@ background_hover = "#383541"
 text = "#ece7e0"
 
 [buttons.danger]
-background = "#d65c66"
-background_hover = "#e3727b"
+background = "#bb414c"
+background_hover = "#ca4b56"
 text = "#ffffff"
 
 [sidebar]

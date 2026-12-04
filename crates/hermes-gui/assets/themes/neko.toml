@@ -14,7 +14,7 @@ primary = "#f2ecee"           # --neko-text
 secondary = "#c5bcbf"         # --neko-text-subtle
 tertiary = "#817578"          # --neko-text-faint
 success = "#6aa694"           # --neko-positive
-error = "#ba465b"             # --neko-negative
+error = "#cf5d72"             # --neko-negative
 warning = "#e0b06b"           # --neko-warning
 info = "#e2b2be"              # --neko-link
 link = "#e2b2be"              # --neko-link
@@ -33,7 +33,7 @@ text = "#f2ecee"
 
 [buttons.danger]
 background = "#ba465b"        # --neko-negative
-background_hover = "#cc5a6e"
+background_hover = "#ab3f53"
 text = "#fbf8f9"              # --neko-text-strong
 
 [sidebar]

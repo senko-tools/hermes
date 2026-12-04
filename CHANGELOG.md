@@ -41,6 +41,7 @@ How to write it:
 - Two-factor codes work only once, and setting up two-factor login on two devices at once activates only the code you checked
 
 ### Fixed
+- Text and buttons in the built-in themes meet the WCAG AA contrast guideline: darker red buttons in Dark, a deeper gold accent, green and amber in Light, a lighter error red in Neko
 - Members who may not start a channel key no longer get an error while answering another device's key request
 
 ## 1.4.4

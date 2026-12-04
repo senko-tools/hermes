@@ -1087,6 +1087,80 @@ mod tests {
         }
     }
 
+    /// WCAG contrast of `fg` over `bg` (a see-through `fg` is laid over `bg` first).
+    fn contrast(fg: Rgba, bg: Rgba) -> f32 {
+        let over = |f: f32, b: f32| f * fg.a + b * (1. - fg.a);
+        let fg = Rgba {
+            r: over(fg.r, bg.r),
+            g: over(fg.g, bg.g),
+            b: over(fg.b, bg.b),
+            a: 1.,
+        };
+        let luminance = |c: Rgba| {
+            let lin = |v: f32| {
+                if v <= 0.039_28 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+        };
+        let (a, b) = (luminance(fg), luminance(bg));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Every built-in theme meets WCAG AA (#32): 4.5:1 for text, 3:1 for hints, the accent and
+    /// other parts of the interface.
+    #[test]
+    fn builtins_are_readable() {
+        const TEXT: f32 = 4.5;
+        const UI: f32 = 3.0;
+        let mut failed = Vec::new();
+        for (name, _) in BUILTIN {
+            let t = Theme::builtin(name).unwrap();
+            let (bg, sidebar) = (t.general.background.0, t.sidebar.background.0);
+            let mut pairs = vec![(
+                "accent on background",
+                t.buttons.primary.background.0,
+                bg,
+                UI,
+            )];
+            // On the content area and on the sidebar.
+            for on in [bg, sidebar] {
+                pairs.extend([
+                    ("primary text", t.text.primary.0, on, TEXT),
+                    ("secondary text", t.text.secondary.0, on, TEXT),
+                    ("tertiary text", t.text.tertiary.0, on, UI),
+                ]);
+            }
+            for (what, color) in [
+                ("link", &t.text.link),
+                ("error", &t.text.error),
+                ("success", &t.text.success),
+                ("warning", &t.text.warning),
+                ("info", &t.text.info),
+            ] {
+                pairs.push((what, color.0, bg, TEXT));
+            }
+            for (what, button) in [
+                ("primary button", &t.buttons.primary),
+                ("secondary button", &t.buttons.secondary),
+                ("danger button", &t.buttons.danger),
+            ] {
+                pairs.push((what, button.text.0, button.background.0, TEXT));
+                pairs.push((what, button.text.0, button.background_hover.0, TEXT));
+            }
+            for (what, fg, on, need) in pairs {
+                let got = contrast(fg, on);
+                if got < need {
+                    failed.push(format!("{name}: {what} {got:.2} < {need}"));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
     #[test]
     fn hex_colors() {
         assert_eq!(parse_hex("#ff8000"), Some(gpui_kit::rgb(0xff8000)));
