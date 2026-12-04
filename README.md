@@ -234,6 +234,15 @@ Requires Rust 1.99 or newer.
 cargo build --workspace
 ```
 
+On Linux, the desktop client also needs a C compiler, NASM and some system libraries. On Debian,
+Ubuntu, Fedora or Arch (and systems based on them), one script installs them and says what else is
+missing (Rust itself comes from [rustup](https://rustup.rs)):
+
+```bash
+bash crates/hermes-gui/linux/build-deps.sh
+cargo build --release -p hermes-gui
+```
+
 Checks that must pass before a change is merged (CI runs them on Linux and Windows):
 
 ```bash

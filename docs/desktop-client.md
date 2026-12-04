@@ -292,6 +292,12 @@ Built on Ubuntu 22.04 (glibc 2.35), like the release. What differs from Windows,
 ## Building
 Full workspace builds can run Windows out of memory (os error 1455): use `-j 4`.
 
+Linux: `linux/build-deps.sh` installs the packages on Debian, Ubuntu, Fedora and Arch (apt, dnf,
+pacman), fetches newer PipeWire headers where the system's are older than 1.0, and checks Rust's
+version. `build.rs` fails early with one list of what is missing (CMake, pkg-config modules), and
+warns when NASM is missing, since OpenH264 then quietly builds without its assembly. Keep the
+script's lists, the check's modules and the CI package lists in step.
+
 ## Not yet checked by ear or by a person
 Real mic and speaker quality in a call, push-to-talk and the global mute key, the tray's menu, toasts and the taskbar
 flash, real keyboard modifiers (Ctrl+K, Shift+Enter; the test helper can only send plain keys), file dialogs,
