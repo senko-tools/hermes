@@ -119,4 +119,8 @@ sidebar and `Ctrl+U` hides the member list.
 - *Reconnect* and *Go offline* are in the menu of each account (instance).
 - *Settings → Diagnostics* explains what works and what doesn't.
 - Logs are in the `logs` folder of your config folder (*About → Logs*). A crash leaves a
-  `crash-….log` there. Attach it to a bug report.
+  `crash-….log` there, with the last lines of the log; the next start offers it once (*Open
+  report*, *Copy*). Attach it to a bug report.
+- Not every crash leaves a report: when Hermes is ended from outside or aborts (a stack
+  overflow, running out of memory, a crash inside a graphics or sound driver), the log just stops.
+  A hang leaves a `freeze-….log` instead.

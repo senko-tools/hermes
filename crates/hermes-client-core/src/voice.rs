@@ -181,7 +181,8 @@ impl DeviceIssue {
             DeviceProblem::Blocked => format!("The system keeps Hermes from the {what}."),
             DeviceProblem::InUse => format!("Another app is using the {what}."),
             DeviceProblem::Missing if cfg!(target_os = "linux") => format!(
-                "No {what} was found. Plugged in? In a Flatpak, Hermes also needs access to                  audio."
+                "No {what} was found. Plugged in? In a Flatpak, Hermes also needs access to \
+                 audio."
             ),
             DeviceProblem::Missing => format!("No {what} was found. Is it plugged in?"),
             DeviceProblem::Other => format!("The {what} cannot be opened: {}", self.message),

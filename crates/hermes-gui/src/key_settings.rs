@@ -356,7 +356,8 @@ impl Shell {
                 .collect();
             groups.push(section(
                 "Start a new key",
-                "When nobody online holds a channel's key (for example, the only device that had                  it is gone), sending there fails. A new key lets everyone write again.",
+                "When nobody online holds a channel's key (for example, the only device that had \
+                 it is gone), sending there fails. A new key lets everyone write again.",
                 rows,
             ));
         }

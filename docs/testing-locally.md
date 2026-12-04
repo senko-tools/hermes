@@ -101,7 +101,10 @@ self-signed; the fingerprint in the link is trusted automatically.
 To turn up the clients' logging, set `HERMES_LOG` before starting them, for example
 `$env:HERMES_LOG = "info,hermes_gui::screen=debug"`. The running client logs to
 `<config dir>\logs\latest.log` (the TUI to `latest-tui.log`); earlier runs and days are in
-`<config dir>\logs\logs_old\`, crash reports in `<config dir>\logs\crash-*.log`.
+`<config dir>\logs\logs_old\`, crash reports in `<config dir>\logs\crash-*.log`. A debug build
+started with `HERMES_CRASH_TEST=1` crashes on purpose once its window is open, to try the report
+that the next start offers. Each build has its own config folder: `Hermes Dev Debug` for a debug
+build, `Hermes Dev` for a local release build, `Hermes` for an official one.
 
 ## 7. Test a screen share
 

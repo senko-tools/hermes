@@ -298,6 +298,8 @@ pub struct Shell {
     pub updater: Option<crate::updater_window::Updater>,
     /// "Not now" on the newer-server banner, for this run.
     pub newer_server_dismissed: bool,
+    /// A crash report from last time, offered until dismissed (`crash_notice`).
+    pub crash_report: Option<std::path::PathBuf>,
     pub new_dm: Option<NewDm>,
     /// The full-size image viewer.
     pub viewer: Option<Viewer>,
@@ -542,6 +544,7 @@ impl Shell {
             time_codes_open: false,
             space_info: None,
             newer_server_dismissed: false,
+            crash_report: None,
             updater: None,
             new_dm: None,
             viewer: None,
@@ -626,6 +629,7 @@ impl Shell {
         this.start_theme_watcher(cx);
         this.start_idle_watch(cx);
         this.check_for_update(cx);
+        this.offer_crash_report(cx);
         if let Some(warning) = key_warnings.into_iter().next() {
             this.warn(warning, cx);
         }
@@ -643,6 +647,7 @@ impl Shell {
             elapsed_ms = this.launched.elapsed().as_millis(),
             "window opened"
         );
+        this.crash_test();
         if let Some(warning) = warning {
             this.show_status(format!("config: {warning}"), Level::Warning, cx);
         }
@@ -1528,6 +1533,7 @@ impl Shell {
             notices.extend(self.connection_notice(inst, cx));
         }
         notices.extend(self.status_notice(cx));
+        notices.extend(self.crash_notice(cx));
         notices.extend(
             self.update_notice(cx)
                 .or_else(|| self.newer_server_notice(cx)),
@@ -1736,7 +1742,8 @@ impl Shell {
             Notice::new(
                 "newer-server",
                 Severity::Info,
-                "A server you use is newer than this Hermes: some things won't show until you                 update.",
+                "A server you use is newer than this Hermes: some things won't show until you \
+                 update.",
             )
             .button(
                 Button::new("newer-server-check")
@@ -1745,16 +1752,10 @@ impl Shell {
                     .on_click(cx.listener(|this, _, _, cx| this.check_for_update_now(cx))),
             )
             .dismiss(
-                crate::ui::tip_button(
-                    self,
-                    "newer-server-dismiss",
-                    assets::CLOSE,
-                    "Not now",
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_later("newer-server", |s| s.newer_server_dismissed = true, cx);
-                })),
+                crate::ui::tip_button(self, "newer-server-dismiss", assets::CLOSE, "Not now", cx)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_later("newer-server", |s| s.newer_server_dismissed = true, cx);
+                    })),
             )
             .leaving(crate::modal::closing("newer-server")),
         )

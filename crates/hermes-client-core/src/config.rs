@@ -341,6 +341,8 @@ pub struct General {
     /// How long the pointer rests on a settings description too long for its line before it
     /// starts scrolling, in milliseconds; 0 starts it at once.
     pub hint_scroll_delay_ms: u32,
+    /// The crash report offered last on start (its file name), so each is offered once (#37).
+    pub crash_offered: String,
 }
 
 impl General {
@@ -378,6 +380,7 @@ impl Default for General {
             sign_ins_in_folder: false,
             log_days: crate::logs::DEFAULT_LOG_DAYS,
             hint_scroll_delay_ms: 500,
+            crash_offered: String::new(),
         }
     }
 }

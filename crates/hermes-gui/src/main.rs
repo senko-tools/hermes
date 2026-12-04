@@ -34,6 +34,7 @@ mod media;
 mod members;
 mod menu;
 use hermes_client_core::menus as menu_entries;
+mod crash_notice;
 mod modal;
 mod new_dm;
 mod notice;
