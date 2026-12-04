@@ -1577,10 +1577,16 @@ impl Core {
             .collect()
     }
 
-    /// Opens a channel: loads the latest page if nothing is loaded yet.
+    /// Opens a channel: loads the latest page if nothing is loaded yet. A voice channel has no
+    /// messages to load.
     pub async fn open_channel(&self, inst: &str, channel: Id) -> Result<()> {
         let loaded = self
             .with_store(inst, |s| {
+                if s.channel(channel)
+                    .is_some_and(|c| !crate::view::has_chat(c.kind))
+                {
+                    return true;
+                }
                 let w = s.window_mut(channel);
                 w.last_viewed = now_ms();
                 w.loaded
@@ -2126,6 +2132,11 @@ impl Core {
         };
         let already = self
             .with_store(inst, |s| {
+                if s.channel(channel)
+                    .is_some_and(|c| !crate::view::has_chat(c.kind))
+                {
+                    return true;
+                }
                 let read = s.read_states.get(&channel);
                 if read.is_some_and(|r| r.last_read_id >= message && r.mention_count == 0) {
                     return true;

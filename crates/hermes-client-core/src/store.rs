@@ -18,14 +18,6 @@ use hermes_proto::permissions::{self, Permissions};
 /// Messages kept per channel window.
 pub const WINDOW_MAX: usize = 500;
 
-/// Channels whose messages are read, and so can be unread: text channels and DMs. A voice
-/// channel never shows as unread (#86).
-fn reads_messages(kind: ChannelKind) -> bool {
-    matches!(
-        kind,
-        ChannelKind::Text | ChannelKind::Dm | ChannelKind::GroupDm
-    )
-}
 /// Messages per history page, and what an idle window is trimmed to.
 pub const PAGE: u32 = 50;
 /// How long a typing indicator stays without a new `typing_start`.
@@ -522,7 +514,7 @@ impl InstanceStore {
         let Some(c) = self.channel(channel) else {
             return false;
         };
-        let Some(last) = c.last_message_id.filter(|_| reads_messages(c.kind)) else {
+        let Some(last) = c.last_message_id.filter(|_| crate::view::has_chat(c.kind)) else {
             return false;
         };
         // My own newest message (sent from another device) is read here too.
@@ -579,7 +571,7 @@ impl InstanceStore {
     pub fn mention_count(&self, channel: Id) -> u32 {
         if self
             .channel(channel)
-            .is_some_and(|c| !reads_messages(c.kind))
+            .is_some_and(|c| !crate::view::has_chat(c.kind))
         {
             return 0;
         }

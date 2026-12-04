@@ -92,6 +92,10 @@ pub fn check_with(
         || message.lock == MessageLock::Unsealed
         // A message request notified once, when it arrived.
         || store.channel(message.channel_id).is_some_and(|c| c.request)
+        // Voice channels have no text chat; anything there is left from older servers.
+        || store
+            .channel(message.channel_id)
+            .is_some_and(|c| !crate::view::has_chat(c.kind))
     {
         return None;
     }

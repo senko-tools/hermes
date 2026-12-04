@@ -481,6 +481,15 @@ pub fn is_grouped(prev: &Message, message: &Message, minutes: u32) -> bool {
         && message.created_at().saturating_sub(prev.created_at()) <= u64::from(minutes) * 60_000
 }
 
+/// Channels that hold messages: text channels and DMs. Voice channels have no text chat (#85),
+/// so they are never unread (#86), load no history and take no read marks.
+pub fn has_chat(kind: ChannelKind) -> bool {
+    matches!(
+        kind,
+        ChannelKind::Text | ChannelKind::Dm | ChannelKind::GroupDm
+    )
+}
+
 /// Whether I may do `perm` in a channel (for greying out actions).
 pub fn can(store: &InstanceStore, channel: Id, perm: Permissions) -> bool {
     store.channel_permissions(channel).contains(perm)

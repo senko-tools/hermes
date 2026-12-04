@@ -2196,9 +2196,11 @@ impl Shell {
                 let entries: Vec<_> = CATALOG
                     .iter()
                     .filter(|i| i.group == permission_group && i.channel)
-                    // Text channels do not use voice bits.
-                    .filter(|i| {
-                        channel.kind != ChannelKind::Text || i.group != PermissionGroup::Voice
+                    // Text channels do not use voice bits, voice channels no message bits.
+                    .filter(|i| match channel.kind {
+                        ChannelKind::Text => i.group != PermissionGroup::Voice,
+                        ChannelKind::Voice => i.group != PermissionGroup::Text,
+                        _ => true,
                     })
                     .collect();
                 if entries.is_empty() {

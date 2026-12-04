@@ -578,9 +578,10 @@ pub fn entries_with(
                     }
                 }
                 ChannelKind::Text | ChannelKind::Voice => {
-                    push(&mut out, [Action::MarkRead, Action::ShowPins]);
                     if c.kind == ChannelKind::Voice {
                         push(&mut out, [Action::JoinVoice]);
+                    } else {
+                        push(&mut out, [Action::MarkRead, Action::ShowPins]);
                     }
                     out.push(None);
                     notification_entries(s, *channel, None, &mut out);
@@ -1073,6 +1074,25 @@ mod tests {
             top[..3],
             [Action::Reply, Action::AddReaction, Action::CopyText]
         );
+    }
+
+    #[test]
+    fn voice_channels_have_no_chat_entries() {
+        let s = crate::testing::fixtures::store();
+        let menu = |channel| {
+            actions(&entries_with(
+                &Target::Channel("h".into(), Id(channel)),
+                &ConnStatus::Connected,
+                Some(&s),
+                Extra::default(),
+            ))
+        };
+        let voice = menu(14);
+        assert!(voice.contains(&Action::JoinVoice), "{voice:?}");
+        for action in [Action::MarkRead, Action::ShowPins] {
+            assert!(!voice.contains(&action), "{action:?} in {voice:?}");
+        }
+        assert!(menu(11).contains(&Action::MarkRead));
     }
 
     #[test]

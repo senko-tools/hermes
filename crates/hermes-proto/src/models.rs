@@ -133,8 +133,9 @@ pub struct Member {
 #[serde(rename_all = "snake_case")]
 pub enum ChannelKind {
     Text,
-    /// A voice room. It has no text chat: servers refuse new messages and edits in it (messages
-    /// written there before stay stored).
+    /// A voice room. It has no text chat: servers refuse new messages and edits in it, and
+    /// clients load no history and set no read marks there. Messages written there before stay
+    /// stored until `hermes-server channels purge-voice-text` deletes them.
     Voice,
     Category,
     Dm,
