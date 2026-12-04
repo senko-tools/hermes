@@ -405,8 +405,10 @@ impl Shell {
                         .child(div().min_w_0().child(format!("{help} Enter saves.")))
                         .child(
                             crate::ui::text_link(
+                                self,
                                 SharedString::from(format!("{name}-codes")),
                                 "Codes",
+                                cx,
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.open_time_codes(cx))),
                         ),

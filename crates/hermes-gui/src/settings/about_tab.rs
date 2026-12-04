@@ -13,25 +13,32 @@ impl Shell {
     /// "Check for updates" after the version: text, not a button, saying how the check went.
     fn update_link(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(update) = &self.update {
-            return crate::ui::text_link("about-update", format!("{} available", update.version))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.cancel_closing(crate::update_notes::POPUP);
-                    this.update_notes_open = true;
-                    cx.notify();
-                }))
-                .into_any_element();
+            return crate::ui::text_link(
+                self,
+                "about-update",
+                format!("{} available", update.version),
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.cancel_closing(crate::update_notes::POPUP);
+                this.update_notes_open = true;
+                cx.notify();
+            }))
+            .into_any_element();
         }
         let plain = |text: &'static str| div().child(text).into_any_element();
         match self.update_check {
             UpdateCheck::Checking => plain("Checking\u{2026}"),
             UpdateCheck::UpToDate => plain("Up to date"),
             UpdateCheck::Idle | UpdateCheck::Failed => crate::ui::text_link(
+                self,
                 "about-update",
                 if self.update_check == UpdateCheck::Failed {
                     "Could not check"
                 } else {
                     CHECK
                 },
+                cx,
             )
             .on_click(cx.listener(|this, _, _, cx| this.check_for_update_now(cx)))
             .into_any_element(),

@@ -125,6 +125,23 @@ impl Shell {
     }
 }
 
+/// Lets Tab reach `el` (#31): it shows the focus ring while focused from the keyboard, and
+/// Enter or Space click it (gpui does that for focused elements). Only for controls away from
+/// the message box: a click focuses them too, which would take the focus from it.
+fn tab_stop(
+    el: gpui_kit::Stateful<gpui_kit::Div>,
+    shell: &Shell,
+    key: &SharedString,
+    cx: &Context<Shell>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let focus = shell.control_focus_handle(key, cx);
+    el.track_focus(&focus).focus_visible(|s| {
+        s.border_1()
+            .border_color(theme::focus_ring())
+            .rounded(theme::row_radius())
+    })
+}
+
 /// Makes `el` a control: its pointer, hover, focus ring and what a click or Space/Enter does.
 /// A disabled one is drawn at half strength and does nothing.
 fn pressable(
@@ -768,8 +785,9 @@ pub fn nav_item(
                 .child(name.clone())
         },
     );
-    div()
-        .id(SharedString::from(id))
+    let id = SharedString::from(id);
+    let row = div()
+        .id(id.clone())
         .relative()
         .child(pill)
         .flex()
@@ -781,7 +799,8 @@ pub fn nav_item(
         .cursor_pointer()
         .text_size(theme::body_size())
         .on_hover(shell.track_hover(hover, cx))
-        .child(label)
+        .child(label);
+    tab_stop(row, shell, &id, cx)
 }
 
 /// A row of a list (DMs, requests, server settings' roles, channels and members): its background
@@ -955,16 +974,20 @@ pub fn icon_button_with(
 /// quiet action next to other text ("Check for updates" by the version, "Codes" under a field)
 /// where a button would be too loud. The caller adds `on_click`.
 pub fn text_link(
-    id: impl Into<gpui_kit::ElementId>,
+    shell: &Shell,
+    id: impl Into<SharedString>,
     label: impl Into<SharedString>,
+    cx: &Context<Shell>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
+    let id = id.into();
+    let link = div()
+        .id(id.clone())
         .flex_shrink_0()
         .cursor_pointer()
         .text_color(theme::accent())
         .hover(|d| d.underline())
-        .child(label.into())
+        .child(label.into());
+    tab_stop(link, shell, &id, cx)
 }
 
 /// [`icon_button`] that says what it does when hovered.
