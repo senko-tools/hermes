@@ -91,6 +91,12 @@ pub enum CoreEvent {
         db: f32,
         open: bool,
     },
+    /// The microphone (`input`) or speakers cannot be opened (`Some`), or work again (`None`).
+    /// Sent when that changes, not for every retry ([`Core::device_issue`]).
+    DeviceIssue {
+        input: bool,
+        issue: Option<crate::voice::DeviceIssue>,
+    },
     /// Who shares their screen in your voice room changed, or your own share started or
     /// stopped ([`Core::screen_sharers`], [`Core::sharing_screen`]).
     ScreenShares,

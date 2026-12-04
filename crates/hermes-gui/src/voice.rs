@@ -904,14 +904,18 @@ impl Shell {
         };
         [
             self.voice_button(
-                VoiceButton {
-                    id: mute_id,
-                    glyphs: (assets::MIC, assets::MIC_OFF),
-                    look: Look::plain(theme::danger()),
-                    on: muted,
-                    tips: ("Mute", "Unmute"),
-                    hover: OnHover::Deepen,
-                },
+                self.device_button(
+                    true,
+                    VoiceButton {
+                        id: mute_id,
+                        glyphs: (assets::MIC, assets::MIC_OFF),
+                        look: Look::plain(theme::danger()),
+                        on: muted,
+                        tips: ("Mute".into(), "Unmute".into()),
+                        hover: OnHover::Deepen,
+                        warning: None,
+                    },
+                ),
                 cx.listener(|this, _, _, cx| {
                     this.toggle_mute(cx);
                     cx.notify();
@@ -919,14 +923,18 @@ impl Shell {
                 cx,
             ),
             self.voice_button(
-                VoiceButton {
-                    id: deafen_id,
-                    glyphs: (assets::HEADPHONES, assets::HEADPHONES_OFF),
-                    look: Look::plain(theme::danger()),
-                    on: deafened,
-                    tips: ("Deafen", "Undeafen"),
-                    hover: OnHover::Deepen,
-                },
+                self.device_button(
+                    false,
+                    VoiceButton {
+                        id: deafen_id,
+                        glyphs: (assets::HEADPHONES, assets::HEADPHONES_OFF),
+                        look: Look::plain(theme::danger()),
+                        on: deafened,
+                        tips: ("Deafen".into(), "Undeafen".into()),
+                        hover: OnHover::Deepen,
+                        warning: None,
+                    },
+                ),
                 cx.listener(|this, _, _, cx| {
                     this.toggle_deafen(cx);
                     cx.notify();
@@ -934,6 +942,25 @@ impl Shell {
                 cx,
             ),
         ]
+    }
+
+    /// A mute or deafen button whose device (`input`: the microphone) cannot be opened: crossed
+    /// out and grey, the reason as its tooltip, and a small warning mark until dismissed (#84).
+    fn device_button(&self, input: bool, button: VoiceButton) -> VoiceButton {
+        let Some(issue) = self.core.device_issue(input) else {
+            return button;
+        };
+        let reason = SharedString::from(issue.reason(input));
+        let off = button.glyphs.1;
+        VoiceButton {
+            glyphs: (off, off),
+            look: Look::unavailable(),
+            on: false,
+            tips: (reason.clone(), reason),
+            hover: OnHover::Plain,
+            warning: (!self.device_marks_hidden[usize::from(input)]).then_some(input),
+            ..button
+        }
     }
 
     /// The buttons next to my name: mute, deafen and settings.
@@ -960,8 +987,9 @@ impl Shell {
                 glyphs: (assets::MONITOR_SHARE, assets::MONITOR_SHARE),
                 look: Look::plain(theme::accent()),
                 on: self.core.sharing_screen(),
-                tips: ("Share your screen", "Stop sharing"),
+                tips: ("Share your screen".into(), "Stop sharing".into()),
                 hover: OnHover::Stop(assets::MONITOR_STOP),
+                warning: None,
             },
             cx.listener(move |this, _, _, cx| this.share_button(cx)),
             cx,
@@ -1876,6 +1904,16 @@ impl Look {
             hover_bg: false,
         }
     }
+
+    /// A device that cannot be used: dimmer than the rest, and quiet under the pointer.
+    pub fn unavailable() -> Look {
+        Look {
+            rest: theme::text_tertiary(),
+            hover: theme::text_secondary(),
+            on: theme::text_tertiary(),
+            hover_bg: false,
+        }
+    }
 }
 
 /// A little bouncy: a toggle overshoots once and settles in about a quarter second.
@@ -1924,8 +1962,11 @@ pub struct VoiceButton {
     pub look: Look,
     pub on: bool,
     /// The tooltip while off, and while on.
-    pub tips: (&'static str, &'static str),
+    pub tips: (SharedString, SharedString),
     pub hover: OnHover,
+    /// A small warning mark in its corner, for the microphone (`Some(true)`) or the speakers;
+    /// clicking the mark hides it.
+    pub warning: Option<bool>,
 }
 
 impl VoiceButton {
@@ -1936,8 +1977,9 @@ impl VoiceButton {
             glyphs: (glyph, glyph),
             look,
             on: false,
-            tips: (tip, tip),
+            tips: (tip.into(), tip.into()),
             hover: OnHover::Plain,
+            warning: None,
         }
     }
 }
@@ -1959,12 +2001,33 @@ impl Shell {
             on,
             tips,
             hover,
+            warning,
         } = button;
         let hovered = self.is_hovered(id);
-        let tip = SharedString::from(if on { tips.1 } else { tips.0 });
+        let tip = if on { tips.1 } else { tips.0 };
         // Leave grows into a pill with its name, so its width follows the inside.
         let grows = hover == OnHover::Fill { grow: true };
-        div()
+        let mark = warning.map(|input| {
+            div()
+                .id(SharedString::from(format!("{id}-mark")))
+                .absolute()
+                .top(px(1.))
+                .right(px(1.))
+                .size(px(12.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme::sidebar())
+                .cursor_pointer()
+                .occlude()
+                .child(icon(assets::ALERT, 10., theme::warning()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.device_marks_hidden[usize::from(input)] = true;
+                    cx.notify();
+                }))
+        });
+        let button = div()
             .id(id)
             .flex_shrink_0()
             .h(px(32.))
@@ -2004,8 +2067,17 @@ impl Shell {
                             ),
                     )
                 },
-            )
-            .into_any_element()
+            );
+        match mark {
+            // The mark sits over the button's corner, drawn after it so it stays on top.
+            Some(mark) => div()
+                .relative()
+                .flex_shrink_0()
+                .child(button)
+                .child(mark)
+                .into_any_element(),
+            None => button.into_any_element(),
+        }
     }
 }
 

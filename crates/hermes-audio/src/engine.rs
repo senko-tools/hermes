@@ -27,8 +27,42 @@ const MIC_TEST: u16 = u16::MAX;
 const OUTPUT_TARGET: Duration = Duration::from_millis(30);
 /// The output closes after this long with nothing to play.
 const OUTPUT_IDLE: Duration = Duration::from_secs(3);
-/// How long to wait before retrying a device that could not be opened.
-const RETRY: Duration = Duration::from_secs(2);
+/// How long to wait before trying again a device that failed this many times in a row: soon at
+/// first, then every 10 seconds.
+fn retry_after(failures: u32) -> Duration {
+    Duration::from_secs(match failures {
+        0 | 1 => 1,
+        2 => 2,
+        3 => 5,
+        _ => 10,
+    })
+}
+
+/// When a device that could not be opened is tried again, and how often it failed in a row.
+#[derive(Debug, Default, Clone, Copy)]
+struct Retry {
+    last: Option<Instant>,
+    failures: u32,
+}
+
+impl Retry {
+    fn due(&self) -> bool {
+        self.last
+            .is_none_or(|t| t.elapsed() >= retry_after(self.failures))
+    }
+
+    /// Notes a failure; `true` for the first of a streak, the one worth telling about.
+    fn failed(&mut self) -> bool {
+        self.failures += 1;
+        self.last = Some(Instant::now());
+        self.failures == 1
+    }
+
+    /// Starts over; `true` if the device had been failing.
+    fn reset(&mut self) -> bool {
+        std::mem::take(self).failures > 0
+    }
+}
 /// How often a chosen device that is missing is looked for.
 const DEVICE_CHECK_EVERY: Duration = Duration::from_secs(5);
 /// The shortest time between input level reports while metering: less than the 20 ms tick, so every
@@ -65,8 +99,56 @@ pub enum AudioEvent {
     InputLevel { db: f32, open: bool },
     /// A device was lost (or the chosen one is missing) and another one is used.
     DeviceChanged { input: bool, name: String },
-    /// No device could be opened.
-    DeviceError { input: bool, message: String },
+    /// No device could be opened. Sent once when the trouble starts, not for every retry.
+    DeviceError {
+        input: bool,
+        problem: DeviceProblem,
+        message: String,
+    },
+    /// A device that could not be opened works again.
+    DeviceRecovered { input: bool },
+}
+
+/// Why a device could not be opened, in words a person can act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceProblem {
+    /// The system's privacy settings keep apps from it.
+    Blocked,
+    /// Another app holds it.
+    InUse,
+    /// It is unplugged, or there is none (also inside a sandbox without audio access).
+    Missing,
+    Other,
+}
+
+impl DeviceProblem {
+    /// Reads the error text of the device layer (WASAPI, PulseAudio, ALSA).
+    pub fn classify(message: &str) -> DeviceProblem {
+        let m = message.to_lowercase();
+        let any = |words: &[&str]| words.iter().any(|w| m.contains(w));
+        if any(&[
+            "access is denied",
+            "access denied",
+            "0x80070005",
+            "permission denied",
+        ]) {
+            DeviceProblem::Blocked
+        } else if any(&["in use", "0x8889000a", "busy", "exclusive"]) {
+            DeviceProblem::InUse
+        } else if any(&[
+            "no input device",
+            "no output device",
+            "not found",
+            "not available",
+            "no such",
+            "0x88890004",
+            "invalidated",
+        ]) {
+            DeviceProblem::Missing
+        } else {
+            DeviceProblem::Other
+        }
+    }
 }
 
 enum Command {
@@ -219,8 +301,8 @@ enum Backend {
     Devices {
         input: Option<(Input, Capture)>,
         output: Option<(Output, Playback)>,
-        input_retry: Option<Instant>,
-        output_retry: Option<Instant>,
+        input_retry: Retry,
+        output_retry: Retry,
         input_buf: Vec<f32>,
         /// Packet numbers, kept across changes of microphone.
         sequence: Arc<AtomicU16>,
@@ -264,8 +346,8 @@ impl Worker {
             Io::Devices => Backend::Devices {
                 input: None,
                 output: None,
-                input_retry: None,
-                output_retry: None,
+                input_retry: Retry::default(),
+                output_retry: Retry::default(),
                 input_buf: vec![0.0; 48_000],
                 sequence: Arc::default(),
             },
@@ -604,7 +686,7 @@ impl Worker {
             .is_some_and(|(i, _)| i.stream.failed.load(Ordering::Relaxed))
         {
             *input = None;
-            *input_retry = None;
+            input_retry.reset();
         }
         // The device someone chose came back: use it again instead of the fallback.
         if self.device_check.elapsed() >= DEVICE_CHECK_EVERY {
@@ -617,7 +699,7 @@ impl Worker {
                 && devices::find(Some(&name), true).is_ok()
             {
                 *input = None;
-                *input_retry = None;
+                input_retry.reset();
             }
             if let (Some(name), Some((device, _))) =
                 (wanted(&settings.output_device), output.as_ref())
@@ -625,14 +707,16 @@ impl Worker {
                 && devices::find(Some(&name), false).is_ok()
             {
                 *output = None;
-                *output_retry = None;
+                output_retry.reset();
             }
         }
         if !wants_input {
             *input = None;
-        } else if input.is_none() && input_retry.is_none_or(|t| t.elapsed() >= RETRY) {
+            // Out of the call nothing is being retried: a new start may tell about it again.
+            input_retry.reset();
+        } else if input.is_none() && input_retry.due() {
             match open_with_fallback::<Input>(settings.input_device.as_deref(), true, events) {
-                Some(device) => {
+                Ok(device) => {
                     let mut capture = Capture::new(
                         device.stream.rate,
                         device.stream.channels,
@@ -643,9 +727,11 @@ impl Worker {
                     capture.gate.muted = mute;
                     capture.gate.set_ptt(ptt);
                     *input = Some((device, capture));
-                    *input_retry = None;
+                    if input_retry.reset() {
+                        events(AudioEvent::DeviceRecovered { input: true });
+                    }
                 }
-                None => *input_retry = Some(Instant::now()),
+                Err(message) => report_failure(input_retry, true, message, events),
             }
         }
 
@@ -653,7 +739,7 @@ impl Worker {
         if let Some((device, playback)) = output.as_ref() {
             if device.stream.failed.load(Ordering::Relaxed) {
                 *output = None;
-                *output_retry = None;
+                output_retry.reset();
             } else if playback.is_active() {
                 wants_output = true;
             }
@@ -669,9 +755,9 @@ impl Worker {
                 self.output_idle_since = None;
             }
         }
-        if wants_output && output.is_none() && output_retry.is_none_or(|t| t.elapsed() >= RETRY) {
+        if wants_output && output.is_none() && output_retry.due() {
             match open_with_fallback::<Output>(settings.output_device.as_deref(), false, events) {
-                Some(device) => {
+                Ok(device) => {
                     let mut playback = Playback::new(device.stream.rate);
                     configure_playback(&mut playback, &settings, deaf);
                     for (&participant, &volume) in &self.volumes {
@@ -681,12 +767,14 @@ impl Worker {
                         playback.play_sound(sound);
                     }
                     *output = Some((device, playback));
-                    *output_retry = None;
+                    if output_retry.reset() {
+                        events(AudioEvent::DeviceRecovered { input: false });
+                    }
                 }
-                None => {
+                Err(message) => {
                     // Sounds are not worth keeping while no output exists.
                     self.pending_sounds.clear();
-                    *output_retry = Some(Instant::now());
+                    report_failure(output_retry, false, message, events);
                 }
             }
         }
@@ -749,17 +837,16 @@ fn configure_playback(playback: &mut Playback, settings: &AudioSettings, deaf: b
     playback.deafened = deaf;
 }
 
-/// Opens the named device; if that fails, the default one (reporting the change); if that
-/// fails too, reports the error and returns `None`.
+/// Opens the named device; if that fails, the default one (reporting the change). The error is
+/// the named device's.
 fn open_with_fallback<T: Opened>(
     name: Option<&str>,
     input: bool,
     events: &dyn Fn(AudioEvent),
-) -> Option<T> {
+) -> Result<T, String> {
     let named = name.filter(|n| !n.is_empty() && *n != "default");
-    let first = devices::find(named, input).and_then(|d| T::open(&d));
-    let err = match first {
-        Ok(device) => return Some(device),
+    let err = match devices::find(named, input).and_then(|d| T::open(&d)) {
+        Ok(device) => return Ok(device),
         Err(err) => err,
     };
     if named.is_some()
@@ -770,14 +857,24 @@ fn open_with_fallback<T: Opened>(
             input,
             name: device.name().to_owned(),
         });
-        return Some(device);
+        return Ok(device);
     }
-    tracing::warn!("{err}");
-    events(AudioEvent::DeviceError {
-        input,
-        message: err,
-    });
-    None
+    Err(err)
+}
+
+/// A device could not be opened: logged and told once per streak of failures, then retried
+/// quietly ([`retry_after`]).
+fn report_failure(retry: &mut Retry, input: bool, message: String, events: &dyn Fn(AudioEvent)) {
+    if retry.failed() {
+        tracing::warn!("{message}");
+        events(AudioEvent::DeviceError {
+            input,
+            problem: DeviceProblem::classify(&message),
+            message,
+        });
+    } else {
+        tracing::debug!("still failing: {message}");
+    }
 }
 
 trait Opened: Sized {
@@ -809,6 +906,56 @@ mod tests {
 
     use super::*;
     use crate::dsp;
+
+    #[test]
+    fn a_failing_device_is_told_once_per_streak_and_retried_less_often() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let record = {
+            let sent = sent.clone();
+            move |event: AudioEvent| sent.lock().unwrap().push(event)
+        };
+        let mut retry = Retry::default();
+        assert!(retry.due());
+        for _ in 0..5 {
+            report_failure(&mut retry, true, "access is denied".into(), &record);
+        }
+        let told: Vec<_> = sent.lock().unwrap().drain(..).collect();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(matches!(
+            told[0],
+            AudioEvent::DeviceError {
+                input: true,
+                problem: DeviceProblem::Blocked,
+                ..
+            }
+        ));
+        assert!(!retry.due(), "not again at once");
+        assert_eq!(retry_after(retry.failures), Duration::from_secs(10));
+        assert!(retry.reset(), "it had been failing");
+        assert!(!retry.reset());
+        report_failure(&mut retry, true, "access is denied".into(), &record);
+        assert_eq!(sent.lock().unwrap().len(), 1, "a new streak is told again");
+    }
+
+    #[test]
+    fn device_errors_read_as_reasons() {
+        let cases = [
+            (
+                "cannot open the input: Access is denied. (0x80070005)",
+                DeviceProblem::Blocked,
+            ),
+            (
+                "cannot start the input: device is in use",
+                DeviceProblem::InUse,
+            ),
+            ("no input device", DeviceProblem::Missing),
+            ("input device \"USB Mic\" not found", DeviceProblem::Missing),
+            ("unsupported sample format I24", DeviceProblem::Other),
+        ];
+        for (message, problem) in cases {
+            assert_eq!(DeviceProblem::classify(message), problem, "{message}");
+        }
+    }
 
     /// A tone in, a recorder out.
     struct Loop {

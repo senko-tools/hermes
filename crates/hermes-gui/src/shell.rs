@@ -346,6 +346,9 @@ pub struct Shell {
     pub input_level: f32,
     /// Whether the microphone would go through now, as the input mode decides.
     pub input_open: bool,
+    /// The warning marks on the speakers (`[0]`) and microphone buttons that were dismissed;
+    /// a new device problem shows them again (#84).
+    pub device_marks_hidden: [bool; 2],
     /// The last run of the Diagnostics tab.
     pub diagnostics: Option<crate::diagnostics::Run>,
     /// `input_open` as the meter last drew it.
@@ -561,6 +564,7 @@ impl Shell {
             headphones_hint_shown: false,
             input_level: -60.0,
             input_open: false,
+            device_marks_hidden: [false, false],
             diagnostics: None,
             meter_open: false,
             meter_shown: -60.0,
@@ -843,6 +847,15 @@ impl Shell {
                 }
             }
             CoreEvent::VoiceStatus(_) => self.update_tray_voice(),
+            // One closable notice when the trouble starts; the buttons show it while it lasts.
+            CoreEvent::DeviceIssue { input, issue } => {
+                self.device_marks_hidden[usize::from(input)] = false;
+                match issue {
+                    Some(issue) => self.error(issue.reason(input), cx),
+                    None if input => self.info("The microphone works again", cx),
+                    None => self.info("The speakers work again", cx),
+                }
+            }
             CoreEvent::InputLevel { db, open } => {
                 self.input_level = db;
                 self.input_open = open;

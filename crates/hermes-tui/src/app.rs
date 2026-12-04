@@ -663,6 +663,14 @@ impl App {
                 }
             }
             CoreEvent::Error(e) => self.error(e),
+            CoreEvent::DeviceIssue { input, issue } => match issue {
+                Some(issue) => self.error(issue.reason(input)),
+                None => self.info(if input {
+                    "the microphone works again".into()
+                } else {
+                    "the speakers work again".into()
+                }),
+            },
             CoreEvent::Info(_) => {}
             // The status line reads the voice state when it is drawn.
             CoreEvent::VoiceStatus(_) => self.rebuild_sidebar(),

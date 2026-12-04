@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hermes_audio::{AudioEvent, AudioSettings, Engine, InputMode, Io, Sound};
+use hermes_audio::{AudioEvent, AudioSettings, DeviceProblem, Engine, InputMode, Io, Sound};
 use hermes_proto::api::{VoiceJoinRequest, VoiceJoinResponse, VoiceSelfStateRequest};
 use hermes_proto::id::Id;
 use hermes_proto::models::ChannelKind;
@@ -156,6 +156,37 @@ struct State {
     local_mutes: HashMap<(InstanceId, Id), bool>,
     /// Who in the room is speaking right now (you included).
     speaking: HashSet<(InstanceId, Id)>,
+    /// The microphone (`[1]`) or speakers (`[0]`) that cannot be opened, until they work again
+    /// or the call ends.
+    device_issues: [Option<DeviceIssue>; 2],
+}
+
+/// A microphone or speakers that cannot be opened (#84).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceIssue {
+    pub problem: DeviceProblem,
+    /// The device layer's own words, for the log and the details.
+    pub message: String,
+}
+
+impl DeviceIssue {
+    /// What is wrong, in a sentence for a tooltip.
+    pub fn reason(&self, input: bool) -> String {
+        let what = if input { "microphone" } else { "speakers" };
+        match self.problem {
+            DeviceProblem::Blocked if cfg!(windows) => format!(
+                "Windows keeps apps from the {what}. Allow it in Settings > Privacy > {}.",
+                if input { "Microphone" } else { "Sound" }
+            ),
+            DeviceProblem::Blocked => format!("The system keeps Hermes from the {what}."),
+            DeviceProblem::InUse => format!("Another app is using the {what}."),
+            DeviceProblem::Missing if cfg!(target_os = "linux") => format!(
+                "No {what} was found. Plugged in? In a Flatpak, Hermes also needs access to                  audio."
+            ),
+            DeviceProblem::Missing => format!("No {what} was found. Is it plugged in?"),
+            DeviceProblem::Other => format!("The {what} cannot be opened: {}", self.message),
+        }
+    }
 }
 
 struct Session {
@@ -790,6 +821,8 @@ impl Core {
             state.server_mute = false;
             state.server_deaf = false;
             state.speaking.clear();
+            // Retried afresh by the next call, which tells about it again if it still fails.
+            state.device_issues = [None, None];
         }
         if sound && session.connected_once {
             engine.play_sound(Sound::Leave);
@@ -1559,12 +1592,34 @@ impl Core {
                     "{what} unavailable; now using {name}"
                 )));
             }
-            AudioEvent::DeviceError { input, message } => {
-                let what = if input { "microphone" } else { "speakers" };
-                self.emit(CoreEvent::Error(format!(
-                    "Cannot open the {what}: {message}"
-                )));
-            }
+            AudioEvent::DeviceError {
+                input,
+                problem,
+                message,
+            } => self.set_device_issue(input, Some(DeviceIssue { problem, message })),
+            AudioEvent::DeviceRecovered { input } => self.set_device_issue(input, None),
+        }
+    }
+}
+
+impl Core {
+    /// The microphone (`input`) or speakers that cannot be opened right now, if any.
+    pub fn device_issue(&self, input: bool) -> Option<DeviceIssue> {
+        self.voice().state().device_issues[usize::from(input)].clone()
+    }
+
+    /// Keeps the new state and tells the UI, only when it changed: a device that keeps failing
+    /// is one notice, not one per retry.
+    fn set_device_issue(&self, input: bool, issue: Option<DeviceIssue>) {
+        let changed = {
+            let mut state = self.voice().state();
+            let slot = &mut state.device_issues[usize::from(input)];
+            let changed = *slot != issue;
+            *slot = issue.clone();
+            changed
+        };
+        if changed {
+            self.emit(CoreEvent::DeviceIssue { input, issue });
         }
     }
 }
@@ -2204,6 +2259,33 @@ async fn read_frames(mut recv: quinn::RecvStream, frames: mpsc::Sender<ServerCon
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_device_that_keeps_failing_is_one_event() {
+        use crate::config::ClientConfig;
+        use crate::core::CoreOptions;
+        let (core, mut events) = Core::new(ClientConfig::default(), CoreOptions::in_memory("t"));
+        let blocked = || AudioEvent::DeviceError {
+            input: true,
+            problem: DeviceProblem::Blocked,
+            message: "access is denied".into(),
+        };
+        // The engine tells once per streak, but a second streak with the same reason (after a
+        // device change, say) is no news either.
+        core.audio_event(blocked());
+        core.audio_event(blocked());
+        assert!(core.device_issue(true).is_some());
+        assert!(core.device_issue(false).is_none());
+        core.audio_event(AudioEvent::DeviceRecovered { input: true });
+        assert!(core.device_issue(true).is_none());
+        let mut got = Vec::new();
+        while let Some(event) = events.try_recv() {
+            if let CoreEvent::DeviceIssue { input, issue } = event {
+                got.push((input, issue.is_some()));
+            }
+        }
+        assert_eq!(got, vec![(true, true), (true, false)]);
+    }
 
     #[test]
     fn addresses_are_tried_first_choice_then_the_other_family() {
