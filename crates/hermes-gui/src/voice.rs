@@ -28,7 +28,8 @@ use crate::theme::{self, px};
 const RING_FOR: Duration = Duration::from_secs(30);
 /// One ring sound is about 1.6 s; it is repeated at this interval.
 const RING_EVERY: Duration = Duration::from_millis(2000);
-/// Tiles keep this aspect ratio (width / height), the shape of most screens.
+/// The shape (width / height) of tiles without a share in them, and of the grid's cells: that
+/// of most screens.
 const ASPECT: f32 = 16.0 / 9.0;
 const AVATAR_MAX: f32 = 128.0;
 /// The smallest a tile gets: past that the tiles scroll instead of shrinking (#12).
@@ -122,8 +123,6 @@ impl NetHistory {
     }
 }
 
-/// The column count and tile size that make `n` tiles of [`ASPECT`] largest in `area` with
-/// `gap` between them; on a tie, more columns (side by side reads better than stacked).
 /// [`layout`]'s answer, kept to at least [`TILE_MIN`]: as many columns of that size as fit
 /// across `width`, and the rows scroll.
 fn min_layout(fit: (usize, (f32, f32)), width: f32, gap: f32) -> (usize, (f32, f32)) {
@@ -135,18 +134,43 @@ fn min_layout(fit: (usize, (f32, f32)), width: f32, gap: f32) -> (usize, (f32, f
     (across.min(cols.max(1)).max(1), TILE_MIN)
 }
 
-pub fn layout(n: usize, area: (f32, f32), gap: f32) -> (usize, (f32, f32)) {
+/// The column count and cell size that make `n` cells of `aspect` (width / height) largest in
+/// `area` with `gap` between them; on a tie, more columns (side by side reads better than
+/// stacked). Each tile then takes its own shape inside its cell ([`fit_aspect`]).
+pub fn layout(n: usize, area: (f32, f32), gap: f32, aspect: f32) -> (usize, (f32, f32)) {
     let mut best = (1, (0.0, 0.0));
     for cols in 1..=n.max(1) {
         let rows = n.max(1).div_ceil(cols);
         let width = (area.0 - gap * (cols - 1) as f32) / cols as f32;
         let height = (area.1 - gap * (rows - 1) as f32) / rows as f32;
-        let tile_width = width.min(height * ASPECT).max(0.0);
-        if tile_width >= best.1.0 {
-            best = (cols, (tile_width, tile_width / ASPECT));
+        let tile = fit_aspect((width, height), aspect);
+        if tile.0 >= best.1.0 {
+            best = (cols, tile);
         }
     }
     best
+}
+
+/// The largest size of `aspect` (width / height) inside `cell`: as wide as the cell or as tall,
+/// whichever comes first.
+pub fn fit_aspect(cell: (f32, f32), aspect: f32) -> (f32, f32) {
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        ASPECT
+    };
+    let width = cell.0.min(cell.1 * aspect).max(0.0);
+    (width, width / aspect)
+}
+
+/// A share's shape as it was sent (#94); 16:9 before its first picture.
+fn share_aspect(share: &crate::screen::Share) -> f32 {
+    let size = share.image.size(0);
+    if size.width.0 > 0 && size.height.0 > 0 {
+        size.width.0 as f32 / size.height.0 as f32
+    } else {
+        ASPECT
+    }
 }
 
 /// One participant card.
@@ -1221,10 +1245,28 @@ impl Shell {
             self.room_area.width.as_f32(),
             self.room_area.height.as_f32(),
         );
+        // A tile showing a share takes the share's shape, the others 16:9 (#94).
+        let popped = self.popped_out.as_ref().map(|(key, _)| key);
+        let aspect_of = |p: &Participant| {
+            let key = (inst.clone(), p.user);
+            match self.screens.get(&key) {
+                Some(share) if popped != Some(&key) => share_aspect(share),
+                _ => ASPECT,
+            }
+        };
+        // One tile alone has the room to itself, in its own shape.
+        let grid_aspect = match shown.as_slice() {
+            [only] => aspect_of(only),
+            _ => ASPECT,
+        };
         let (cols, tile_size) = if enlarged.is_some() {
             (1, area)
         } else {
-            min_layout(layout(shown.len(), area, TILE_GAP), area.0, TILE_GAP)
+            min_layout(
+                layout(shown.len(), area, TILE_GAP, grid_aspect),
+                area.0,
+                TILE_GAP,
+            )
         };
         let overflows = enlarged.is_none()
             && shown.len().div_ceil(cols.max(1)) as f32 * (tile_size.1 + TILE_GAP) > area.1 + 1.;
@@ -1246,11 +1288,14 @@ impl Shell {
                 div()
                     .flex()
                     .justify_center()
+                    .items_center()
+                    .h(px(tile_size.1))
                     .gap(px(TILE_GAP))
                     .children(chunk.iter().map(|p| {
                         let share = sharers.contains(&p.user)
                             || (p.volume.is_none() && in_call && self.core.sharing_screen());
-                        self.render_tile(&inst, p, tile_size, share, enlarged.is_some(), cx)
+                        let tile = fit_aspect(tile_size, aspect_of(p));
+                        self.render_tile(&inst, p, tile, share, enlarged.is_some(), cx)
                     }))
                     .into_any_element()
             })
@@ -2567,30 +2612,54 @@ mod tests {
     fn the_grid_makes_tiles_as_large_as_it_can() {
         let wide = (1600.0, 900.0);
         // One tile fills the room.
-        let (cols, tile) = layout(1, wide, 0.0);
+        let (cols, tile) = layout(1, wide, 0.0, ASPECT);
         assert_eq!(cols, 1);
         assert_eq!(tile, (1600.0, 900.0));
         // Two side by side beat two stacked in a wide room...
-        assert_eq!(layout(2, wide, 0.0).0, 2);
+        assert_eq!(layout(2, wide, 0.0, ASPECT).0, 2);
         // ...and stack in a tall one.
-        assert_eq!(layout(2, (600.0, 900.0), 0.0).0, 1);
+        assert_eq!(layout(2, (600.0, 900.0), 0.0, ASPECT).0, 1);
         // Four make a 2×2 grid; five a 3-column one.
-        assert_eq!(layout(4, wide, 12.0).0, 2);
-        assert_eq!(layout(5, wide, 12.0).0, 3);
+        assert_eq!(layout(4, wide, 12.0, ASPECT).0, 2);
+        assert_eq!(layout(5, wide, 12.0, ASPECT).0, 3);
         // Tiles never overflow the room, gaps included.
         for n in 1..=25 {
-            let (cols, tile) = layout(n, wide, 12.0);
+            let (cols, tile) = layout(n, wide, 12.0, ASPECT);
             let rows = n.div_ceil(cols) as f32;
             assert!(tile.0 * cols as f32 + 12.0 * (cols as f32 - 1.0) <= wide.0 + 0.01);
             assert!(tile.1 * rows + 12.0 * (rows - 1.0) <= wide.1 + 0.01);
             assert!((tile.0 / tile.1 - ASPECT).abs() < 0.01);
         }
         // A room too small for anything gives empty tiles instead of panicking.
-        assert_eq!(layout(3, (0.0, 0.0), 12.0).1, (0.0, 0.0));
+        assert_eq!(layout(3, (0.0, 0.0), 12.0, ASPECT).1, (0.0, 0.0));
         // Never smaller than TILE_MIN: fewer columns, and the rows scroll.
-        let (cols, tile) = min_layout(layout(12, (500.0, 300.0), 12.0), 500.0, 12.0);
+        let (cols, tile) = min_layout(layout(12, (500.0, 300.0), 12.0, ASPECT), 500.0, 12.0);
         assert_eq!(tile, TILE_MIN);
         assert_eq!(cols, 2, "two of 176 px fit across 500 px");
+    }
+
+    #[test]
+    fn a_share_tile_takes_the_share_shape() {
+        let room = (1600.0, 900.0);
+        // Alone, a share grows until it meets the room's width or height.
+        for (aspect, want) in [
+            (4.0 / 3.0, (1200.0, 900.0)),
+            (21.0 / 9.0, (1600.0, 1600.0 * 9.0 / 21.0)),
+            (3.0 / 4.0, (675.0, 900.0)),
+            (16.0 / 9.0, (1600.0, 900.0)),
+        ] {
+            let (_, cell) = layout(1, room, 0.0, aspect);
+            let tile = fit_aspect(cell, aspect);
+            assert!(
+                (tile.0 - want.0).abs() < 0.5 && (tile.1 - want.1).abs() < 0.5,
+                "{aspect}: {tile:?}"
+            );
+        }
+        // Among others, it keeps its shape inside its 16:9 cell.
+        let (_, cell) = layout(4, room, 12.0, ASPECT);
+        let tall = fit_aspect(cell, 3.0 / 4.0);
+        assert!(tall.0 < cell.0 && (tall.1 - cell.1).abs() < 0.01);
+        assert_eq!(fit_aspect(cell, f32::NAN), cell);
     }
 
     fn link(sent: u64, lost: u64, down: u64, up: u64) -> VoiceLink {

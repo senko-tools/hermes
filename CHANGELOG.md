@@ -32,6 +32,7 @@ How to write it:
 - Owners and people with Manage Server can start a new key for an encrypted channel when nobody online holds its keys (channel menu, the server's Encryption tab, or the failed message)
 
 ### Changed
+- A screen share's tile takes the share's own shape (4:3, 21:9, a tall window) instead of always 16:9, and follows when the sharer resizes what they share
 - Hermes opens where you left it: the same screen, size and maximized or not, and so does a popped-out share; if that screen is gone, it opens on one that is there
 - Server settings show only for members who can change something there, with only the tabs they can use; everyone else gets Server info (owner, members, your roles)
 - Test builds of Hermes keep their own settings and sign-ins ("Hermes Dev"), so they run beside the installed app without taking over its window; their first start copies your settings
