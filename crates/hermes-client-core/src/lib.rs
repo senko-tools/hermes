@@ -27,9 +27,11 @@ pub mod profile;
 pub mod read_marks;
 pub mod remote_file;
 pub mod rest;
+pub(crate) mod retry;
 pub mod search_index;
 pub mod secure;
 pub mod store;
+pub(crate) mod sync;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod time;

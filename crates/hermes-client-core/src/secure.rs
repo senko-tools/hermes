@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -14,6 +13,7 @@ use hermes_proto::models::{Attachment, ChannelKind, Message, MessageKind};
 use crate::core::{Core, CoreError, CoreEvent, InstanceId, Result, content_type, now_ms};
 use crate::e2ee::{self, Directory, E2eeError, Identity, Inner, InnerAttachment};
 use crate::store::Changed;
+use crate::sync::LockAny;
 use crate::tokens::TokenStore;
 
 /// A secret kept in `slot`, or `None` if there is none to keep yet. An unreadable credential store
@@ -84,11 +84,7 @@ impl Core {
     /// This account's keys on `inst`, made on first use. `None` until signed in.
     pub(crate) fn account_keys(&self, inst: &str) -> Option<Arc<AccountKeys>> {
         let me = self.store().instance(inst).and_then(|s| s.me_id())?;
-        let mut accounts = self
-            .inner
-            .accounts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut accounts = self.inner.accounts.lock_any();
         if let Some(keys) = accounts.get(inst)
             && keys.me == me
         {
@@ -222,10 +218,7 @@ impl Core {
         let Some(keys) = self.account_keys(inst) else {
             return;
         };
-        keys.directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .update(user, devices, now_ms());
+        keys.directory.lock_any().update(user, devices, now_ms());
         self.changed(inst, [Changed::Users]);
     }
 
@@ -239,10 +232,7 @@ impl Core {
     ) -> Result<()> {
         let now = now_ms();
         let stale: Vec<Id> = {
-            let directory = keys
-                .directory
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let directory = keys.directory.lock_any();
             users
                 .iter()
                 .copied()
@@ -260,10 +250,7 @@ impl Core {
         for chunk in stale.chunks(hermes_proto::e2ee::MAX_DEVICE_QUERY) {
             found.extend(self.rest(inst)?.query_devices(chunk).await?);
         }
-        let mut directory = keys
-            .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut directory = keys.directory.lock_any();
         for user in found {
             directory.update(user.user_id, user.devices, now);
         }
@@ -304,10 +291,7 @@ impl Core {
         self.fetch_devices(inst, keys, &users, DEVICES_MAX_AGE_MS)
             .await?;
         let mut devices = vec![keys.identity.public(keys.me)];
-        let directory = keys
-            .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let directory = keys.directory.lock_any();
         for user in users {
             let live = directory.live_devices(user);
             if directory.is_verified(user) && directory.unseen(user) > 0 {
@@ -383,11 +367,7 @@ impl Core {
         let Some(keys) = self.account_keys(inst) else {
             return;
         };
-        let since = keys
-            .ring
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .sealed_since(message.channel_id);
+        let since = keys.ring.lock_any().sealed_since(message.channel_id);
         if since.is_some_and(|first| message.id > first) {
             refuse(message, MessageLock::Unsealed, UNSEALED);
         }
@@ -410,26 +390,20 @@ impl Core {
         let author = message.author.id;
         let known = keys
             .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .device(author, &envelope.device)
             .cloned();
         let sender = match known {
             Some(sender) => Some(sender),
             None => {
                 // A page of messages from a device nobody lists asks only once.
-                let asked = keys
-                    .directory
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .fetched_at(author);
+                let asked = keys.directory.lock_any().fetched_at(author);
                 let recently = asked.is_some_and(|at| now_ms() - at < UNKNOWN_DEVICE_RETRY_MS);
                 if !recently && let Err(err) = self.fetch_devices(inst, &keys, &[author], 0).await {
                     tracing::warn!("could not ask for {author}'s encryption keys: {err}");
                 }
                 keys.directory
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
+                    .lock_any()
                     .device(author, &envelope.device)
                     .cloned()
             }
@@ -444,8 +418,7 @@ impl Core {
             .unwrap_or(message.id.timestamp_ms() as i64);
         if keys
             .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .revoked_before(author, &envelope.device, written)
         {
             refuse(message, MessageLock::Tampered, TAMPERED);
@@ -480,8 +453,7 @@ impl Core {
             }
             Ok((inner, key)) => {
                 keys.ring
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
+                    .lock_any()
                     .note_sealed(message.channel_id, message.id);
                 apply_inner(message, inner);
                 open_reactions(message, &key);
@@ -690,10 +662,7 @@ impl Core {
             return Vec::new();
         };
         let users = self.recipients(inst, channel, keys.me);
-        let directory = keys
-            .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let directory = keys.directory.lock_any();
         users
             .into_iter()
             .filter(|user| directory.unseen(*user) > 0)
@@ -706,10 +675,7 @@ impl Core {
             return;
         };
         let users = self.recipients(inst, channel, keys.me);
-        let mut directory = keys
-            .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut directory = keys.directory.lock_any();
         for user in users {
             directory.acknowledge(user);
         }
@@ -721,10 +687,7 @@ impl Core {
             return false;
         };
         let users = self.recipients(inst, channel, keys.me);
-        let directory = keys
-            .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let directory = keys.directory.lock_any();
         let mut others = users.into_iter().filter(|user| *user != keys.me).peekable();
         others.peek().is_some() && others.all(|user| directory.is_verified(user))
     }
@@ -735,10 +698,7 @@ impl Core {
             return;
         };
         let users = self.recipients(inst, channel, keys.me);
-        let mut directory = keys
-            .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut directory = keys.directory.lock_any();
         for user in users.into_iter().filter(|user| *user != keys.me) {
             directory.set_verified(user, verified);
         }
@@ -747,18 +707,10 @@ impl Core {
     /// Forgets everything this device keeps for an instance's accounts: its keys, the channels'
     /// keys, the search index and whom it has seen.
     pub(crate) fn wipe_local_keys(&self, inst: &str) {
-        let removed = self
-            .inner
-            .accounts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(inst);
+        let removed = self.inner.accounts.lock_any().remove(inst);
         // Its file is saved on a thread of its own: a write under way would bring it back.
         if let Some(keys) = removed {
-            keys.directory
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .flush();
+            keys.directory.lock_any().flush();
         }
         let Some(paths) = self.paths() else {
             return;
@@ -802,10 +754,7 @@ impl Core {
 
 /// The safety number and devices of these people.
 pub(crate) fn keys_of(keys: &AccountKeys, users: &[Id]) -> ConversationKeys {
-    let directory = keys
-        .directory
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let directory = keys.directory.lock_any();
     let all: Vec<(Id, Vec<DeviceKeys>)> = users
         .iter()
         .map(|user| {

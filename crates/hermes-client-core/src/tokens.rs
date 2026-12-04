@@ -3,9 +3,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use crate::config::{WriteOptions, write_atomic_with};
+use crate::sync::LockAny;
 
 /// Keyring service name, one per build profile (`hermes` for the official build); the account
 /// is `<username>@<instance id>`.
@@ -78,11 +79,7 @@ impl TokenStore {
                     Err(_) => Ok(None),
                 }
             }
-            TokenStore::Memory(map) => Ok(map
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&account)
-                .cloned()),
+            TokenStore::Memory(map) => Ok(map.lock_any().get(&account).cloned()),
             #[cfg(test)]
             TokenStore::Failing => Err("the credential store is locked".to_owned()),
         }
@@ -138,9 +135,7 @@ impl TokenStore {
                 remove_from_file(path, &account)
             }
             TokenStore::Memory(map) => {
-                map.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&account);
+                map.lock_any().remove(&account);
                 Ok(())
             }
             #[cfg(test)]
@@ -250,14 +245,14 @@ fn write_file(path: &Path, tokens: &BTreeMap<String, String>) -> std::io::Result
 }
 
 fn write_to_file(path: &Path, account: &str, token: &str) -> std::io::Result<()> {
-    let _lock = FILE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let _lock = FILE_LOCK.lock_any();
     let mut tokens = read_file(path);
     tokens.insert(account.to_owned(), token.to_owned());
     write_file(path, &tokens)
 }
 
 fn remove_from_file(path: &Path, account: &str) -> std::io::Result<()> {
-    let _lock = FILE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let _lock = FILE_LOCK.lock_any();
     let mut tokens = read_file(path);
     if tokens.remove(account).is_some() {
         write_file(path, &tokens)?;

@@ -685,27 +685,29 @@ pub fn plain_text(store: &InstanceStore, space: Option<Id>, content: &str, max: 
 fn mention_names(store: &InstanceStore, channel: Id) -> Vec<(String, String)> {
     let space = store.space_of(channel);
     let state = space.and_then(|s| store.spaces.get(&s));
-    let mut users: Vec<hermes_proto::models::User> = match state {
-        Some(state) => state.members.values().map(|m| m.user.clone()).collect(),
+    let mut users: Vec<&hermes_proto::models::User> = match state {
+        Some(state) => state.members.values().map(|m| &m.user).collect(),
         None => store
             .channel(channel)
-            .map(|c| c.recipients.clone())
+            .map(|c| c.recipients.iter().collect())
             .unwrap_or_default(),
     };
     if let Some(me) = &store.me
         && !users.iter().any(|u| u.id == me.user.id)
     {
-        users.push(me.user.clone());
+        users.push(&me.user);
+    }
+    // How many people have each name, counted once: big servers have thousands of members.
+    let mut named: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for user in &users {
+        *named.entry(user.username.to_ascii_lowercase()).or_default() += 1;
     }
     let mut out = Vec::new();
     for user in &users {
         let id = user.id;
         out.push((format!("@{}", user.handle()), format!("<@{id}>")));
-        let same = users
-            .iter()
-            .filter(|u| u.username.eq_ignore_ascii_case(&user.username))
-            .count();
-        if same == 1 && user.discriminator.is_some() {
+        let alone = named.get(&user.username.to_ascii_lowercase()) == Some(&1);
+        if alone && user.discriminator.is_some() {
             out.push((format!("@{}", user.username), format!("<@{id}>")));
         }
     }

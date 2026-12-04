@@ -18,9 +18,10 @@
 //! (through [`Resolver`]), the gateway and voice alike. Its IPv6 addresses stay in the list
 //! behind them, so a host whose IPv4 is the broken one still answers.
 
+use crate::sync::LockAny;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
@@ -52,7 +53,7 @@ struct Names {
 static NAMES: LazyLock<Mutex<Names>> = LazyLock::new(Default::default);
 
 fn lock_names() -> std::sync::MutexGuard<'static, Names> {
-    NAMES.lock().unwrap_or_else(PoisonError::into_inner)
+    NAMES.lock_any()
 }
 
 /// The system's answer for `host` now, and how long it took. Nothing is remembered: for
@@ -174,7 +175,7 @@ pub const PREFER_IPV4_FOR: Duration = Duration::from_secs(10 * 60);
 static PREFER_IPV4: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 fn preferences() -> std::sync::MutexGuard<'static, HashMap<String, Instant>> {
-    PREFER_IPV4.lock().unwrap_or_else(PoisonError::into_inner)
+    PREFER_IPV4.lock_any()
 }
 
 /// Whether `host`'s IPv4 addresses go first right now.

@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use hermes_audio::{AudioEvent, AudioSettings, DeviceProblem, Engine, InputMode, Io, Sound};
@@ -30,6 +30,7 @@ use crate::config;
 use crate::core::{Core, CoreError, CoreEvent, InstanceId, Result, now_ms};
 use crate::e2ee::{self, VoiceCrypto};
 use crate::secure::{self, AccountKeys, DEVICES_MAX_AGE_MS};
+use crate::sync::LockAny;
 use crate::volumes::UserVolumes;
 
 pub const RECONNECT_ATTEMPTS: u32 = 5;
@@ -247,10 +248,7 @@ impl Voice {
                     let conn = lock(&link).clone();
                     if let Some(conn) = conn {
                         // Nothing leaves in clear: without a key yet, the packet is dropped.
-                        let sealed = crypto
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .seal_audio(&datagram);
+                        let sealed = crypto.lock_any().seal_audio(&datagram);
                         if let Some(sealed) = sealed {
                             // Never blocks; a full buffer drops the packet.
                             let _ = conn.send_datagram(sealed.into());
@@ -313,7 +311,7 @@ impl Voice {
 
 /// Locks `mutex` even if a thread panicked while holding it (see [`Voice`]).
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    mutex.lock_any()
 }
 
 /// `[voice]` of the config as engine settings.
@@ -476,11 +474,7 @@ impl Core {
             )
         };
         let keys = self.account_keys(&inst)?;
-        let crypto = self
-            .voice()
-            .crypto
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let crypto = self.voice().crypto.lock_any();
         let ready = settled && crypto.has_key();
         let mut waiting: Vec<Id> = participants
             .iter()
@@ -981,8 +975,8 @@ impl Core {
         *lock(&self.voice().link) = None;
         for attempt in 1..=RECONNECT_ATTEMPTS {
             self.set_status(generation, VoiceStatus::Reconnecting { attempt })?;
-            let delay = Duration::from_millis(500 * (1 << (attempt - 1)))
-                .mul_f64(rand::random_range(0.75..1.25));
+            let delay =
+                crate::retry::backoff(attempt, Duration::from_millis(500), Duration::MAX, 0.25);
             tokio::time::sleep(delay).await;
             self.with_session(generation, |_| ())?;
             let Ok(rest) = self.rest(inst) else {
@@ -1140,7 +1134,7 @@ impl Core {
                     // The guard is a temporary of this statement alone: not held while the
                     // packet is handed on below (nor nested with the state lock).
                     Ok(data) => {
-                        let opened = self.voice().crypto.lock().unwrap_or_else(PoisonError::into_inner).open_audio(&data);
+                        let opened = self.voice().crypto.lock_any().open_audio(&data);
                         match opened {
                         Some((AudioKind::Voice, sender, plain)) => {
                             self.voice().engine.receive(sender, plain);
@@ -1237,11 +1231,7 @@ impl Core {
             s.inst.clone()
         });
         if me.is_some() {
-            self.voice()
-                .crypto
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .reset();
+            self.voice().crypto.lock_any().reset();
         }
         let Some(inst) = me else {
             return;
@@ -1312,8 +1302,7 @@ impl Core {
         self.voice().engine.remove_participant(participant_id);
         self.voice()
             .crypto
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .remove_participant(participant_id);
         if let Some(Some((inst, user))) = left {
             self.set_speaking(inst, user, false);
@@ -1361,11 +1350,7 @@ impl Core {
             targets.sort_unstable();
             targets
         };
-        let revision = keys
-            .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .revision();
+        let revision = keys.directory.lock_any().revision();
         if keyed_for.as_ref() == Some(&(targets.clone(), revision)) {
             return;
         }
@@ -1400,28 +1385,16 @@ impl Core {
             });
             return;
         }
-        let revision = keys
-            .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .revision();
+        let revision = keys.directory.lock_any().revision();
         let (key_generation, seed, first) = {
-            let mut crypto = self
-                .voice()
-                .crypto
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut crypto = self.voice().crypto.lock_any();
             let first = !crypto.has_key();
             let (key_generation, seed) = crypto.new_key();
             (key_generation, seed, first)
         };
         let mut no_keys = Vec::new();
         for (participant, user) in &targets {
-            let devices = keys
-                .directory
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .live_devices(*user);
+            let devices = keys.directory.lock_any().live_devices(*user);
             if devices.is_empty() {
                 no_keys.push(*user);
                 continue;
@@ -1469,8 +1442,7 @@ impl Core {
         if still_here == Some(true) {
             self.voice()
                 .crypto
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+                .lock_any()
                 .use_key(key_generation, &seed);
             self.emit(CoreEvent::ScreenShares);
         }
@@ -1496,8 +1468,7 @@ impl Core {
         };
         let known = keys
             .directory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .device(sender, &key.device)
             .cloned();
         let device = match known {
@@ -1505,8 +1476,7 @@ impl Core {
             None => {
                 let _ = self.fetch_devices(&inst, &keys, &[sender], 0).await;
                 keys.directory
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
+                    .lock_any()
                     .device(sender, &key.device)
                     .cloned()
             }
@@ -1519,8 +1489,7 @@ impl Core {
             Ok(seed) => {
                 self.voice()
                     .crypto
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
+                    .lock_any()
                     .add_received(from, key.generation, &seed);
                 // The picture could not be read until now.
                 if watching {
@@ -1804,12 +1773,7 @@ impl Core {
             audio_level: voice::audio_level(level),
         };
         let datagram = header.encode_as(AudioKind::Share, opus);
-        let sealed = self
-            .voice()
-            .crypto
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .seal_audio(&datagram);
+        let sealed = self.voice().crypto.lock_any().seal_audio(&datagram);
         if let Some(sealed) = sealed {
             let _ = conn.send_datagram(sealed.into());
         }
@@ -1836,8 +1800,7 @@ impl Core {
         let sealed = self
             .voice()
             .crypto
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .seal_video(&header.encode(), &frame.data);
         // Nothing leaves in clear.
         let Some(data) = sealed else {
@@ -1903,11 +1866,11 @@ impl Core {
             let opened = data
                 .first_chunk::<{ voice::VIDEO_HEADER_LEN }>()
                 .and_then(|clear| {
-                    self.voice()
-                        .crypto
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .open_video(header.sender_id, clear, &data[voice::VIDEO_HEADER_LEN..])
+                    self.voice().crypto.lock_any().open_video(
+                        header.sender_id,
+                        clear,
+                        &data[voice::VIDEO_HEADER_LEN..],
+                    )
                 });
             let Some(opened) = opened else {
                 stats.skipped += 1;

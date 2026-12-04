@@ -8,7 +8,7 @@ use std::ops::Deref;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -32,6 +32,7 @@ use crate::store::{
     Changed, HistoryAnchor, InstanceStore, LocalId, PAGE, PendingMessage, PendingState,
     SNAPSHOT_MEMBER_CAP,
 };
+use crate::sync::{LockAny, RwLockAny};
 use crate::tls::{Recorder, Trust};
 use crate::tokens::TokenStore;
 use crate::voice::{Voice, VoiceStatus};
@@ -239,31 +240,39 @@ impl Store {
 }
 
 /// A read lock on the [`Store`] (see [`Core::store`]).
-pub struct StoreRef<'a>(RwLockReadGuard<'a, Store>);
+pub struct StoreRef<'a>(RwLockReadGuard<'a, Store>, Held);
+
+/// A write lock on the [`Store`] (see [`Core::store_mut`]).
+pub(crate) struct StoreMut<'a>(RwLockWriteGuard<'a, Store>, Held);
 
 #[cfg(debug_assertions)]
 thread_local! {
-    /// Store read locks this thread holds.
+    /// Store locks this thread holds.
     static HELD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-impl StoreRef<'_> {
-    fn enter() {
-        Self::check_unlocked();
-        #[cfg(debug_assertions)]
-        HELD.with(|h| h.set(h.get() + 1));
-    }
+/// Counts a store lock this thread holds while it lives. Locking the store again on a thread
+/// that holds it panics in debug builds: it can deadlock.
+struct Held;
 
-    /// Panics (debug builds) when this thread already holds a store lock: locking it again
-    /// can deadlock.
-    fn check_unlocked() {
+impl Held {
+    fn new() -> Held {
         #[cfg(debug_assertions)]
         HELD.with(|h| {
             assert!(
                 h.get() == 0,
                 "the store is locked again on a thread that already holds it; this can deadlock"
             );
+            h.set(h.get() + 1);
         });
+        Held
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        HELD.with(|h| h.set(h.get() - 1));
     }
 }
 
@@ -275,10 +284,17 @@ impl Deref for StoreRef<'_> {
     }
 }
 
-impl Drop for StoreRef<'_> {
-    fn drop(&mut self) {
-        #[cfg(debug_assertions)]
-        HELD.with(|h| h.set(h.get() - 1));
+impl Deref for StoreMut<'_> {
+    type Target = Store;
+
+    fn deref(&self) -> &Store {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for StoreMut<'_> {
+    fn deref_mut(&mut self) -> &mut Store {
+        &mut self.0
     }
 }
 
@@ -385,11 +401,7 @@ impl CoreEvents {
     /// whose event was folded into this one.
     fn received(&self, event: Option<CoreEvent>) -> Option<CoreEvent> {
         if let Some(CoreEvent::StoreChanged { inst, what }) = &event
-            && let Some(waiting) = self
-                .unseen
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_mut(inst.as_str())
+            && let Some(waiting) = self.unseen.lock_any().get_mut(inst.as_str())
         {
             waiting.remove(what);
         }
@@ -406,11 +418,8 @@ impl futures_util::Stream for CoreEvents {
     }
 }
 
-#[derive(Debug, Default)]
-struct Outbox {
-    queue: Mutex<VecDeque<(Id, LocalId)>>,
-    wake: Notify,
-}
+mod outbox;
+use outbox::Outbox;
 
 type HistoryRequests = HashMap<(Id, HistoryAnchor), tokio::sync::watch::Sender<Option<Result<()>>>>;
 
@@ -439,7 +448,7 @@ struct Focus {
     visible: HashSet<(InstanceId, Id)>,
 }
 
-/// This file takes every lock with `unwrap_or_else(PoisonError::into_inner)`, like the server:
+/// Every lock here is taken with `lock_any`, `read_any` or `write_any` (`crate::sync`):
 /// tokio keeps running after a task panics, and a lock that task held must not make every later
 /// call (and the UI reading the store) panic too. The state stays usable; at worst one update is
 /// half applied.
@@ -483,8 +492,7 @@ impl fmt::Debug for Core {
 async fn send_read_marks(handle: &InstanceHandle) {
     let marks: Vec<(Id, Id)> = handle
         .read_marks
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+        .lock_any()
         .iter()
         .map(|(c, m)| (*c, *m))
         .collect();
@@ -497,10 +505,7 @@ async fn send_read_marks(handle: &InstanceHandle) {
                 !err.is_network()
             }
         };
-        let mut marks = handle
-            .read_marks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut marks = handle.read_marks.lock_any();
         // A newer mark that came meanwhile still waits.
         if done && marks.get(&channel) == Some(&message) {
             marks.remove(&channel);
@@ -625,11 +630,7 @@ impl Core {
             event => {
                 // Changes after this event are reported after it, never folded into one
                 // before it (`Changed::All` after `LoggedOut` must come after it).
-                let mut unseen = self
-                    .inner
-                    .unseen
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
+                let mut unseen = self.inner.unseen.lock_any();
                 unseen.clear();
                 let _ = self.inner.events.send(event);
             }
@@ -643,11 +644,7 @@ impl Core {
     /// Emits `StoreChanged` for each `what`, unless the same one is still waiting in the
     /// stream (see [`CoreEvents`]). Call it after changing the store.
     pub(crate) fn changed(&self, inst: &str, what: impl IntoIterator<Item = Changed>) {
-        let mut unseen = self
-            .inner
-            .unseen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut unseen = self.inner.unseen.lock_any();
         for what in what {
             let fresh = match unseen.get_mut(inst) {
                 Some(waiting) => waiting.insert(what),
@@ -667,12 +664,7 @@ impl Core {
 
     /// Whether notifications are on, without cloning the whole config (once per message).
     fn notifications_enabled(&self) -> bool {
-        self.inner
-            .config
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .notifications
-            .enabled
+        self.inner.config.read_any().notifications.enabled
     }
 
     /// Read access to every instance's state. Do not hold it across an `.await`, and do not
@@ -680,13 +672,17 @@ impl Core {
     /// waiting writers go first, so a second read on the same thread waits for a writer that
     /// waits for the first read, and the thread hangs. Debug builds panic on that instead.
     pub fn store(&self) -> StoreRef<'_> {
-        StoreRef::enter();
-        StoreRef(
-            self.inner
-                .store
-                .read()
-                .unwrap_or_else(PoisonError::into_inner),
-        )
+        let held = Held::new();
+        let guard = self.inner.store.read_any();
+        StoreRef(guard, held)
+    }
+
+    /// The store, to change it. Counted like [`Core::store`]: `f` of [`Core::with_store`] must
+    /// not lock it again.
+    pub(crate) fn store_mut(&self) -> StoreMut<'_> {
+        let held = Held::new();
+        let guard = self.inner.store.write_any();
+        StoreMut(guard, held)
     }
 
     pub(crate) fn with_store<T>(
@@ -694,21 +690,11 @@ impl Core {
         inst: &str,
         f: impl FnOnce(&mut InstanceStore) -> T,
     ) -> Option<T> {
-        StoreRef::check_unlocked();
-        let mut store = self
-            .inner
-            .store
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        store.instances.get_mut(inst).map(f)
+        self.store_mut().instances.get_mut(inst).map(f)
     }
 
     pub fn config(&self) -> ClientConfig {
-        self.inner
-            .config
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.inner.config.read_any().clone()
     }
 
     pub fn paths(&self) -> Option<&ConfigPaths> {
@@ -726,13 +712,7 @@ impl Core {
     /// Changes the config in code (`|c| c.buffer.compact = true`) and writes `config.toml`.
     /// Comments and unknown keys in the file stay as they were.
     pub fn update_config(&self, change: impl FnOnce(&mut ClientConfig)) -> Result<()> {
-        change(
-            &mut self
-                .inner
-                .config
-                .write()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        change(&mut self.inner.config.write_any());
         self.save_config()
     }
 
@@ -740,11 +720,7 @@ impl Core {
     /// `config.toml`. Code that knows the setting uses [`Core::update_config`].
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         let new = config::set_value(&self.config(), key, value)?;
-        *self
-            .inner
-            .config
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = new;
+        *self.inner.config.write_any() = new;
         self.save_config()
     }
 
@@ -756,21 +732,13 @@ impl Core {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let watcher =
             config::watch(paths.config(), tx).map_err(|e| CoreError::Io(e.to_string()))?;
-        *self
-            .inner
-            .watcher
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(watcher);
+        *self.inner.watcher.lock_any() = Some(watcher);
         let core = self.clone();
         tokio::spawn(async move {
             while let Some(result) = rx.recv().await {
                 match result {
                     Ok(loaded) => {
-                        *core
-                            .inner
-                            .config
-                            .write()
-                            .unwrap_or_else(PoisonError::into_inner) = loaded.config;
+                        *core.inner.config.write_any() = loaded.config;
                         core.apply_audio_settings();
                         core.emit(CoreEvent::ConfigReloaded {
                             warnings: loaded.warnings,
@@ -789,8 +757,7 @@ impl Core {
     pub fn connected_accounts(&self) -> HashMap<InstanceId, String> {
         self.inner
             .instances
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .iter()
             .map(|(host, handle)| (host.clone(), handle.username.clone()))
             .collect()
@@ -801,32 +768,20 @@ impl Core {
     }
 
     pub fn status(&self, inst: &str) -> ConnStatus {
-        self.handle(inst).map_or(ConnStatus::LoggedOut, |h| {
-            h.status
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
-        })
+        self.handle(inst)
+            .map_or(ConnStatus::LoggedOut, |h| h.status.lock_any().clone())
     }
 
     /// How long `inst` has not been connected; `None` while it is (or when it is unknown). A
     /// short blip, such as resuming, can be told apart from a real outage with it.
     pub fn down_for(&self, inst: &str) -> Option<std::time::Duration> {
         let handle = self.handle(inst)?;
-        let since = *handle
-            .down_since
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let since = *handle.down_since.lock_any();
         since.map(|at| at.elapsed())
     }
 
     fn handle(&self, inst: &str) -> Option<Arc<InstanceHandle>> {
-        self.inner
-            .instances
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(inst)
-            .cloned()
+        self.inner.instances.lock_any().get(inst).cloned()
     }
 
     fn handle_or_err(&self, inst: &str) -> Result<Arc<InstanceHandle>> {
@@ -840,13 +795,7 @@ impl Core {
     }
 
     fn trust(&self, host: &HostPort) -> Trust {
-        match self
-            .inner
-            .known_hosts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(host)
-        {
+        match self.inner.known_hosts.lock_any().get(host) {
             Some(fp) => Trust::Pinned(fp),
             None => Trust::Ca,
         }
@@ -964,12 +913,7 @@ impl Core {
         host: &HostPort,
         seen: &crate::tls::SeenCertificate,
     ) -> CertStatus {
-        let pinned = self
-            .inner
-            .known_hosts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(host);
+        let pinned = self.inner.known_hosts.lock_any().get(host);
         match pinned {
             Some(p) if p == seen.fingerprint => CertStatus::Pinned,
             Some(pinned) => CertStatus::Changed { pinned },
@@ -981,11 +925,7 @@ impl Core {
     /// Pins a fingerprint for a host (trust on first use, an invite's `#fp=`, or "I re-generated
     /// the certificate").
     pub fn trust_fingerprint(&self, host: &HostPort, fingerprint: Fingerprint) -> Result<()> {
-        self.inner
-            .known_hosts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .trust(host, fingerprint)?;
+        self.inner.known_hosts.lock_any().trust(host, fingerprint)?;
         Ok(())
     }
 
@@ -1004,11 +944,7 @@ impl Core {
             .instances
             .iter()
             .any(|i| i.url.authority() == host.authority());
-        let mut known = self
-            .inner
-            .known_hosts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut known = self.inner.known_hosts.lock_any();
         if added || known.get(host).is_some() {
             return Ok(false);
         }
@@ -1131,11 +1067,7 @@ impl Core {
             gateway::client_info(&self.inner.client_name),
             tx,
         );
-        let presence = *self
-            .inner
-            .presence
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let presence = *self.inner.presence.lock_any();
         if presence != PresenceStatus::Online {
             gateway.send(Command::Presence(presence));
         }
@@ -1155,13 +1087,9 @@ impl Core {
         });
         self.inner
             .instances
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .insert(entry.id.clone(), handle.clone());
-        self.inner
-            .store
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.store_mut()
             .instances
             .entry(entry.id.clone())
             .or_default();
@@ -1187,17 +1115,8 @@ impl Core {
     fn disconnect(&self, inst: &str, handle: &InstanceHandle) {
         self.leave_voice_on(inst);
         let _ = self.inner.tokens.delete(inst, &handle.username);
-        self.inner
-            .instances
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(inst);
-        self.inner
-            .store
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .instances
-            .remove(inst);
+        self.inner.instances.lock_any().remove(inst);
+        self.store_mut().instances.remove(inst);
         self.emit(CoreEvent::InstanceStatus {
             inst: inst.to_owned(),
             status: ConnStatus::LoggedOut,
@@ -1264,28 +1183,14 @@ impl Core {
 
     /// Changes my presence without making it the status chosen: going idle by itself.
     pub fn set_presence_for_now(&self, status: PresenceStatus) {
-        *self
-            .inner
-            .presence
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = status;
-        for handle in self
-            .inner
-            .instances
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-        {
+        *self.inner.presence.lock_any() = status;
+        for handle in self.inner.instances.lock_any().values() {
             handle.gateway.send(Command::Presence(status));
         }
     }
 
     pub fn presence(&self) -> PresenceStatus {
-        *self
-            .inner
-            .presence
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        *self.inner.presence.lock_any()
     }
 
     /// The web invite link for `code`, with `#fp=` when the instance's certificate is pinned.
@@ -1295,8 +1200,7 @@ impl Core {
         let fragment = self
             .inner
             .known_hosts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .get(host)
             .map_or_else(String::new, |fp| format!("#fp={fp}"));
         Some(format!("{}/invite/{code}{fragment}", host.url()))
@@ -1336,12 +1240,9 @@ impl Core {
             }
             match event {
                 GatewayEvent::Status(status) => {
-                    *handle.status.lock().unwrap_or_else(PoisonError::into_inner) = status.clone();
+                    *handle.status.lock_any() = status.clone();
                     {
-                        let mut since = handle
-                            .down_since
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner);
+                        let mut since = handle.down_since.lock_any();
                         if status == ConnStatus::Connected {
                             *since = None;
                         } else if since.is_none() {
@@ -1350,7 +1251,7 @@ impl Core {
                     }
                     let _ = handle.connected.send(status == ConnStatus::Connected);
                     if status == ConnStatus::Connected {
-                        handle.outbox.wake.notify_one();
+                        handle.outbox.wake();
                     }
                     if status == ConnStatus::LoggedOut {
                         let _ = self.inner.tokens.delete(&inst, &handle.username);
@@ -1495,11 +1396,7 @@ impl Core {
     /// Only called while notifications are on.
     fn maybe_notify(&self, inst: &str, message: &Message, now: i64) {
         let focused = {
-            let focus = self
-                .inner
-                .focus
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let focus = self.inner.focus.lock_any();
             focus.app_focused
                 && focus
                     .visible
@@ -1553,37 +1450,24 @@ impl Core {
         let now = now_ms();
         let visible: HashSet<_> = channels.into_iter().collect();
         {
-            let mut store = self
-                .inner
-                .store
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut store = self.store_mut();
             for (inst, channel) in &visible {
                 if let Some(s) = store.instances.get_mut(inst) {
                     s.window_mut(*channel).last_viewed = now;
                 }
             }
         }
-        self.inner
-            .focus
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .visible = visible;
+        self.inner.focus.lock_any().visible = visible;
     }
 
     pub fn set_app_focused(&self, focused: bool) {
-        self.inner
-            .focus
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .app_focused = focused;
+        self.inner.focus.lock_any().app_focused = focused;
     }
 
     fn visible_channels(&self, inst: &str) -> Vec<Id> {
         self.inner
             .focus
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .visible
             .iter()
             .filter(|(i, _)| i == inst)
@@ -1619,10 +1503,7 @@ impl Core {
         let handle = self.handle_or_err(inst)?;
         let key = (channel, anchor);
         let mut result = {
-            let mut active = handle
-                .history
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut active = handle.history.lock_any();
             if let Some(sender) = active.get(&key) {
                 sender.subscribe()
             } else {
@@ -1640,12 +1521,7 @@ impl Core {
                     .catch_unwind()
                     .await
                     .unwrap_or_else(|_| Err(CoreError::Io("loading history failed".into())));
-                    if let Some(sender) = handle
-                        .history
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(&key)
-                    {
+                    if let Some(sender) = handle.history.lock_any().remove(&key) {
                         sender.send_replace(Some(fetched));
                     }
                 });
@@ -1710,252 +1586,6 @@ impl Core {
     pub fn restore_channels(&self, inst: &str, old: Vec<hermes_proto::models::Channel>) {
         if let Some(changed) = self.with_store(inst, |s| s.restore_channels(old)) {
             self.changed(inst, changed);
-        }
-    }
-
-    /// Sends a message optimistically: it shows up as pending right away and is replaced by the
-    /// real one when the server accepts it. While disconnected, up to 50 messages queue up.
-    pub fn send_message(&self, inst: &str, channel: Id, draft: Draft) -> Result<LocalId> {
-        let handle = self.handle_or_err(inst)?;
-        let local_id = self.inner.next_local.fetch_add(1, Ordering::Relaxed);
-        let queued = handle
-            .outbox
-            .queue
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len();
-        let state = if queued >= MAX_QUEUED {
-            PendingState::Failed("Too many unsent messages".into())
-        } else if *handle.connected.borrow() {
-            PendingState::Sending
-        } else {
-            PendingState::Queued
-        };
-        let failed = matches!(state, PendingState::Failed(_));
-        let pending = PendingMessage {
-            local_id,
-            nonce: uuid_v4(),
-            channel_id: channel,
-            content: draft.content,
-            reply_to: draft.reply_to,
-            attachments: draft.attachments,
-            state,
-            created_at: now_ms(),
-        };
-        self.with_store(inst, |s| s.add_pending(pending));
-        self.changed(inst, [Changed::Messages(channel)]);
-        if !failed {
-            handle
-                .outbox
-                .queue
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push_back((channel, local_id));
-            handle.outbox.wake.notify_one();
-        }
-        Ok(local_id)
-    }
-
-    /// Sends a failed message again.
-    pub fn retry_message(&self, inst: &str, channel: Id, local_id: LocalId) -> Result<()> {
-        let handle = self.handle_or_err(inst)?;
-        let found = self.with_store(inst, |s| {
-            s.pending_mut(channel, local_id)
-                .map(|p| p.state = PendingState::Queued)
-                .is_some()
-        });
-        if found == Some(true) {
-            handle
-                .outbox
-                .queue
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push_back((channel, local_id));
-            handle.outbox.wake.notify_one();
-            self.changed(inst, [Changed::Messages(channel)]);
-        }
-        Ok(())
-    }
-
-    /// Deletes a pending (failed or queued) message without sending it.
-    pub fn discard_message(&self, inst: &str, channel: Id, local_id: LocalId) {
-        if let Some(handle) = self.handle(inst) {
-            handle
-                .outbox
-                .queue
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|&(_, id)| id != local_id);
-        }
-        self.with_store(inst, |s| s.remove_pending(channel, local_id));
-        self.changed(inst, [Changed::Messages(channel)]);
-    }
-
-    fn set_pending_state(&self, inst: &str, channel: Id, local_id: LocalId, state: PendingState) {
-        self.with_store(inst, |s| {
-            if let Some(p) = s.pending_mut(channel, local_id) {
-                p.state = state;
-            }
-        });
-        self.changed(inst, [Changed::Messages(channel)]);
-    }
-
-    /// Sends queued messages one at a time, in order, while connected.
-    async fn outbox(self, inst: InstanceId, handle: Arc<InstanceHandle>) {
-        let mut connected = handle.connected.subscribe();
-        // Times in a row the channel had a newer key than the message was sealed with.
-        let mut conflicts = 0u8;
-        loop {
-            // Stop when the instance was removed or replaced.
-            if !self.handle(&inst).is_some_and(|h| Arc::ptr_eq(&h, &handle)) {
-                return;
-            }
-            if !*connected.borrow_and_update() {
-                tokio::select! {
-                    r = connected.changed() => if r.is_err() { return },
-                    () = tokio::time::sleep(Duration::from_secs(30)) => {}
-                }
-                continue;
-            }
-            let next = handle
-                .outbox
-                .queue
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pop_front();
-            let Some((channel, local_id)) = next else {
-                tokio::select! {
-                    () = handle.outbox.wake.notified() => {}
-                    () = tokio::time::sleep(Duration::from_secs(30)) => {}
-                }
-                continue;
-            };
-            let request = self.with_store(&inst, |s| {
-                s.pending_mut(channel, local_id).map(|p| {
-                    p.state = PendingState::Sending;
-                    (
-                        hermes_proto::api::SendMessageRequest {
-                            content: p.content.clone(),
-                            nonce: p.nonce.clone(),
-                            reply_to_id: p.reply_to,
-                            attachment_ids: p
-                                .attachments
-                                .iter()
-                                .flat_map(|a| {
-                                    let thumb = a.sealed.as_ref().and_then(|s| s.thumb.as_ref());
-                                    std::iter::once(a.id).chain(thumb.map(|t| t.id))
-                                })
-                                .collect(),
-                            e2ee: None,
-                            mentions: None,
-                        },
-                        p.attachments.clone(),
-                    )
-                })
-            });
-            let Some(Some((mut request, attachments))) = request else {
-                continue; // discarded meanwhile
-            };
-            self.changed(&inst, [Changed::Messages(channel)]);
-            // What is encrypted here leaves this device sealed, or not at all.
-            if self.channel_is_encrypted(&inst, channel) {
-                match self
-                    .seal(
-                        &inst,
-                        channel,
-                        &request.content,
-                        &attachments,
-                        request.reply_to_id,
-                        None,
-                    )
-                    .await
-                {
-                    Ok(envelope) => {
-                        if !self.channel_is_private(&inst, channel) {
-                            request.mentions = Some(markup::extract_mentions(&request.content));
-                        }
-                        request.content.clear();
-                        request.e2ee = Some(envelope);
-                    }
-                    Err(CoreError::Rest(err)) if err.is_network() => {
-                        handle
-                            .outbox
-                            .queue
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .push_front((channel, local_id));
-                        self.set_pending_state(&inst, channel, local_id, PendingState::Queued);
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                        continue;
-                    }
-                    Err(err) => {
-                        self.set_pending_state(
-                            &inst,
-                            channel,
-                            local_id,
-                            PendingState::Failed(err.to_string()),
-                        );
-                        continue;
-                    }
-                }
-            }
-            match handle.rest.send_message(channel, &request).await {
-                Ok(mut message) => {
-                    conflicts = 0;
-                    self.open_message(&inst, &mut message).await;
-                    let id = message.id;
-                    self.with_store(&inst, |s| s.resolve_pending(local_id, message));
-                    self.changed(
-                        &inst,
-                        [Changed::Messages(channel), Changed::ReadState(channel)],
-                    );
-                    self.mark_read(&inst, channel, id);
-                }
-                // The channel moved to a newer key meanwhile: sealed again under that one.
-                Err(rest::Error::Api(err))
-                    if err.code == ErrorCode::Conflict
-                        && request.e2ee.is_some()
-                        && conflicts < 3 =>
-                {
-                    conflicts += 1;
-                    self.key_epoch_changed(&inst, channel);
-                    handle
-                        .outbox
-                        .queue
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push_front((channel, local_id));
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-                Err(rest::Error::Api(err)) if err.code == ErrorCode::RateLimited => {
-                    handle
-                        .outbox
-                        .queue
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push_front((channel, local_id));
-                    let wait = err.retry_after_ms.unwrap_or(1000).clamp(100, 60_000);
-                    tokio::time::sleep(Duration::from_millis(wait)).await;
-                }
-                Err(err) if err.is_network() => {
-                    handle
-                        .outbox
-                        .queue
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push_front((channel, local_id));
-                    self.set_pending_state(&inst, channel, local_id, PendingState::Queued);
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                }
-                Err(err) => {
-                    self.set_pending_state(
-                        &inst,
-                        channel,
-                        local_id,
-                        PendingState::Failed(err.to_string()),
-                    );
-                }
-            }
         }
     }
 
@@ -2175,10 +1805,7 @@ impl Core {
             return;
         }
         {
-            let mut marks = handle
-                .read_marks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut marks = handle.read_marks.lock_any();
             let mark = marks.entry(channel).or_insert(message);
             *mark = (*mark).max(message);
         }
@@ -2196,20 +1823,13 @@ impl Core {
     fn restore_read_marks(&self, inst: &str, handle: &Arc<InstanceHandle>) {
         let mut marks: Vec<(Id, Id)> = handle
             .read_marks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .iter()
             .map(|(c, m)| (*c, *m))
             .collect();
         let sync = self.config().privacy.send_read_marks;
         if !sync {
-            marks.extend(
-                self.inner
-                    .local_reads
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .of(inst),
-            );
+            marks.extend(self.inner.local_reads.lock_any().of(inst));
         }
         if marks.is_empty() {
             return;
@@ -2223,14 +1843,7 @@ impl Core {
 
     /// Sends every waiting read mark now (the app is closing or losing the focus).
     pub async fn flush_read_marks(&self) {
-        let handles: Vec<_> = self
-            .inner
-            .instances
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .cloned()
-            .collect();
+        let handles: Vec<_> = self.inner.instances.lock_any().values().cloned().collect();
         futures_util::future::join_all(handles.iter().map(|h| send_read_marks(h))).await;
     }
 
@@ -2240,15 +1853,9 @@ impl Core {
         let pending = self
             .inner
             .instances
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .values()
-            .any(|h| {
-                !h.read_marks
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .is_empty()
-            });
+            .any(|h| !h.read_marks.lock_any().is_empty());
         if !pending {
             return;
         }
@@ -2266,8 +1873,7 @@ impl Core {
         let changed = self
             .inner
             .local_reads
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .set(inst, channel, message);
         if !changed {
             return;
@@ -2275,13 +1881,7 @@ impl Core {
         let core = self.clone();
         tokio::task::spawn_blocking(move || {
             // Saved under the lock, so the last write has the newest marks.
-            if let Err(err) = core
-                .inner
-                .local_reads
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .save()
-            {
+            if let Err(err) = core.inner.local_reads.lock_any().save() {
                 tracing::warn!("read marks: {err}");
             }
         });
@@ -2293,11 +1893,7 @@ impl Core {
             return;
         };
         // A waiting read mark would undo this.
-        handle
-            .read_marks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&channel);
+        handle.read_marks.lock_any().remove(&channel);
         let before = Id(message.0.saturating_sub(1));
         self.with_store(inst, |s| {
             let mention_count = s.read_states.get(&channel).map_or(0, |r| r.mention_count);
@@ -2337,10 +1933,7 @@ impl Core {
             return;
         };
         {
-            let mut sent = handle
-                .typing_sent
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut sent = handle.typing_sent.lock_any();
             let now = Instant::now();
             if sent
                 .get(&channel)
@@ -2417,17 +2010,12 @@ impl Core {
                     let visible: Vec<(InstanceId, Id)> = core
                         .inner
                         .focus
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
+                        .lock_any()
                         .visible
                         .iter()
                         .cloned()
                         .collect();
-                    let mut store = core
-                        .inner
-                        .store
-                        .write()
-                        .unwrap_or_else(PoisonError::into_inner);
+                    let mut store = core.store_mut();
                     for (inst, s) in &mut store.instances {
                         for channel in s.expire_typing(now) {
                             changes.push((inst.clone(), Changed::Typing(channel)));

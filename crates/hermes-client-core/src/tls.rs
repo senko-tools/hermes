@@ -1,7 +1,7 @@
 //! TLS for REST and the gateway (PLAN.md section 13): normal CA validation through the OS trust
 //! store, or pinning to a known certificate fingerprint for self-signed instances.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -9,6 +9,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 
 use crate::address::Fingerprint;
+use crate::sync::LockAny;
 
 /// How a server certificate is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,7 +164,7 @@ impl Recorder {
     }
 
     pub fn seen(&self) -> Option<SeenCertificate> {
-        *self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.seen.lock_any()
     }
 }
 
@@ -180,7 +181,7 @@ impl ServerCertVerifier for Recorder {
             ca.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
                 .is_ok()
         });
-        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(SeenCertificate {
+        *self.seen.lock_any() = Some(SeenCertificate {
             fingerprint: Fingerprint::of(end_entity),
             ca_valid,
         });

@@ -113,9 +113,7 @@ const RECONNECT_SPREAD_MS: u64 = 5_000;
 /// Backoff before reconnect attempt `attempt` (1-based): 1 s, 2 s, 4 s, … capped at 30 s,
 /// with ±20 % jitter.
 pub fn backoff(attempt: u32) -> Duration {
-    let base = Duration::from_secs(1u64 << attempt.saturating_sub(1).min(5)).min(MAX_BACKOFF);
-    let jitter = rand::random_range(0.8..1.2);
-    base.mul_f64(jitter)
+    crate::retry::backoff(attempt, Duration::from_secs(1), MAX_BACKOFF, 0.2)
 }
 
 /// Heartbeat interval with ±10 % jitter.

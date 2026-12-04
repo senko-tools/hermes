@@ -34,6 +34,7 @@ use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::config::{WriteOptions, write_atomic_with};
+use crate::sync::LockAny;
 
 const WRAP_INFO: &[u8] = b"hermes-e2ee/v1/wrap";
 const MESSAGE_SIG: &[u8] = b"hermes-e2ee/v1/message";
@@ -1270,7 +1271,7 @@ struct SaveState {
 impl Saver {
     fn save(&self, path: &Path, bytes: Vec<u8>) {
         let (lock, _) = &*self.state;
-        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = lock.lock_any();
         state.pending = Some(bytes);
         if state.writing {
             return;
@@ -1289,7 +1290,7 @@ impl Saver {
 
     fn flush(&self) {
         let (lock, done) = &*self.state;
-        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = lock.lock_any();
         while state.writing {
             state = done.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
@@ -1300,7 +1301,7 @@ fn write_pending(shared: &(Mutex<SaveState>, Condvar), path: &Path) {
     let (lock, done) = shared;
     loop {
         let bytes = {
-            let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = lock.lock_any();
             match state.pending.take() {
                 Some(bytes) => bytes,
                 None => {
@@ -1549,8 +1550,7 @@ impl VoiceCrypto {
         let mut counter = [0u8; 8];
         counter[2..].copy_from_slice(&prefix[1..]);
         self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .lock_any()
             .entry((sender, prefix[0], stream as u8))
             .or_default()
             .accept(u64::from_be_bytes(counter))
