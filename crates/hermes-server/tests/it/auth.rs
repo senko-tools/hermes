@@ -258,6 +258,92 @@ async fn login_logout_and_sessions() {
 }
 
 #[tokio::test]
+async fn sessions_say_what_device_they_are_and_can_be_named() {
+    let server = start("session-details", RegistrationMode::Open).await;
+    let (first, _, _) = server.owner().await;
+    let login = server
+        .post(
+            "/auth/login",
+            None,
+            json!({
+                "username": "owner",
+                "password": "correct horse",
+                "device_name": "hermes-gui on windows",
+                "device": {
+                    "client_version": " Hermes 1.5.0 ",
+                    "os": "Windows 11",
+                    "hostname": "DESK\u{202E}TOP\n"
+                }
+            }),
+        )
+        .await
+        .ok();
+    let second = login["token"].as_str().unwrap().to_owned();
+    let sessions = server.get("/auth/sessions", Some(&second)).await.ok();
+    let new = &sessions[1];
+    assert_eq!(new["current"], true);
+    // Cleaned, not refused: a description is never a reason to fail a sign-in.
+    assert_eq!(new["device"]["client_version"], "Hermes 1.5.0");
+    assert_eq!(new["device"]["hostname"], "DESKTOP");
+    // An older client's session says nothing about itself.
+    assert_eq!(sessions[0]["device"], json!({}));
+    let (old_id, new_id) = (
+        sessions[0]["id"].as_str().unwrap().to_owned(),
+        new["id"].as_str().unwrap().to_owned(),
+    );
+    let old_path = format!("/auth/sessions/{old_id}");
+
+    // Any of my sessions can be named, and the name cleared again.
+    let res = server
+        .patch(&old_path, Some(&second), json!({ "label": "Old PC" }))
+        .await;
+    assert_eq!(res.status, 204);
+    let sessions = server.get("/auth/sessions", Some(&first)).await.ok();
+    assert_eq!(sessions[0]["label"], "Old PC");
+    server
+        .patch(&old_path, Some(&second), json!({ "label": "a\nb" }))
+        .await
+        .err(400, "VALIDATION_FAILED");
+    let res = server
+        .patch(&old_path, Some(&second), json!({ "label": "" }))
+        .await;
+    assert_eq!(res.status, 204);
+    let sessions = server.get("/auth/sessions", Some(&first)).await.ok();
+    assert!(sessions[0].get("label").is_none(), "{sessions}");
+
+    // Only a device itself says what it is.
+    server
+        .patch(
+            &old_path,
+            Some(&second),
+            json!({ "device": { "os": "Linux" } }),
+        )
+        .await
+        .err(400, "BAD_REQUEST");
+    let res = server
+        .patch(
+            &old_path,
+            Some(&first),
+            json!({ "device": { "os": "Arch Linux" } }),
+        )
+        .await;
+    assert_eq!(res.status, 204);
+    let sessions = server.get("/auth/sessions", Some(&first)).await.ok();
+    assert_eq!(sessions[0]["device"], json!({ "os": "Arch Linux" }));
+
+    // Nobody else's.
+    let (other, _) = server.register("eve", None).await;
+    server
+        .patch(
+            &format!("/auth/sessions/{new_id}"),
+            Some(&other),
+            json!({ "label": "mine now" }),
+        )
+        .await
+        .err(404, "NOT_FOUND");
+}
+
+#[tokio::test]
 async fn disabled_accounts_are_locked_out() {
     let server = start("disabled", RegistrationMode::Open).await;
     server.owner().await;

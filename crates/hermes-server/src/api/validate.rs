@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use hermes_proto::ApiError;
+use hermes_proto::api::DeviceDetails;
 
 use super::Error;
 
@@ -106,6 +107,26 @@ pub fn device_name(raw: &str) -> Result<String, String> {
     }
     name_characters(name)?;
     Ok(name.to_owned())
+}
+
+/// What a device says about itself, made safe to show: each part trimmed, cut to
+/// [`DeviceDetails::MAX_CHARS`], without control characters; what is left empty is dropped.
+/// Lenient on purpose: a device's description is never a reason to refuse a sign-in.
+pub fn device_details(raw: DeviceDetails) -> DeviceDetails {
+    let clean = |part: Option<String>| {
+        let text: String = part?
+            .chars()
+            .filter(|c| !c.is_control() && !is_bidi_control(*c))
+            .take(DeviceDetails::MAX_CHARS)
+            .collect();
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    DeviceDetails {
+        client_version: clean(raw.client_version),
+        os: clean(raw.os),
+        hostname: clean(raw.hostname),
+    }
 }
 
 pub const SPACE_NAME_CHARS: (usize, usize) = (2, 64);
@@ -213,6 +234,23 @@ mod tests {
             "counts characters, not bytes"
         );
         assert!(password(&"x".repeat(257), 8).is_err());
+    }
+
+    #[test]
+    fn device_details_are_cleaned_not_refused() {
+        let details = device_details(DeviceDetails {
+            client_version: Some("  Hermes 1.5.0 ".into()),
+            os: Some("Win\u{202E}dows\n10".into()),
+            hostname: Some("   ".into()),
+        });
+        assert_eq!(details.client_version.as_deref(), Some("Hermes 1.5.0"));
+        assert_eq!(details.os.as_deref(), Some("Windows10"));
+        assert_eq!(details.hostname, None);
+        let long = device_details(DeviceDetails {
+            hostname: Some("x".repeat(100)),
+            ..DeviceDetails::default()
+        });
+        assert_eq!(long.hostname.unwrap().len(), DeviceDetails::MAX_CHARS);
     }
 
     #[test]

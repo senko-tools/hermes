@@ -33,6 +33,7 @@ const AUTHENTICATED: &[(&str, &str)] = &[
     ("POST", "/auth/logout"),
     ("GET", "/auth/sessions"),
     ("DELETE", "/auth/sessions/1000"),
+    ("PATCH", "/auth/sessions/1000"),
     ("GET", "/users/@me"),
     ("POST", "/users/@me/password"),
     ("POST", "/spaces"),

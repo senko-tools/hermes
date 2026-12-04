@@ -82,6 +82,32 @@ pub struct RegisterRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invite_code: Option<String>,
     pub device_name: String,
+    /// What tells this device apart in the list of sessions (newer clients).
+    #[serde(default, skip_serializing_if = "DeviceDetails::is_empty")]
+    pub device: DeviceDetails,
+}
+
+/// What a client says about the device a session runs on, so the person can tell their
+/// sessions apart. Each part is optional and at most 64 characters; servers drop anything else.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceDetails {
+    /// The app and its version, e.g. "Hermes 1.5.0".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_version: Option<String>,
+    /// The system, e.g. "Windows 10" or "Arch Linux".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    /// The computer's name; clients send it only when the person allows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+}
+
+impl DeviceDetails {
+    pub const MAX_CHARS: usize = 64;
+
+    pub fn is_empty(&self) -> bool {
+        self.client_version.is_none() && self.os.is_none() && self.hostname.is_none()
+    }
 }
 
 /// `POST /auth/login`.
@@ -90,6 +116,8 @@ pub struct LoginRequest {
     pub username: String,
     pub password: String,
     pub device_name: String,
+    #[serde(default, skip_serializing_if = "DeviceDetails::is_empty")]
+    pub device: DeviceDetails,
     /// The code from an authenticator, on accounts that have two-factor login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp: Option<String>,
@@ -197,6 +225,30 @@ pub struct SessionInfo {
     pub last_seen_at: i64,
     /// The session making the request.
     pub current: bool,
+    /// What the device said about itself (older servers and sessions: empty).
+    #[serde(default)]
+    pub device: DeviceDetails,
+    /// The address it was last used from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_ip: Option<String>,
+    /// The name the person gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// `PATCH /auth/sessions/{id}`: renames one of my sessions, or (for the current one) updates
+/// what its device says about itself. Absent fields stay as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionPatch {
+    /// `Some(None)` or an empty name clears it.
+    #[serde(
+        default,
+        deserialize_with = "patch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub label: Patch<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceDetails>,
 }
 
 /// `POST /users/@me/password`. Revokes all other sessions.

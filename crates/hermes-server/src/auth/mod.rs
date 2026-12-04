@@ -227,7 +227,11 @@ impl FromRequestParts<Arc<AppState>> for Auth {
 
         let now = now_ms();
         if now - session.last_seen_at >= TOUCH_INTERVAL_MS {
-            db::auth::touch_session(&state.db.write, session.id, now).await?;
+            let ip = parts
+                .extensions
+                .get::<axum::extract::ConnectInfo<crate::api::PeerAddr>>()
+                .map(|info| state.client_ip(info.0.0, &parts.headers).to_string());
+            db::auth::touch_session(&state.db.write, session.id, now, ip.as_deref()).await?;
             state.sessions.touched(&hash, now);
         }
         Ok(Auth {

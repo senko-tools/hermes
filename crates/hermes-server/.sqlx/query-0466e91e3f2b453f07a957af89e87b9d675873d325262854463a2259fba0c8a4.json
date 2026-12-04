@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE sessions SET\n           label = CASE WHEN ? THEN ? ELSE label END,\n           client_version = CASE WHEN ? THEN ? ELSE client_version END,\n           os = CASE WHEN ? THEN ? ELSE os END,\n           hostname = CASE WHEN ? THEN ? ELSE hostname END\n         WHERE id = ? AND user_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "0466e91e3f2b453f07a957af89e87b9d675873d325262854463a2259fba0c8a4"
+}

@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use hermes_proto::api::{AuthResponse, LoginRequest, RegisterRequest, SessionInfo};
+use hermes_proto::api::{
+    AuthResponse, DeviceDetails, LoginRequest, RegisterRequest, SessionInfo, SessionPatch,
+};
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use hermes_proto::models::{PrivacySettings, User};
@@ -163,7 +165,16 @@ pub async fn register(
     if let Some(space_id) = join_space {
         db::spaces::insert_member(&mut tx, space_id, user_id, now).await?;
     }
-    let session_id = insert_session(&mut tx, &state, user_id, &token, &device_name).await?;
+    let session_id = insert_session(
+        &mut tx,
+        &state,
+        user_id,
+        &token,
+        &device_name,
+        req.device,
+        ip,
+    )
+    .await?;
     tx.commit().await?;
 
     let user = CachedUser {
@@ -226,15 +237,20 @@ async fn insert_session(
     user_id: Id,
     token: &str,
     device_name: &str,
+    device: DeviceDetails,
+    ip: std::net::IpAddr,
 ) -> ApiResult<Id> {
     let id = state.ids.next();
+    // Tests serve without connect info: no address then.
+    let ip = (!ip.is_unspecified()).then(|| ip.to_string());
     let session = db::auth::NewSession {
         id,
         user_id,
         token_hash: &auth::token_hash(token),
         device_name,
+        device: &validate::device_details(device),
         created_at: now_ms(),
-        ip: None,
+        ip: ip.as_deref(),
     };
     db::auth::insert_session(conn, &session).await?;
     Ok(id)
@@ -246,7 +262,7 @@ pub async fn login(
     Json(req): Json<LoginRequest>,
 ) -> ApiResult<Json<AuthResponse>> {
     let name = req.username.trim().to_owned();
-    let result = login_checked(&state, req).await;
+    let result = login_checked(&state, req, ip).await;
     match &result {
         Ok(Json(res)) => tracing::info!(
             target: AUTH,
@@ -264,7 +280,11 @@ pub async fn login(
     result
 }
 
-async fn login_checked(state: &AppState, req: LoginRequest) -> ApiResult<Json<AuthResponse>> {
+async fn login_checked(
+    state: &AppState,
+    req: LoginRequest,
+    ip: std::net::IpAddr,
+) -> ApiResult<Json<AuthResponse>> {
     let mut fields = Fields::new();
     let device_name = fields.check("device_name", validate::device_name(&req.device_name));
     if req.password.chars().count() > validate::MAX_PASSWORD_CHARS {
@@ -344,7 +364,16 @@ async fn login_checked(state: &AppState, req: LoginRequest) -> ApiResult<Json<Au
 
     let token = auth::new_token();
     let mut conn = state.db.write.acquire().await?;
-    insert_session(&mut conn, state, credentials.user_id, &token, &device_name).await?;
+    insert_session(
+        &mut conn,
+        state,
+        credentials.user_id,
+        &token,
+        &device_name,
+        req.device,
+        ip,
+    )
+    .await?;
     Ok(Json(AuthResponse { token, user }))
 }
 
@@ -379,9 +408,51 @@ pub async fn list_sessions(
                 created_at: s.created_at,
                 last_seen_at: s.last_seen_at,
                 current: s.id == auth.session_id,
+                device: s.device,
+                last_ip: s.last_ip,
+                label: s.label,
             })
             .collect(),
     ))
+}
+
+/// Renames one of my sessions; for the current one the device may also update what it says
+/// about itself (a client that signed in before it sent that).
+pub async fn update_session(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path(session_id): Path<Id>,
+    Json(req): Json<SessionPatch>,
+) -> ApiResult<StatusCode> {
+    if req.device.is_some() && session_id != auth.session_id {
+        return Err(Error::bad_request(
+            "Only the device itself can say what it is",
+        ));
+    }
+    let label = match &req.label {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(text)) if text.trim().is_empty() => Some(None),
+        Some(Some(text)) => {
+            Some(Some(validate::device_name(text).map_err(|problem| {
+                validate::field_error("label", problem)
+            })?))
+        }
+    };
+    let device = req.device.map(validate::device_details);
+    let found = db::auth::update_session(
+        &state.db.write,
+        auth.user_id,
+        session_id,
+        label.as_ref().map(|l| l.as_deref()),
+        device.as_ref(),
+    )
+    .await?;
+    if found {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Error::not_found("session"))
+    }
 }
 
 /// Revokes one of the caller's own sessions and closes its gateway connections (4011).

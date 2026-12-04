@@ -82,7 +82,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/auth/logout", post(auth::logout))
         .route("/auth/sessions", get(auth::list_sessions))
-        .route("/auth/sessions/{id}", delete(auth::delete_session))
+        .route(
+            "/auth/sessions/{id}",
+            delete(auth::delete_session).patch(auth::update_session),
+        )
         .route("/users/@me", get(users::me).patch(users::update_me))
         .route("/users/@me/password", post(users::change_password))
         .route("/users/@me/username", post(users::change_username))

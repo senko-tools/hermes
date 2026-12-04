@@ -1,5 +1,6 @@
 //! Users and sessions (PLAN.md sections 7.3 and 13).
 
+use hermes_proto::api::DeviceDetails;
 use hermes_proto::id::Id;
 use sqlx::{SqliteConnection, SqliteExecutor, SqlitePool};
 
@@ -219,6 +220,7 @@ pub struct NewSession<'a> {
     pub user_id: Id,
     pub token_hash: &'a [u8],
     pub device_name: &'a str,
+    pub device: &'a DeviceDetails,
     pub created_at: i64,
     pub ip: Option<&'a str>,
 }
@@ -229,15 +231,19 @@ pub async fn insert_session(
 ) -> Result<(), sqlx::Error> {
     let (id, user_id) = (s.id.to_i64(), s.user_id.to_i64());
     sqlx::query!(
-        "INSERT INTO sessions (id, user_id, token_hash, device_name, created_at, last_seen_at, last_ip)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sessions (id, user_id, token_hash, device_name, created_at, last_seen_at,
+           last_ip, client_version, os, hostname)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id,
         user_id,
         s.token_hash,
         s.device_name,
         s.created_at,
         s.created_at,
-        s.ip
+        s.ip,
+        s.device.client_version,
+        s.device.os,
+        s.device.hostname
     )
     .execute(conn)
     .await?;
@@ -269,16 +275,60 @@ pub async fn session_by_token_hash(
     }))
 }
 
+/// The session was used now, from `ip` (unknown: kept as it was).
 pub async fn touch_session(
     e: impl SqliteExecutor<'_>,
     session_id: Id,
     now: i64,
+    ip: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let id = session_id.to_i64();
-    sqlx::query!("UPDATE sessions SET last_seen_at = ? WHERE id = ?", now, id)
-        .execute(e)
-        .await?;
+    sqlx::query!(
+        "UPDATE sessions SET last_seen_at = ?, last_ip = COALESCE(?, last_ip) WHERE id = ?",
+        now,
+        ip,
+        id
+    )
+    .execute(e)
+    .await?;
     Ok(())
+}
+
+/// Renames one of `user_id`'s sessions (`Some(None)` clears the name) and/or replaces what its
+/// device says about itself. `false`: no such session of theirs.
+pub async fn update_session(
+    e: impl SqliteExecutor<'_>,
+    user_id: Id,
+    session_id: Id,
+    label: Option<Option<&str>>,
+    device: Option<&DeviceDetails>,
+) -> Result<bool, sqlx::Error> {
+    let (uid, sid) = (user_id.to_i64(), session_id.to_i64());
+    let (set_label, label) = (label.is_some(), label.flatten());
+    let set_device = device.is_some();
+    let empty = DeviceDetails::default();
+    let device = device.unwrap_or(&empty);
+    let done = sqlx::query!(
+        "UPDATE sessions SET
+           label = CASE WHEN ? THEN ? ELSE label END,
+           client_version = CASE WHEN ? THEN ? ELSE client_version END,
+           os = CASE WHEN ? THEN ? ELSE os END,
+           hostname = CASE WHEN ? THEN ? ELSE hostname END
+         WHERE id = ? AND user_id = ?",
+        set_label,
+        label,
+        set_device,
+        device.client_version,
+        set_device,
+        device.os,
+        set_device,
+        device.hostname,
+        sid,
+        uid
+    )
+    .execute(e)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,6 +337,9 @@ pub struct SessionListRow {
     pub device_name: String,
     pub created_at: i64,
     pub last_seen_at: i64,
+    pub device: DeviceDetails,
+    pub last_ip: Option<String>,
+    pub label: Option<String>,
 }
 
 /// A user's sessions, oldest first.
@@ -296,8 +349,9 @@ pub async fn list_sessions(
 ) -> Result<Vec<SessionListRow>, sqlx::Error> {
     let id = user_id.to_i64();
     let rows = sqlx::query!(
-        "SELECT id, device_name, created_at, last_seen_at FROM sessions
-         WHERE user_id = ? ORDER BY id",
+        "SELECT id, device_name, created_at, last_seen_at, client_version, os, hostname, last_ip,
+           label
+         FROM sessions WHERE user_id = ? ORDER BY id",
         id
     )
     .fetch_all(e)
@@ -309,6 +363,13 @@ pub async fn list_sessions(
             device_name: r.device_name,
             created_at: r.created_at,
             last_seen_at: r.last_seen_at,
+            device: DeviceDetails {
+                client_version: r.client_version,
+                os: r.os,
+                hostname: r.hostname,
+            },
+            last_ip: r.last_ip,
+            label: r.label,
         })
         .collect())
 }
