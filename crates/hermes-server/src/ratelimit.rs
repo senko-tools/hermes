@@ -49,6 +49,12 @@ pub enum Action {
     Password,
     /// `GET /users/@me/export`: everything of mine at once.
     Export,
+    /// `POST /dms`: each new group tells every person in it.
+    CreateDm,
+    /// `POST /spaces/{id}/invites`.
+    Invite,
+    /// Reporting a message.
+    Report,
 }
 
 impl Action {
@@ -60,8 +66,8 @@ impl Action {
             Action::Typing => 3,
             Action::Search => 4,
             Action::Upload => 5,
-            Action::Friend => 6,
-            Action::Ring => 12,
+            Action::Friend | Action::CreateDm | Action::Invite => 6,
+            Action::Ring | Action::Report => 12,
             Action::Password => 24,
             Action::Export => 120,
         }

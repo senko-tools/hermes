@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT totp_secret, totp_pending FROM users WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "totp_secret",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "totp_secret"
+          }
+        }
+      },
+      {
+        "name": "totp_pending",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "totp_pending"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "ef227918716455260241eaa6e2fdf3f029f864854af52df470ccd1d896112117"
+}

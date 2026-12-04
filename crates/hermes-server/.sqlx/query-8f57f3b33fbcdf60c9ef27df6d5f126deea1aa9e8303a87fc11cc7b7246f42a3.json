@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO admin_log (id, actor_id, target_id, action, details, created_at)\n         VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "8f57f3b33fbcdf60c9ef27df6d5f126deea1aa9e8303a87fc11cc7b7246f42a3"
+}

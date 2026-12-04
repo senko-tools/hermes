@@ -56,15 +56,27 @@ fn code_at(key: &[u8], step: u64) -> Option<u32> {
     Some((word & 0x7FFF_FFFF) % 1_000_000)
 }
 
+/// The code an authenticator shows at `now_secs`, as six digits. For tests and tools.
+pub fn code_at_time(secret: &str, now_secs: u64) -> Option<String> {
+    let key = decode(secret)?;
+    code_at(&key, now_secs / STEP_SECS).map(|code| format!("{code:06}"))
+}
+
 /// Whether `code` is right at `now_secs`.
 pub fn check(secret: &str, code: &str, now_secs: u64) -> bool {
+    matching_step(secret, code, now_secs).is_some()
+}
+
+/// The time step `code` belongs to, if it is right at `now_secs`. A login stores it, so the same
+/// code cannot be used twice.
+pub fn matching_step(secret: &str, code: &str, now_secs: u64) -> Option<u64> {
     let code = code.trim().replace(' ', "");
     let (Some(key), Ok(code)) = (decode(secret), code.parse::<u32>()) else {
-        return false;
+        return None;
     };
     let step = now_secs / STEP_SECS;
     (step.saturating_sub(DRIFT_STEPS)..=step + DRIFT_STEPS)
-        .any(|at| code_at(&key, at) == Some(code))
+        .find(|at| code_at(&key, *at) == Some(code))
 }
 
 #[cfg(test)]
@@ -85,6 +97,14 @@ mod tests {
         let secret = encode(b"12345678901234567890");
         assert!(check(&secret, "287 082", 59 + 30));
         assert!(!check(&secret, "287082", 59 + 120));
+    }
+
+    #[test]
+    fn a_code_belongs_to_its_step() {
+        let secret = encode(b"12345678901234567890");
+        assert_eq!(matching_step(&secret, "287082", 59), Some(1));
+        assert_eq!(matching_step(&secret, "287082", 59 + 30), Some(1));
+        assert_eq!(matching_step(&secret, "000000", 59), None);
     }
 
     #[test]

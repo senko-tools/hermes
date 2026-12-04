@@ -829,3 +829,56 @@ async fn a_report_reaches_the_moderators_only() {
         .ok();
     assert_eq!(server.get(&reports, Some(&owner)).await.ok(), json!([]));
 }
+
+#[tokio::test]
+async fn purging_voice_text_leaves_text_channels_alone() {
+    let server = start("messages-purge-voice", RegistrationMode::Open).await;
+    let (owner, _, space_id) = server.owner().await;
+    let general = server.channel_id(&space_id, "general");
+    let created = server
+        .post(
+            &format!("/spaces/{space_id}/channels"),
+            Some(&owner),
+            json!({ "name": "lounge", "kind": "text" }),
+        )
+        .await
+        .ok();
+    let lounge = created["id"].as_str().unwrap().to_owned();
+    for channel in [&general, &lounge] {
+        server
+            .post(
+                &format!("/channels/{channel}/messages"),
+                Some(&owner),
+                json!({ "content": "hi", "nonce": common::nonce() }),
+            )
+            .await
+            .ok();
+    }
+    // An old voice channel: it had text chat before servers refused it.
+    server
+        .sql(&format!(
+            "UPDATE channels SET kind = 'voice' WHERE id = {lounge}"
+        ))
+        .await;
+
+    let deleted = hermes_server::cli::channels::purge_voice_text(&server.state.db)
+        .await
+        .unwrap();
+    assert_eq!(deleted, 1);
+    let history = server
+        .get(&format!("/channels/{general}/messages"), Some(&owner))
+        .await
+        .ok();
+    assert_eq!(
+        history.as_array().unwrap().len(),
+        1,
+        "text channels keep theirs"
+    );
+    let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM messages WHERE channel_id = {lounge} AND deleted = 0"
+    )))
+    .fetch_one(&server.state.db.read)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+}

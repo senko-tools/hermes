@@ -115,7 +115,7 @@ impl AppState {
     }
 
     fn publish_inner(&self, event: &ServerEvent, audience: &Audience, except: Option<Id>) {
-        let users = audience.resolve(&self.cache());
+        let users = audience.resolve(&self.cache(), &self.gateway);
         self.gateway.send(&users, except, event);
     }
 
@@ -136,15 +136,21 @@ impl AppState {
         self.gateway.revoke(session_ids);
     }
 
-    /// The client's IP; see [`client_ip`].
     pub fn registration_mode(&self) -> crate::config::RegistrationMode {
-        *self.registration.read().expect("registration")
+        *self
+            .registration
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn set_registration_mode(&self, mode: crate::config::RegistrationMode) {
-        *self.registration.write().expect("registration") = mode;
+        *self
+            .registration
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = mode;
     }
 
+    /// The client's IP; see [`client_ip`].
     pub fn client_ip(&self, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
         client_ip(&self.config.network.trusted_proxies, peer, headers)
     }
@@ -521,6 +527,10 @@ impl Cache {
         self.blocks.get(&by).is_some_and(|list| list.contains(&who))
     }
 
+    pub fn is_instance_admin(&self, user_id: Id) -> bool {
+        self.users.get(&user_id).is_some_and(|u| u.instance_admin)
+    }
+
     /// The instance's oldest admin.
     pub fn first_admin(&self) -> Option<Id> {
         self.users
@@ -544,6 +554,16 @@ impl Cache {
     /// Users who get a channel's events: DM recipients (except those who ignored it as a
     /// message request), or space members with `VIEW_CHANNEL`.
     pub fn channel_viewers(&self, channel_id: Id) -> HashSet<Id> {
+        self.channel_viewers_among(channel_id, |members| members.collect())
+    }
+
+    /// [`channel_viewers`](Self::channel_viewers), checking permissions only for the space
+    /// members `narrow` keeps (for example those online).
+    pub fn channel_viewers_among(
+        &self,
+        channel_id: Id,
+        narrow: impl FnOnce(&mut dyn Iterator<Item = Id>) -> Vec<Id>,
+    ) -> HashSet<Id> {
         let Some(state) = self.channels.get(&channel_id) else {
             return HashSet::new();
         };
@@ -561,10 +581,8 @@ impl Cache {
         let Some(space) = self.spaces.get(&space_id) else {
             return HashSet::new();
         };
-        space
-            .members
-            .keys()
-            .copied()
+        narrow(&mut space.members.keys().copied())
+            .into_iter()
             .filter(|&user_id| {
                 self.channel_permissions(channel_id, user_id)
                     .contains(Permissions::VIEW_CHANNEL)

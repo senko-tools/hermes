@@ -223,16 +223,20 @@ pub async fn update_me(
             user.banner = Some(own_picture(&state, id, auth.user_id, "banner_id").await?);
         }
     }
-    // Only shown on the profile, which is asked for when opened: nobody needs telling.
-    if let Some(bio) = bio {
+    // One transaction, so a failure never leaves half of the change saved.
+    let changed = user != old.user;
+    if bio.is_some() || changed {
         let mut tx = state.db.write.begin().await?;
-        db::users::set_bio(&mut tx, auth.user_id, bio.as_deref()).await?;
+        // Only shown on the profile, which is asked for when opened: nobody needs telling.
+        if let Some(bio) = &bio {
+            db::users::set_bio(&mut tx, auth.user_id, bio.as_deref()).await?;
+        }
+        if changed {
+            db::users::update_profile(&mut tx, &user).await?;
+        }
         tx.commit().await?;
     }
-    if user != old.user {
-        let mut tx = state.db.write.begin().await?;
-        db::users::update_profile(&mut tx, &user).await?;
-        tx.commit().await?;
+    if changed {
         publish_user_update(&state, &user);
     }
     Ok(Json(CurrentUser {

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE messages SET content = '', e2ee = NULL, deleted = 1, pinned = 0\n         WHERE deleted = 0 AND channel_id IN (SELECT id FROM channels WHERE kind = 'voice')\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9e35a0b49ae70934110d2590dc06a262f4f2da810e18a06817064e5fbe14317e"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM reports WHERE id = ? AND space_id IS ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2ff12504d8d6cb5db63d7d397eb3646801154bdd9b830b64db62473ae4f9e1fc"
+}

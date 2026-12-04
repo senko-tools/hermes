@@ -312,3 +312,49 @@ async fn maintenance_ends_what_has_gone_unused() {
         .err(401, "UNAUTHORIZED");
     server.get("/users/@me", Some(&owner)).await.ok();
 }
+
+#[tokio::test]
+async fn invites_and_new_dms_have_their_own_limits() {
+    // 12 per minute: invites and new DMs get a sixth each (2).
+    let server = start_with("lifecycle-create-limits", RegistrationMode::Open, |state| {
+        state.config.limits.actions_per_minute = 12;
+    })
+    .await;
+    let (owner, _, space_id) = server.owner().await;
+    let path = format!("/spaces/{space_id}/invites");
+    let invite = server.post(&path, Some(&owner), json!({})).await.ok();
+    let code = invite["code"].as_str().unwrap();
+    server.post(&path, Some(&owner), json!({})).await.ok();
+    server
+        .post(&path, Some(&owner), json!({}))
+        .await
+        .err(429, "RATE_LIMITED");
+
+    let mut others = Vec::new();
+    for name in ["alice", "bob", "carol"] {
+        others.push(server.register(name, Some(code)).await.1);
+    }
+    for other in &others[..2] {
+        server
+            .post("/dms", Some(&owner), json!({ "recipient_ids": [other] }))
+            .await
+            .ok();
+    }
+    // Opening a DM that exists is free.
+    server
+        .post(
+            "/dms",
+            Some(&owner),
+            json!({ "recipient_ids": [others[0]] }),
+        )
+        .await
+        .ok();
+    server
+        .post(
+            "/dms",
+            Some(&owner),
+            json!({ "recipient_ids": [others[2]] }),
+        )
+        .await
+        .err(429, "RATE_LIMITED");
+}

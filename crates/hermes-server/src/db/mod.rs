@@ -23,6 +23,7 @@ pub mod gateway;
 pub mod invites;
 pub mod members;
 pub mod messages;
+pub mod moderation;
 pub mod roles;
 pub mod spaces;
 pub mod state;

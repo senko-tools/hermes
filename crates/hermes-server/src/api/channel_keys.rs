@@ -244,16 +244,35 @@ pub async fn requests(
     State(state): State<Arc<AppState>>,
     auth: Auth,
 ) -> ApiResult<Json<Vec<KeyRequest>>> {
-    let all = db::channel_keys::all_requests(&state.db.read).await?;
-    let cache = state.cache();
-    let can_read = |channel, user| {
+    let mine: Vec<Id> = {
+        let cache = state.cache();
         cache
-            .channel_permissions(channel, user)
-            .contains(Permissions::VIEW_CHANNEL)
+            .channels
+            .iter()
+            .filter(|(_, c)| {
+                c.channel
+                    .space_id
+                    .and_then(|space| cache.spaces.get(&space))
+                    .is_some_and(|space| space.members.contains_key(&auth.user_id))
+            })
+            .map(|(id, _)| *id)
+            .filter(|&id| {
+                cache
+                    .channel_permissions(id, auth.user_id)
+                    .contains(Permissions::VIEW_CHANNEL)
+            })
+            .collect()
     };
+    let waiting = db::channel_keys::requests_in(&state.db.read, &mine).await?;
+    let cache = state.cache();
     Ok(Json(
-        all.into_iter()
-            .filter(|r| can_read(r.channel_id, auth.user_id) && can_read(r.channel_id, r.user_id))
+        waiting
+            .into_iter()
+            .filter(|r| {
+                cache
+                    .channel_permissions(r.channel_id, r.user_id)
+                    .contains(Permissions::VIEW_CHANNEL)
+            })
             .collect(),
     ))
 }
@@ -283,20 +302,23 @@ pub async fn set_space_policy(
             return Err(Error::forbidden("Only the owner can change this"));
         }
     }
-    db::channel_keys::set_space_policy(&state.db.write, space, policy).await?;
-    record_policy(&state, space, auth.user_id, None).await?;
+    let mut tx = state.db.write.begin().await?;
+    db::channel_keys::set_space_policy(&mut *tx, space, policy).await?;
+    record_policy(&mut tx, &state, space, auth.user_id, None).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The audit entry of a policy change, in the change's own transaction.
 async fn record_policy(
+    conn: &mut sqlx::SqliteConnection,
     state: &AppState,
     space: Id,
     actor: Id,
     channel: Option<Id>,
 ) -> ApiResult<()> {
-    let mut conn = state.db.write.acquire().await?;
     super::audit::record(
-        &mut conn,
+        conn,
         state,
         space,
         actor,
@@ -336,7 +358,9 @@ pub async fn set_channel_policy(
         }
         space
     };
-    db::channel_keys::set_channel_policy(&state.db.write, channel, policy).await?;
-    record_policy(&state, space, auth.user_id, Some(channel)).await?;
+    let mut tx = state.db.write.begin().await?;
+    db::channel_keys::set_channel_policy(&mut *tx, channel, policy).await?;
+    record_policy(&mut tx, &state, space, auth.user_id, Some(channel)).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

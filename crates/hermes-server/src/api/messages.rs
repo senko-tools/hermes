@@ -645,12 +645,11 @@ pub async fn bulk_delete(
         Permissions::VIEW_CHANNEL,
     )?;
     let moderator = t.perms.contains(Permissions::MANAGE_MESSAGES);
-    let mut stored = Vec::new();
-    for id in &req.ids {
-        stored.extend(db::attachments::stored_of_message(&state.db.read, *id).await?);
-    }
     let author = (!moderator).then_some(auth.user_id);
     let mut tx = state.db.write.begin().await?;
+    // Read before the delete unlinks them. Files of messages the request may not delete are safe:
+    // `files::purge` only removes files no message links to any more.
+    let stored = db::attachments::stored_of_messages(&mut *tx, &req.ids).await?;
     let mut ids = db::messages::soft_delete_many(&mut tx, channel_id, &req.ids, author).await?;
     let last = if ids.is_empty() {
         Vec::new()

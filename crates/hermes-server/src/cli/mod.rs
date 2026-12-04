@@ -1,5 +1,6 @@
 //! Command line interface (PLAN.md section 9.1).
 
+pub mod channels;
 mod healthcheck;
 mod user;
 
@@ -66,6 +67,9 @@ pub enum Command {
     /// Manage accounts: list, reset-password, set-admin, disable, enable.
     #[command(subcommand)]
     User(user::UserCommand),
+    /// Channel housekeeping: purge-voice-text.
+    #[command(subcommand)]
+    Channels(channels::ChannelsCommand),
     /// Print the version.
     Version,
 }
@@ -152,6 +156,7 @@ pub fn run() -> ExitCode {
         Command::Restore { input } => restore(&cli.config, &input),
         Command::Healthcheck => health(&cli.config),
         Command::User(command) => user::run(&cli.config, command),
+        Command::Channels(command) => channels::run(&cli.config, command),
         Command::Version => {
             println!("hermes-server {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

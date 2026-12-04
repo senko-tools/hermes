@@ -26,6 +26,7 @@ use crate::auth::Auth;
 use crate::config::DmPolicy;
 use crate::db;
 use crate::gateway::bus::Audience;
+use crate::ratelimit::Action;
 use crate::state::{AppState, Cache};
 use crate::time::now_ms;
 
@@ -161,6 +162,8 @@ pub async fn create(
             .ok_or_else(|| Error::not_found("channel"));
     }
 
+    // Reopening an existing DM is free; making a new one tells everyone in it.
+    state.throttle(auth.user_id, Action::CreateDm)?;
     let group = others.len() > 1;
     let channel = Channel {
         id: state.ids.next(),

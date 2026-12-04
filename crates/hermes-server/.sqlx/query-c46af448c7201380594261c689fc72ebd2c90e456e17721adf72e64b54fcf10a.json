@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last_step = ?\n         WHERE id = ? AND totp_pending = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c46af448c7201380594261c689fc72ebd2c90e456e17721adf72e64b54fcf10a"
+}

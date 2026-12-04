@@ -120,11 +120,7 @@ async fn execute(db: &Db, command: UserCommand) -> Result<(), String> {
         }
         UserCommand::Disable2fa { username } => {
             let (id, handle, ..) = find(db, &username).await?;
-            sqlx::query("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = ?")
-                .bind(id.to_i64())
-                .execute(&db.write)
-                .await
-                .map_err(dberr)?;
+            db::auth::clear_totp(&db.write, id).await.map_err(dberr)?;
             println!("Two-factor login is off for {handle}.");
         }
         UserCommand::SetTagless { username, tagless } => {

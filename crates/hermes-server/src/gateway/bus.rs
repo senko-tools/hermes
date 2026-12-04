@@ -40,17 +40,17 @@ impl Audience {
         Audience::Space(space_id, Permissions::empty(), None)
     }
 
-    /// The users this audience means right now.
-    pub fn resolve(&self, cache: &Cache) -> HashSet<Id> {
+    /// The users this audience means right now, of those with a gateway session: working out
+    /// permissions only for them keeps an event in a big server cheap when few are online.
+    pub fn resolve(&self, cache: &Cache, gateway: &Gateway) -> HashSet<Id> {
         match self {
             Audience::Space(space_id, perm, channel_id) => {
                 let Some(space) = cache.spaces.get(space_id) else {
                     return HashSet::new();
                 };
-                space
-                    .members
-                    .keys()
-                    .copied()
+                gateway
+                    .with_sessions(space.members.keys().copied())
+                    .into_iter()
                     .filter(|&user_id| {
                         let have = match channel_id {
                             Some(channel_id) => cache.channel_permissions(*channel_id, user_id),
@@ -60,7 +60,9 @@ impl Audience {
                     })
                     .collect()
             }
-            Audience::Channel(channel_id) => cache.channel_viewers(*channel_id),
+            Audience::Channel(channel_id) => {
+                cache.channel_viewers_among(*channel_id, |users| gateway.with_sessions(users))
+            }
             Audience::User(user_id) => HashSet::from([*user_id]),
             Audience::Users(user_ids) => user_ids.iter().copied().collect(),
         }
@@ -371,6 +373,15 @@ impl Gateway {
             inner.conn = None;
             inner.disconnected_at = Some(Instant::now());
         }
+    }
+
+    /// Those of `users` with a gateway session, connected or waiting to be resumed.
+    pub fn with_sessions(&self, users: impl IntoIterator<Item = Id>) -> Vec<Id> {
+        let sessions = lock(&self.sessions);
+        users
+            .into_iter()
+            .filter(|user| sessions.by_user.contains_key(user))
+            .collect()
     }
 
     /// Whether `user_id` has at least one connected session.

@@ -19,6 +19,7 @@ use crate::db::invites::InviteRow;
 use crate::gateway::bus::Audience;
 use crate::gateway::presence;
 use crate::invites;
+use crate::ratelimit::Action;
 use crate::state::{AppState, Cache};
 use crate::time::{SECOND_MS, now_ms};
 
@@ -56,6 +57,7 @@ pub async fn create(
     if !perms.contains(Permissions::CREATE_INVITES) {
         return Err(Error::missing_permission("CREATE_INVITES"));
     }
+    state.throttle(auth.user_id, Action::Invite)?;
     let limits = state.config.instance_limits();
     let expires_in = req.expires_in_secs.unwrap_or(limits.invite_default_secs);
     let mut fields = Fields::new();
@@ -265,10 +267,7 @@ pub async fn delete(
                         .map_err(|_| not_found())?;
                     perms.contains(Permissions::MANAGE_INVITES)
                 }
-                None => cache
-                    .users
-                    .get(&auth.user_id)
-                    .is_some_and(|u| u.instance_admin),
+                None => cache.is_instance_admin(auth.user_id),
             };
         if !allowed {
             return Err(Error::missing_permission("MANAGE_INVITES"));

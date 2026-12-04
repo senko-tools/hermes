@@ -18,65 +18,42 @@ use crate::db;
 use crate::gateway::bus::Audience;
 use crate::state::AppState;
 use crate::time::now_ms;
-use sqlx::Row as _;
 
 fn require_admin(state: &AppState, user_id: Id) -> ApiResult<()> {
-    if state
-        .cache()
-        .users
-        .get(&user_id)
-        .is_some_and(|u| u.instance_admin)
-    {
+    if state.cache().is_instance_admin(user_id) {
         Ok(())
     } else {
         Err(Error::forbidden("Only instance admins can do this"))
     }
 }
 
-async fn write_log(
+/// The admin log entry of a change, written in the same transaction as the change itself.
+fn log_entry<'a>(
     state: &AppState,
     actor: Id,
     target: Option<Id>,
-    action: &str,
-    details: String,
-) -> ApiResult<()> {
-    sqlx::query(
-        "INSERT INTO admin_log (id, actor_id, target_id, action, details, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind(state.ids.next().to_i64())
-    .bind(actor.to_i64())
-    .bind(target.map(Id::to_i64))
-    .bind(action)
-    .bind(details)
-    .bind(now_ms())
-    .execute(&state.db.write)
-    .await?;
-    Ok(())
+    action: &'a str,
+    details: &'a str,
+) -> db::moderation::NewLogEntry<'a> {
+    db::moderation::NewLogEntry {
+        id: state.ids.next(),
+        actor_id: actor,
+        target_id: target,
+        action,
+        details,
+        created_at: now_ms(),
+    }
 }
+
+/// Entries the admin log shows at most.
+const LOG_SHOWN: i64 = 200;
 
 pub async fn log(
     State(state): State<Arc<AppState>>,
     auth: Auth,
 ) -> ApiResult<Json<Vec<AdminLogEntry>>> {
     require_admin(&state, auth.user_id)?;
-    let rows = sqlx::query("SELECT * FROM admin_log ORDER BY id DESC LIMIT 200")
-        .fetch_all(&state.db.read)
-        .await?;
-    let entries = rows
-        .into_iter()
-        .map(|r| {
-            Ok(AdminLogEntry {
-                id: Id::from_i64(r.try_get("id")?),
-                actor_id: Id::from_i64(r.try_get("actor_id")?),
-                target_id: r.try_get::<Option<i64>, _>("target_id")?.map(Id::from_i64),
-                action: r.try_get("action")?,
-                details: r.try_get("details")?,
-                created_at: r.try_get("created_at")?,
-            })
-        })
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
-    Ok(Json(entries))
+    Ok(Json(db::moderation::log(&state.db.read, LOG_SHOWN).await?))
 }
 
 pub async fn user_detail(
@@ -128,15 +105,12 @@ pub async fn update_settings(
     require_admin(&state, auth.user_id)?;
     let value = serde_json::to_string(&req.registration_mode)
         .map_err(|err| Error::internal(format!("registration mode: {err}")))?;
-    sqlx::query(
-        "INSERT INTO instance_settings (key, value) VALUES ('registration_mode', ?)
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-    )
-    .bind(&value)
-    .execute(&state.db.write)
-    .await?;
+    let mut tx = state.db.write.begin().await?;
+    db::moderation::set_instance_setting(&mut *tx, "registration_mode", &value).await?;
+    let entry = log_entry(&state, auth.user_id, None, "registration_mode", &value);
+    db::moderation::write_log(&mut *tx, &entry).await?;
+    tx.commit().await?;
     state.set_registration_mode(req.registration_mode);
-    write_log(&state, auth.user_id, None, "registration_mode", value).await?;
     Ok(Json(req))
 }
 
@@ -249,6 +223,9 @@ pub async fn update_user(
         }
         None => None,
     };
+    let details = format!("disabled: {disabled}, admin: {instance_admin}");
+    let entry = log_entry(&state, auth.user_id, Some(user_id), "user_update", &details);
+    db::moderation::write_log(&mut *tx, &entry).await?;
     tx.commit().await?;
     if let Some(user) = state.cache_mut().users.get_mut(&user_id) {
         user.disabled = disabled;
@@ -270,13 +247,5 @@ pub async fn update_user(
     state.revoke_sessions(&revoked);
     super::devices::revoke_sessions(&state, &revoked).await?;
     tracing::info!(%user_id, disabled, instance_admin, by = %auth.user_id, "admin changed a user");
-    write_log(
-        &state,
-        auth.user_id,
-        Some(user_id),
-        "user_update",
-        format!("disabled: {disabled}, admin: {instance_admin}"),
-    )
-    .await?;
     Ok(StatusCode::NO_CONTENT)
 }

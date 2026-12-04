@@ -9,7 +9,6 @@ use hermes_proto::api::ReportRequest;
 use hermes_proto::id::Id;
 use hermes_proto::models::Report;
 use hermes_proto::permissions::Permissions;
-use sqlx::Row as _;
 
 use super::{ApiResult, Error, Json, Path, perms, validate};
 use crate::auth::Auth;
@@ -26,7 +25,7 @@ pub async fn create(
     Path((channel_id, message_id)): Path<(Id, Id)>,
     Json(req): Json<ReportRequest>,
 ) -> ApiResult<StatusCode> {
-    state.throttle(auth.user_id, Action::Friend)?;
+    state.throttle(auth.user_id, Action::Report)?;
     let reason = validate::name(&req.reason, (1, ReportRequest::MAX_REASON_CHARS))
         .map_err(|problem| validate::field_error("reason", problem))?;
     if req.excerpt.chars().count() > ReportRequest::MAX_EXCERPT_CHARS {
@@ -41,40 +40,19 @@ pub async fn create(
     let message = db::messages::get(&state.db.read, channel_id, message_id)
         .await?
         .ok_or_else(|| Error::not_found("message"))?;
-    sqlx::query(
-        "INSERT INTO reports
-           (id, space_id, channel_id, message_id, reporter_id, author_id, reason, excerpt, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(state.ids.next().to_i64())
-    .bind(space.map(Id::to_i64))
-    .bind(channel_id.to_i64())
-    .bind(message_id.to_i64())
-    .bind(auth.user_id.to_i64())
-    .bind(message.author_id.to_i64())
-    .bind(reason)
-    .bind(req.excerpt)
-    .bind(now_ms())
-    .execute(&state.db.write)
-    .await?;
+    let report = db::moderation::NewReport {
+        id: state.ids.next(),
+        space_id: space,
+        channel_id,
+        message_id,
+        reporter_id: auth.user_id,
+        author_id: message.author_id,
+        reason: &reason,
+        excerpt: &req.excerpt,
+        created_at: now_ms(),
+    };
+    db::moderation::insert_report(&state.db.write, &report).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-fn rows_to_reports(rows: Vec<sqlx::sqlite::SqliteRow>) -> Result<Vec<Report>, sqlx::Error> {
-    rows.into_iter()
-        .map(|r| {
-            Ok(Report {
-                id: Id::from_i64(r.try_get("id")?),
-                channel_id: Id::from_i64(r.try_get("channel_id")?),
-                message_id: Id::from_i64(r.try_get("message_id")?),
-                reporter_id: Id::from_i64(r.try_get("reporter_id")?),
-                author_id: Id::from_i64(r.try_get("author_id")?),
-                reason: r.try_get("reason")?,
-                excerpt: r.try_get("excerpt")?,
-                created_at: r.try_get("created_at")?,
-            })
-        })
-        .collect()
 }
 
 /// `MANAGE_MESSAGES`. Newest first.
@@ -89,16 +67,9 @@ pub async fn list(
         auth.user_id,
         Permissions::MANAGE_MESSAGES,
     )?;
-    let rows = sqlx::query("SELECT * FROM reports WHERE space_id = ? ORDER BY id DESC LIMIT ?")
-        .bind(space_id.to_i64())
-        .bind(REPORTS_SHOWN)
-        .fetch_all(&state.db.read)
-        .await?;
-    Ok(Json(rows_to_reports(rows).map_err(db_error)?))
-}
-
-fn db_error(err: sqlx::Error) -> Error {
-    Error::internal(err)
+    Ok(Json(
+        db::moderation::reports(&state.db.read, Some(space_id), REPORTS_SHOWN).await?,
+    ))
 }
 
 /// `MANAGE_MESSAGES`: dealt with.
@@ -113,12 +84,7 @@ pub async fn resolve(
         auth.user_id,
         Permissions::MANAGE_MESSAGES,
     )?;
-    let done = sqlx::query("DELETE FROM reports WHERE id = ? AND space_id = ?")
-        .bind(report.to_i64())
-        .bind(space_id.to_i64())
-        .execute(&state.db.write)
-        .await?;
-    if done.rows_affected() == 0 {
+    if !db::moderation::delete_report(&state.db.write, Some(space_id), report).await? {
         return Err(Error::not_found("report"));
     }
     Ok(StatusCode::NO_CONTENT)
@@ -126,15 +92,11 @@ pub async fn resolve(
 
 /// Reports from DMs, which no server moderates: for instance admins.
 pub(super) async fn list_unowned(state: &AppState) -> ApiResult<Vec<Report>> {
-    let rows = sqlx::query("SELECT * FROM reports WHERE space_id IS NULL ORDER BY id DESC LIMIT ?")
-        .bind(REPORTS_SHOWN)
-        .fetch_all(&state.db.read)
-        .await?;
-    rows_to_reports(rows).map_err(db_error)
+    Ok(db::moderation::reports(&state.db.read, None, REPORTS_SHOWN).await?)
 }
 
 /// Deletes a DM report.
 pub(super) async fn resolve_unowned(state: &AppState, report: Id) -> ApiResult<()> {
-    db::messages::delete_report_unowned(&state.db.write, report).await?;
+    db::moderation::delete_report(&state.db.write, None, report).await?;
     Ok(())
 }

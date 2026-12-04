@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE users SET totp_pending = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b92b7b6cd7f9e648976e0d3206c2d3fbbc8e613b7fd2a6a596dd42c91b1b6300"
+}

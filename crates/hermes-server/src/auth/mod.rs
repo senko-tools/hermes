@@ -169,6 +169,7 @@ impl SessionCache {
 
     /// Forgets the sessions `ids`.
     pub fn forget(&self, ids: &[Id]) {
+        let ids: std::collections::HashSet<&Id> = ids.iter().collect();
         let mut inner = self.lock();
         inner.generation += 1;
         inner.by_hash.retain(|_, s| !ids.contains(&s.id));

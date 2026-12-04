@@ -586,16 +586,30 @@ pub async fn soft_delete_many(
     Ok(deleted)
 }
 
-/// A report from a DM has been dealt with.
-pub async fn delete_report_unowned(
-    e: impl SqliteExecutor<'_>,
-    report: Id,
-) -> Result<(), sqlx::Error> {
-    let id = report.to_i64();
-    sqlx::query!("DELETE FROM reports WHERE id = ? AND space_id IS NULL", id)
-        .execute(e)
-        .await?;
-    Ok(())
+/// Messages left in voice channels from before they lost their text chat (#85).
+pub async fn count_voice_channel_text(e: impl SqliteExecutor<'_>) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "count!: i64" FROM messages
+           WHERE deleted = 0 AND channel_id IN (SELECT id FROM channels WHERE kind = 'voice')"#
+    )
+    .fetch_one(e)
+    .await
+}
+
+/// Deletes those messages as a normal deletion does (their files are cleaned up later, like
+/// any unlinked upload). Returns how many there were.
+pub async fn delete_voice_channel_text(conn: &mut SqliteConnection) -> Result<usize, sqlx::Error> {
+    let rows = sqlx::query!(
+        "UPDATE messages SET content = '', e2ee = NULL, deleted = 1, pinned = 0
+         WHERE deleted = 0 AND channel_id IN (SELECT id FROM channels WHERE kind = 'voice')
+         RETURNING id"
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let deleted: Vec<Id> = rows.into_iter().map(|r| Id::from_i64(r.id)).collect();
+    clear_deleted_extras_of(conn, &deleted).await?;
+    refresh_stale_last_message_ids(&mut *conn).await?;
+    Ok(deleted.len())
 }
 
 /// [`clear_deleted_extras`] for many messages at once.

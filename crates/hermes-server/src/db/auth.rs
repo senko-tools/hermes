@@ -75,6 +75,106 @@ pub async fn password_hash(
         .await
 }
 
+/// The two-factor secret in use, or with `pending` the one waiting to be confirmed.
+pub async fn totp_secret(
+    e: impl SqliteExecutor<'_>,
+    user_id: Id,
+    pending: bool,
+) -> Result<Option<String>, sqlx::Error> {
+    let id = user_id.to_i64();
+    let row = sqlx::query!(
+        "SELECT totp_secret, totp_pending FROM users WHERE id = ?",
+        id
+    )
+    .fetch_optional(e)
+    .await?;
+    Ok(row.and_then(|r| {
+        if pending {
+            r.totp_pending
+        } else {
+            r.totp_secret
+        }
+    }))
+}
+
+pub async fn set_totp_pending(
+    e: impl SqliteExecutor<'_>,
+    user_id: Id,
+    secret: &str,
+) -> Result<(), sqlx::Error> {
+    let id = user_id.to_i64();
+    sqlx::query!("UPDATE users SET totp_pending = ? WHERE id = ?", secret, id)
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
+/// Turns on the pending secret, but only if it is still the one whose code was checked: a new
+/// setup started in between would otherwise switch on a secret nobody confirmed. The code's step
+/// counts as used. `false`: the pending secret changed.
+pub async fn confirm_totp(
+    e: impl SqliteExecutor<'_>,
+    user_id: Id,
+    checked: &str,
+    step: u64,
+) -> Result<bool, sqlx::Error> {
+    let (id, step) = (user_id.to_i64(), i64::try_from(step).unwrap_or(i64::MAX));
+    let done = sqlx::query!(
+        "UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last_step = ?
+         WHERE id = ? AND totp_pending = ?",
+        step,
+        id,
+        checked
+    )
+    .execute(e)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn clear_totp(e: impl SqliteExecutor<'_>, user_id: Id) -> Result<(), sqlx::Error> {
+    let id = user_id.to_i64();
+    sqlx::query!(
+        "UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last_step = NULL
+         WHERE id = ?",
+        id
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Marks a two-factor code's time step as used. `false`: that step or a later one was used
+/// already, so the code is a replay.
+pub async fn use_totp_step(
+    e: impl SqliteExecutor<'_>,
+    user_id: Id,
+    step: u64,
+) -> Result<bool, sqlx::Error> {
+    let (id, step) = (user_id.to_i64(), i64::try_from(step).unwrap_or(i64::MAX));
+    let done = sqlx::query!(
+        "UPDATE users SET totp_last_step = ?
+         WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)",
+        step,
+        id,
+        step
+    )
+    .execute(e)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Deletes these sessions in one statement.
+pub async fn delete_sessions(e: impl SqliteExecutor<'_>, ids: &[Id]) -> Result<(), sqlx::Error> {
+    let list = super::id_list(ids);
+    sqlx::query!(
+        "DELETE FROM sessions WHERE id IN (SELECT value FROM json_each(?))",
+        list
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
 pub struct NewUser<'a> {
     pub id: Id,
     pub username: &'a str,

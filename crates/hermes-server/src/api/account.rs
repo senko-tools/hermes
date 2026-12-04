@@ -37,16 +37,7 @@ async fn confirm_password(state: &AppState, user: Id, password: String) -> ApiRe
 
 /// The secret in use, or the one waiting to be confirmed.
 async fn totp_column(state: &AppState, user: Id, pending: bool) -> ApiResult<Option<String>> {
-    let sql = if pending {
-        "SELECT totp_pending FROM users WHERE id = ?"
-    } else {
-        "SELECT totp_secret FROM users WHERE id = ?"
-    };
-    let row = sqlx::query(sql)
-        .bind(user.to_i64())
-        .fetch_one(&state.db.read)
-        .await?;
-    Ok(row.try_get(0)?)
+    Ok(db::auth::totp_secret(&state.db.read, user, pending).await?)
 }
 
 fn now_secs() -> u64 {
@@ -74,11 +65,7 @@ pub async fn two_factor_begin(
     state.throttle(auth.user_id, Action::Password)?;
     confirm_password(&state, auth.user_id, req.password).await?;
     let secret = totp::new_secret();
-    sqlx::query("UPDATE users SET totp_pending = ? WHERE id = ?")
-        .bind(&secret)
-        .bind(auth.user_id.to_i64())
-        .execute(&state.db.write)
-        .await?;
+    db::auth::set_totp_pending(&state.db.write, auth.user_id, &secret).await?;
     Ok(Json(TwoFactorSecret { secret }))
 }
 
@@ -91,13 +78,12 @@ pub async fn two_factor_confirm(
     let pending = totp_column(&state, auth.user_id, true).await?;
     let secret =
         pending.ok_or_else(|| Error::bad_request("Start setting up two-factor login first"))?;
-    if !totp::check(&secret, &req.code, now_secs()) {
-        return Err(wrong_code());
+    let step = totp::matching_step(&secret, &req.code, now_secs()).ok_or_else(wrong_code)?;
+    if !db::auth::confirm_totp(&state.db.write, auth.user_id, &secret, step).await? {
+        return Err(Error::bad_request(
+            "Two-factor setup was started again elsewhere: use the newest code",
+        ));
     }
-    sqlx::query("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL WHERE id = ?")
-        .bind(auth.user_id.to_i64())
-        .execute(&state.db.write)
-        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -112,10 +98,7 @@ pub async fn two_factor_disable(
     if secret.is_some_and(|secret| !totp::check(&secret, &req.code, now_secs())) {
         return Err(wrong_code());
     }
-    sqlx::query("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = ?")
-        .bind(auth.user_id.to_i64())
-        .execute(&state.db.write)
-        .await?;
+    db::auth::clear_totp(&state.db.write, auth.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

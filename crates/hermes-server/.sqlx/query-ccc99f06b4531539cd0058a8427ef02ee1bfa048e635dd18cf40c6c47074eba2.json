@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO reports\n           (id, space_id, channel_id, message_id, reporter_id, author_id, reason, excerpt, created_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "ccc99f06b4531539cd0058a8427ef02ee1bfa048e635dd18cf40c6c47074eba2"
+}

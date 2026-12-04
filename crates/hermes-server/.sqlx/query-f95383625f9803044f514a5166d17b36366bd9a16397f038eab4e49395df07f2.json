@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT channel_id, user_id, device_id FROM channel_key_requests ORDER BY created_at",
+  "query": "SELECT channel_id, user_id, device_id FROM channel_key_requests\n         WHERE channel_id IN (SELECT value FROM json_each(?))\n         ORDER BY created_at",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
@@ -46,5 +46,5 @@
       false
     ]
   },
-  "hash": "28298626099211558d7d8bb7acc61362ff3bd2327f8898db4959e377295493ee"
+  "hash": "f95383625f9803044f514a5166d17b36366bd9a16397f038eab4e49395df07f2"
 }

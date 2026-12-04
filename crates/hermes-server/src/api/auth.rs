@@ -313,13 +313,20 @@ async fn login_checked(state: &AppState, req: LoginRequest) -> ApiResult<Json<Au
                     "Enter the code from your authenticator",
                 ));
             }
-            Some(code) if !auth::totp::check(secret, code, now) => {
-                return Err(Error::new(
-                    ErrorCode::InvalidCredentials,
-                    "That code is not right",
-                ));
+            Some(code) => {
+                let Some(step) = auth::totp::matching_step(secret, code, now) else {
+                    return Err(Error::new(
+                        ErrorCode::InvalidCredentials,
+                        "That code is not right",
+                    ));
+                };
+                if !db::auth::use_totp_step(&state.db.write, credentials.user_id, step).await? {
+                    return Err(Error::new(
+                        ErrorCode::InvalidCredentials,
+                        "That code was used already. Wait for the next one.",
+                    ));
+                }
             }
-            Some(_) => {}
         }
     }
     if credentials.disabled {

@@ -616,6 +616,65 @@ async fn two_factor_login_needs_a_code() {
         .login("alice", common::PASSWORD)
         .await
         .err(401, "TWO_FACTOR_REQUIRED");
+
+    // A right code signs in once; the same code a second time is refused.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let code = hermes_server::auth::totp::code_at_time(&secret, now).unwrap();
+    let login = json!({
+        "username": "alice",
+        "password": common::PASSWORD,
+        "device_name": "Laptop",
+        "totp": code,
+    });
+    server.post("/auth/login", None, login.clone()).await.ok();
+    server
+        .post("/auth/login", None, login)
+        .await
+        .err(401, "INVALID_CREDENTIALS");
+}
+
+#[tokio::test]
+async fn two_factor_confirms_only_the_secret_it_checked() {
+    let server = start("users-2fa-race", RegistrationMode::Open).await;
+    server.owner().await;
+    let (token, _) = server.register("alice", None).await;
+    let begin = || async {
+        server
+            .post(
+                "/users/@me/2fa/begin",
+                Some(&token),
+                json!({ "password": common::PASSWORD }),
+            )
+            .await
+            .ok()["secret"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = begin().await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let code = hermes_server::auth::totp::code_at_time(&first, now).unwrap();
+    // Setup starts again elsewhere before the first code is confirmed: the code belongs to a
+    // secret that is no longer pending, so nothing is switched on.
+    let _second = begin().await;
+    server
+        .post(
+            "/users/@me/2fa/confirm",
+            Some(&token),
+            json!({ "code": code }),
+        )
+        .await
+        .err(401, "INVALID_CREDENTIALS");
+    assert_eq!(
+        server.get("/users/@me/2fa", Some(&token)).await.ok()["enabled"],
+        false
+    );
 }
 
 #[tokio::test]

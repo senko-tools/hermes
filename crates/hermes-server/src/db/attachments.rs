@@ -224,6 +224,27 @@ pub async fn stored_of_message(
     .collect()
 }
 
+/// [`stored_of_message`] for several messages in one query.
+pub async fn stored_of_messages(
+    e: impl SqliteExecutor<'_>,
+    message_ids: &[Id],
+) -> Result<Vec<Expired>, sqlx::Error> {
+    let ids = super::id_list(message_ids);
+    sqlx::query!(
+        "SELECT id, sha256, size FROM attachments
+         WHERE message_id IN (SELECT value FROM json_each(?))",
+        ids
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .filter_map(|r| {
+        let sha: [u8; 32] = r.sha256.as_slice().try_into().ok()?;
+        Some(int(r.size, "attachments.size").map(|size| (Id::from_i64(r.id), sha, size)))
+    })
+    .collect()
+}
+
 pub async fn expired_unattached(
     e: impl SqliteExecutor<'_>,
     cutoff: i64,

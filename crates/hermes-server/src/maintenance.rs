@@ -138,12 +138,7 @@ pub async fn run(state: &AppState, now: i64) -> Result<(), sqlx::Error> {
     if !sessions.is_empty() {
         tracing::info!("ending {} unused sessions", sessions.len());
         crate::api::devices::revoke_sessions(state, &sessions).await?;
-        for session in &sessions {
-            let id = session.to_i64();
-            sqlx::query!("DELETE FROM sessions WHERE id = ?", id)
-                .execute(&state.db.write)
-                .await?;
-        }
+        crate::db::auth::delete_sessions(&state.db.write, &sessions).await?;
         state.revoke_sessions(&sessions);
     }
     sqlx::query("PRAGMA optimize")

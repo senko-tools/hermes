@@ -199,10 +199,17 @@ pub async fn add_request(
     Ok(done.rows_affected() > 0)
 }
 
-/// Every device waiting for keys, oldest first.
-pub async fn all_requests(pool: &SqlitePool) -> Result<Vec<KeyRequest>, sqlx::Error> {
+/// The devices waiting for keys of these channels, oldest first.
+pub async fn requests_in(
+    pool: &SqlitePool,
+    channels: &[Id],
+) -> Result<Vec<KeyRequest>, sqlx::Error> {
+    let ids = super::id_list(channels);
     let rows = sqlx::query!(
-        "SELECT channel_id, user_id, device_id FROM channel_key_requests ORDER BY created_at"
+        "SELECT channel_id, user_id, device_id FROM channel_key_requests
+         WHERE channel_id IN (SELECT value FROM json_each(?))
+         ORDER BY created_at",
+        ids
     )
     .fetch_all(pool)
     .await?;
@@ -260,7 +267,7 @@ pub async fn channel_policy(
 }
 
 pub async fn set_space_policy(
-    pool: &SqlitePool,
+    e: impl sqlx::SqliteExecutor<'_>,
     space: Id,
     policy: KeyPolicy,
 ) -> Result<(), sqlx::Error> {
@@ -272,13 +279,13 @@ pub async fn set_space_policy(
         policy.new_members_read_history,
         id
     )
-    .execute(pool)
+    .execute(e)
     .await?;
     Ok(())
 }
 
 pub async fn set_channel_policy(
-    pool: &SqlitePool,
+    e: impl sqlx::SqliteExecutor<'_>,
     channel: Id,
     policy: KeyPolicyOverride,
 ) -> Result<(), sqlx::Error> {
@@ -290,7 +297,7 @@ pub async fn set_channel_policy(
         policy.new_members_read_history,
         id
     )
-    .execute(pool)
+    .execute(e)
     .await?;
     Ok(())
 }
