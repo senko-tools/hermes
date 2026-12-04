@@ -40,6 +40,7 @@ pub mod updater;
 pub mod view;
 pub mod voice;
 pub mod volumes;
+pub mod window_state;
 
 pub use crate::core::{
     CertStatus, Core, CoreError, CoreEvent, CoreEvents, CoreOptions, DEFAULT_CHANNEL_STATE_MAX_AGE,

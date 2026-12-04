@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, Bounds, Context, FocusHandle, KeyDownEvent, RenderImage, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowOptions, div, img, px, size,
+    AnyWindowHandle, Context, FocusHandle, KeyDownEvent, RenderImage, TitlebarOptions, WeakEntity,
+    Window, WindowOptions, div, img, px, size,
 };
 
 use crate::shell::{ChannelKey, Shell};
@@ -137,12 +137,17 @@ impl Shell {
 /// Opens the pop-out window, outside any update of the shell.
 fn open_pop_out(shell: WeakEntity<Shell>, key: ChannelKey, title: String, cx: &mut gpui_kit::App) {
     let bar_title = title.clone();
+    let config_dir = shell
+        .upgrade()
+        .and_then(|s| s.read(cx).core.paths().map(|p| p.dir.clone()));
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
+        window_bounds: Some(crate::window_place::open_bounds(
+            config_dir.as_deref(),
+            "popout",
             size(px(1280.), px(760.)),
+            (320., 200.),
             cx,
-        ))),
+        )),
         window_min_size: Some(size(px(320.), px(200.))),
         // Draws at the display's rate also while another window has focus, so scrolling and
         // animations beside it stay smooth (#66). Frames are still drawn only when something
@@ -159,6 +164,7 @@ fn open_pop_out(shell: WeakEntity<Shell>, key: ChannelKey, title: String, cx: &m
     let (popped, main) = (key.clone(), shell.clone());
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         cx.new(|cx| {
+            crate::window_place::remember(config_dir, "popout", window, cx);
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             // Drawn again when the main window's state changes: a new picture arrived, or the

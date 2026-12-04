@@ -66,6 +66,7 @@ mod user_menu;
 mod voice;
 mod watchdog;
 mod webp_anim;
+mod window_place;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -73,7 +74,7 @@ use std::sync::Mutex;
 
 use clap::Parser;
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{AppContext as _, TitlebarOptions, WindowOptions, px, size};
 use hermes_client_core::config::{ClientConfig, ConfigPaths};
 use hermes_client_core::{Core, CoreOptions};
 
@@ -242,12 +243,15 @@ fn main() -> ExitCode {
             theme.font_family = theme::FONT.into();
             theme.font_size = theme::body_size();
 
+            let config_dir = core.paths().map(|p| p.dir.clone());
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
+                window_bounds: Some(window_place::open_bounds(
+                    config_dir.as_deref(),
+                    "main",
                     size(px(1280.), px(800.)),
+                    (theme::WINDOW_MIN_W, theme::WINDOW_MIN_H),
                     cx,
-                ))),
+                )),
                 window_min_size: Some(size(px(theme::WINDOW_MIN_W), px(theme::WINDOW_MIN_H))),
                 // Draws at the display's rate also while another window has focus, so scrolling and
                 // animations beside it stay smooth (#66). Frames are still drawn only when something
@@ -278,7 +282,10 @@ fn main() -> ExitCode {
                 warning,
             };
             let (main, _) = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Shell::new(boot, window, cx))
+                cx.new(|cx| {
+                    window_place::remember(config_dir, "main", window, cx);
+                    Shell::new(boot, window, cx)
+                })
             })
             .expect("failed to open the window");
             // Up and running: an update that started this one is done. It looks through the
