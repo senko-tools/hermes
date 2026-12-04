@@ -40,73 +40,20 @@ const SWATCHES: [u32; 12] = [
     0x607D8B, 0x11806A, 0x206694,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Tab {
-    #[default]
-    Overview,
-    Roles,
-    Channels,
-    Members,
-    Encryption,
-    Invites,
-    Bans,
-    Reports,
-    Audit,
-}
+/// The page's tabs; which ones I see is `view::space_settings_tabs` (#82).
+pub use hermes_client_core::view::SpaceTab as Tab;
 
-impl Tab {
-    pub fn title(self) -> &'static str {
-        match self {
-            Tab::Overview => "Overview",
-            Tab::Roles => "Roles",
-            Tab::Channels => "Channels",
-            Tab::Members => "Members",
-            Tab::Encryption => "Encryption",
-            Tab::Invites => "Invites",
-            Tab::Bans => "Bans",
-            Tab::Reports => "Reports",
-            Tab::Audit => "Audit log",
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            Tab::Overview => assets::INFO,
-            Tab::Roles => assets::SHIELD,
-            Tab::Channels => assets::POUND,
-            Tab::Members => assets::USERS,
-            Tab::Encryption => assets::LOCK,
-            Tab::Invites => assets::LINK,
-            Tab::Bans => assets::BAN,
-            Tab::Reports => assets::BELL,
-            Tab::Audit => assets::FILE,
-        }
-    }
-
-    /// The tabs I can use in a space.
-    pub fn available(s: &InstanceStore, space: Id) -> Vec<Tab> {
-        let mut tabs = vec![Tab::Overview, Tab::Roles, Tab::Channels, Tab::Members];
-        if s.instance
-            .as_ref()
-            .is_some_and(|i| i.limits.channels_encrypted)
-        {
-            tabs.push(Tab::Encryption);
-        }
-        if view::can_in_space(s, space, Permissions::CREATE_INVITES)
-            || view::can_in_space(s, space, Permissions::MANAGE_INVITES)
-        {
-            tabs.push(Tab::Invites);
-        }
-        if view::can_in_space(s, space, Permissions::BAN_MEMBERS) {
-            tabs.push(Tab::Bans);
-        }
-        if view::can_in_space(s, space, Permissions::MANAGE_MESSAGES) {
-            tabs.push(Tab::Reports);
-        }
-        if view::can_in_space(s, space, Permissions::VIEW_AUDIT_LOG) {
-            tabs.push(Tab::Audit);
-        }
-        tabs
+fn tab_icon(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Overview => assets::INFO,
+        Tab::Roles => assets::SHIELD,
+        Tab::Channels => assets::POUND,
+        Tab::Members => assets::USERS,
+        Tab::Encryption => assets::LOCK,
+        Tab::Invites => assets::LINK,
+        Tab::Bans => assets::BAN,
+        Tab::Reports => assets::BELL,
+        Tab::Audit => assets::FILE,
     }
 }
 
@@ -507,6 +454,34 @@ impl Shell {
         self.open_space_page = Some(key);
         self.set_space_tab(tab, false, cx);
         cx.notify();
+    }
+
+    /// Closes the page when I can no longer change anything in it (my roles changed while it
+    /// was open, #82), and "Server info" when I left the server.
+    pub fn check_space_settings(&mut self, cx: &mut Context<Self>) {
+        let allowed = |shell: &Self, inst: &InstanceId, space: Id| {
+            let store = shell.core.store();
+            store
+                .instance(inst)
+                .is_some_and(|s| view::can_open_space_settings(s, space))
+        };
+        if let Some((inst, space)) = self.open_space_page.clone()
+            && !allowed(self, &inst, space)
+        {
+            self.close_space_settings(cx);
+        }
+        if let Some((inst, space)) = self.space_info.clone() {
+            let gone = {
+                let store = self.core.store();
+                store
+                    .instance(&inst)
+                    .is_none_or(|s| !s.spaces.contains_key(&space))
+            };
+            if gone {
+                self.space_info = None;
+                cx.notify();
+            }
+        }
     }
 
     pub fn close_space_settings(&mut self, cx: &mut Context<Self>) {
@@ -1105,6 +1080,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         match (target.clone(), action) {
+            (Target::Space(inst, space), Action::SpaceInfo) => {
+                self.open_space_info(inst, space, cx);
+            }
             (Target::Space(inst, space), Action::SpaceSettings) => {
                 self.open_space_settings(inst, space, Tab::Overview, window, cx);
             }
@@ -1175,14 +1153,22 @@ impl Shell {
         let store = self.core.store();
         let s = store.instance(&page.inst)?;
         let st = s.spaces.get(&page.space)?;
-        let nav: Vec<AnyElement> = Tab::available(s, page.space)
+        let tabs = view::space_settings_tabs(s, page.space);
+        // A permission taken away while the page is open: the next tab I still have
+        // (`check_space_settings` closes the page when none is left).
+        let shown = if tabs.contains(&page.tab) {
+            page.tab
+        } else {
+            *tabs.first()?
+        };
+        let nav: Vec<AnyElement> = tabs
             .into_iter()
             .map(|tab| {
                 crate::ui::nav_item(
                     self,
-                    tab.icon(),
+                    tab_icon(tab),
                     tab.title(),
-                    page.tab == tab,
+                    shown == tab,
                     format!("space-tab-{}", tab.title()),
                     cx,
                 )
@@ -1190,7 +1176,7 @@ impl Shell {
                 .into_any_element()
             })
             .collect();
-        let content = match page.tab {
+        let content = match shown {
             Tab::Overview => self.tab_overview(page, s, cx),
             Tab::Roles => self.tab_roles(page, s, cx),
             Tab::Channels => self.tab_channels(page, s, cx),
@@ -1205,7 +1191,7 @@ impl Shell {
             st.space.name.clone(),
             nav,
             crate::theme::enter(
-                gpui_kit::SharedString::from(format!("space-settings-{:?}", page.tab)),
+                gpui_kit::SharedString::from(format!("space-settings-{shown:?}")),
                 content,
             ),
             cx.listener(|this, _, _, cx| this.close_space_settings(cx)),

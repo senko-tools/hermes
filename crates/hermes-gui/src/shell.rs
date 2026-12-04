@@ -292,6 +292,8 @@ pub struct Shell {
     pub update_check: UpdateCheck,
     /// The time and date codes popup is open (`time_codes`).
     pub time_codes_open: bool,
+    /// The server whose "Server info" popup is open (`space_info`).
+    pub space_info: Option<(InstanceId, Id)>,
     /// The updater's window, while it is open.
     pub updater: Option<crate::updater_window::Updater>,
     /// "Not now" on the newer-server banner, for this run.
@@ -538,6 +540,7 @@ impl Shell {
             update_notes_open: false,
             update_check: UpdateCheck::Idle,
             time_codes_open: false,
+            space_info: None,
             newer_server_dismissed: false,
             updater: None,
             new_dm: None,
@@ -878,6 +881,10 @@ impl Shell {
                 // Per channel: who can see it changes with its permissions too.
                 if people_changed || matches!(what, Changed::Presence(_) | Changed::Channel(_)) {
                     self.member_groups_cache.borrow_mut().clear();
+                }
+                // Roles and owners come with the server or its members.
+                if people_changed {
+                    self.check_space_settings(cx);
                 }
                 match what {
                     Changed::Messages(channel) => self.messages_changed(&inst, channel, cx),

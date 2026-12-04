@@ -525,12 +525,14 @@ pub fn entries(
                 command: Command::Results(Key::Search(inst.clone(), Some(*space_id))),
                 section: Section::Servers,
             });
-            out.push(Entry {
-                label: format!("Server settings: {}", space.space.name),
-                detail: inst.clone(),
-                command: Command::SpaceSettings(inst.clone(), *space_id),
-                section: Section::Servers,
-            });
+            if view::can_open_space_settings(s, *space_id) {
+                out.push(Entry {
+                    label: format!("Server settings: {}", space.space.name),
+                    detail: inst.clone(),
+                    command: Command::SpaceSettings(inst.clone(), *space_id),
+                    section: Section::Servers,
+                });
+            }
             if view::can_in_space(s, *space_id, Permissions::MANAGE_CHANNELS) {
                 out.push(Entry {
                     label: format!("Create channel in {}", space.space.name),

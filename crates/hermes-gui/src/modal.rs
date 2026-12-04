@@ -393,6 +393,7 @@ impl Shell {
         out.extend(self.render_video_full(cx));
         out.extend(self.render_update_notes(cx));
         out.extend(self.render_time_codes(cx));
+        out.extend(self.render_space_info(cx));
         out.extend(self.render_confirm(cx));
         out
     }
@@ -463,7 +464,8 @@ impl Shell {
                     .unwrap_or_else(|| "this group".into())
             ),
             (Target::Channel(..), Action::RestartChannelKey) => {
-                "Everyone in the channel can write again. Messages written with the old key stay                  unreadable on devices that never had it; devices that hold it still read them."
+                "Everyone in the channel can write again. Messages written with the old key stay \
+                 unreadable on devices that never had it; devices that hold it still read them."
                     .into()
             }
             (Target::Channel(_, channel), _) => format!(

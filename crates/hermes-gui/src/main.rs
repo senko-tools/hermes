@@ -50,6 +50,7 @@ mod shell;
 mod sidebar;
 mod single_instance;
 mod smooth_scroll;
+mod space_info;
 mod space_settings;
 mod syntax;
 #[cfg(test)]

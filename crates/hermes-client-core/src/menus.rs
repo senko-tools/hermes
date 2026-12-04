@@ -69,6 +69,8 @@ pub enum Action {
     RemoveInstance,
     // Space
     SpaceSettings,
+    /// What a server is, for members who cannot change anything in its settings (#82).
+    SpaceInfo,
     CreateChannel,
     CreateCategory,
     InvitePeople,
@@ -190,6 +192,7 @@ impl Action {
             Action::LogOut => "Log out",
             Action::RemoveInstance => "Remove account",
             Action::SpaceSettings => "Server settings",
+            Action::SpaceInfo => "Server info",
             Action::CreateChannel => "Create channel…",
             Action::CreateCategory => "Create category…",
             Action::InvitePeople => "Invite people (copy link)",
@@ -505,7 +508,11 @@ pub fn entries_with(
                 push(&mut out, [Action::InvitePeople]);
             }
             out.push(None);
-            push(&mut out, [Action::SpaceSettings]);
+            if view::can_open_space_settings(s, *space) {
+                push(&mut out, [Action::SpaceSettings]);
+            } else {
+                push(&mut out, [Action::SpaceInfo]);
+            }
             if can(Permissions::MANAGE_CHANNELS) {
                 push(&mut out, [Action::CreateChannel, Action::CreateCategory]);
             }

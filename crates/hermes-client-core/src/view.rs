@@ -500,6 +500,85 @@ pub fn can_in_space(store: &InstanceStore, space: Id, perm: Permissions) -> bool
     store.permissions(space, None).contains(perm)
 }
 
+/// A tab of a server's settings page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpaceTab {
+    #[default]
+    Overview,
+    Roles,
+    Channels,
+    Members,
+    Encryption,
+    Invites,
+    Bans,
+    Reports,
+    Audit,
+}
+
+impl SpaceTab {
+    pub fn title(self) -> &'static str {
+        match self {
+            SpaceTab::Overview => "Overview",
+            SpaceTab::Roles => "Roles",
+            SpaceTab::Channels => "Channels",
+            SpaceTab::Members => "Members",
+            SpaceTab::Encryption => "Encryption",
+            SpaceTab::Invites => "Invites",
+            SpaceTab::Bans => "Bans",
+            SpaceTab::Reports => "Reports",
+            SpaceTab::Audit => "Audit log",
+        }
+    }
+}
+
+/// The tabs of a server's settings I can change something in (#82); empty: the page is not
+/// for me, and "Server info" is offered instead. The owner has every permission.
+pub fn space_settings_tabs(store: &InstanceStore, space: Id) -> Vec<SpaceTab> {
+    let can = |perm| can_in_space(store, space, perm);
+    let encrypted = store
+        .instance
+        .as_ref()
+        .is_some_and(|i| i.limits.channels_encrypted);
+    let members = Permissions::KICK_MEMBERS
+        | Permissions::BAN_MEMBERS
+        | Permissions::MANAGE_ROLES
+        | Permissions::MANAGE_NICKNAMES;
+    let mut tabs: Vec<SpaceTab> = [
+        (SpaceTab::Overview, can(Permissions::MANAGE_SPACE)),
+        (SpaceTab::Roles, can(Permissions::MANAGE_ROLES)),
+        (SpaceTab::Channels, can(Permissions::MANAGE_CHANNELS)),
+        (
+            SpaceTab::Members,
+            store.permissions(space, None).intersects(members),
+        ),
+        (
+            SpaceTab::Encryption,
+            encrypted && can(Permissions::MANAGE_SPACE),
+        ),
+        (SpaceTab::Bans, can(Permissions::BAN_MEMBERS)),
+        (SpaceTab::Reports, can(Permissions::MANAGE_MESSAGES)),
+        (SpaceTab::Audit, can(Permissions::VIEW_AUDIT_LOG)),
+    ]
+    .into_iter()
+    .filter_map(|(tab, allowed)| allowed.then_some(tab))
+    .collect();
+    // Making invites is for everyone ("Invite people"); the list of them belongs to the page
+    // only when it is open for something else, or when I may manage everyone's.
+    if can(Permissions::MANAGE_INVITES) || (can(Permissions::CREATE_INVITES) && !tabs.is_empty()) {
+        let at = tabs
+            .iter()
+            .position(|t| *t > SpaceTab::Invites)
+            .unwrap_or(tabs.len());
+        tabs.insert(at, SpaceTab::Invites);
+    }
+    tabs
+}
+
+/// Whether a server's settings page has anything I can change (#82).
+pub fn can_open_space_settings(store: &InstanceStore, space: Id) -> bool {
+    !space_settings_tabs(store, space).is_empty()
+}
+
 /// Whether I may start a new key for an encrypted channel (#95), for when no device online
 /// holds the current one: the server's owner or someone with Manage Server.
 pub fn can_restart_channel_key(store: &InstanceStore, channel: Id) -> bool {
@@ -924,6 +1003,43 @@ pub fn human_size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn server_settings_list_only_what_i_can_change() {
+        use SpaceTab::*;
+        let mut s = crate::testing::fixtures::store();
+        let space = Id(10);
+        assert!(
+            space_settings_tabs(&s, space).starts_with(&[Overview, Roles, Channels, Members]),
+            "the owner sees every tab"
+        );
+        s.spaces.get_mut(&space).unwrap().space.owner_id = Id(3);
+        let give = |s: &mut InstanceStore, perms: Permissions| {
+            let state = s.spaces.get_mut(&space).unwrap();
+            let everyone = state.roles.iter_mut().find(|r| r.is_everyone()).unwrap();
+            everyone.permissions = Permissions::DEFAULT_EVERYONE | perms;
+        };
+        give(&mut s, Permissions::empty());
+        assert!(
+            !can_open_space_settings(&s, space),
+            "making invites alone is no reason to open the page"
+        );
+        let cases = [
+            (Permissions::MANAGE_SPACE, vec![Overview, Invites]),
+            (Permissions::MANAGE_ROLES, vec![Roles, Members, Invites]),
+            (Permissions::MANAGE_CHANNELS, vec![Channels, Invites]),
+            (Permissions::KICK_MEMBERS, vec![Members, Invites]),
+            (Permissions::BAN_MEMBERS, vec![Members, Invites, Bans]),
+            (Permissions::MANAGE_INVITES, vec![Invites]),
+            (Permissions::MANAGE_MESSAGES, vec![Invites, Reports]),
+            (Permissions::VIEW_AUDIT_LOG, vec![Invites, Audit]),
+        ];
+        for (perm, tabs) in cases {
+            give(&mut s, perm);
+            assert_eq!(space_settings_tabs(&s, space), tabs, "{perm:?}");
+            assert!(can_open_space_settings(&s, space));
+        }
+    }
 
     #[test]
     fn only_the_owner_or_manage_server_restarts_a_channel_key() {
