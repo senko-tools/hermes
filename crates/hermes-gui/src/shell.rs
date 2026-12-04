@@ -770,24 +770,17 @@ impl Shell {
         .detach();
     }
 
-    /// Redraws once a second during a call, for the time on the voice channel's row, and while an
-    /// instance has just lost its connection, so the connection icon and the chat's banner change
-    /// once the outage has lasted long enough to show.
-    fn start_call_clock(&self, cx: &mut Context<Self>) {
+    /// Runs `tick` every `period` for as long as the window lives.
+    pub fn every(
+        &self,
+        period: Duration,
+        tick: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let alive = this.update(cx, |this, cx| {
-                    let just_lost = this.core.instance_ids().iter().any(|inst| {
-                        this.core.down_for(inst).is_some_and(|d| {
-                            d <= crate::sidebar::BANNER_AFTER + Duration::from_secs(1)
-                        })
-                    });
-                    if this.core.voice_channel().is_some() || just_lost {
-                        cx.notify();
-                    }
-                });
-                if alive.is_err() {
+                cx.background_executor().timer(period).await;
+                if this.update(cx, |this, cx| tick(this, cx)).is_err() {
                     return;
                 }
             }
@@ -795,25 +788,38 @@ impl Shell {
         .detach();
     }
 
+    /// Redraws once a second during a call, for the time on the voice channel's row, and while an
+    /// instance has just lost its connection, so the connection icon and the chat's banner change
+    /// once the outage has lasted long enough to show.
+    fn start_call_clock(&self, cx: &mut Context<Self>) {
+        self.every(
+            Duration::from_secs(1),
+            |this, cx| {
+                let just_lost = this.core.instance_ids().iter().any(|inst| {
+                    this.core
+                        .down_for(inst)
+                        .is_some_and(|d| d <= crate::sidebar::BANNER_AFTER + Duration::from_secs(1))
+                });
+                if this.core.voice_channel().is_some() || just_lost {
+                    cx.notify();
+                }
+            },
+            cx,
+        );
+    }
+
     /// Redraws a few times a second while a stand-in for an unreadable message is on screen, so
     /// its characters change; not in the background or with reduced motion.
     fn start_scramble_clock(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(crate::channel::SCRAMBLE_TICK)
-                    .await;
-                let alive = this.update(cx, |this, cx| {
-                    if this.scramble_drawn.take() && this.focused && !cx.reduce_motion() {
-                        cx.notify();
-                    }
-                });
-                if alive.is_err() {
-                    return;
+        self.every(
+            crate::channel::SCRAMBLE_TICK,
+            |this, cx| {
+                if this.scramble_drawn.take() && this.focused && !cx.reduce_motion() {
+                    cx.notify();
                 }
-            }
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     /// Tells the freeze watchdog the UI thread runs, also while nothing happens.
@@ -1170,8 +1176,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.copy(text, what, cx);
-        let button = button.into();
+        self.flash_copied(button.into(), cx);
+    }
+
+    /// The copy button `button` says "Copied" for [`COPIED_FOR`].
+    fn flash_copied(&mut self, button: String, cx: &mut Context<Self>) {
         self.copied = Some(button.clone());
+        cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_FOR).await;
             let _ = this.update(cx, |this, cx| {
@@ -1188,18 +1199,7 @@ impl Shell {
     /// shows it worked): an error's own copy button must not replace the error.
     pub fn copy_quietly(&mut self, button: String, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-        self.copied = Some(button.clone());
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COPIED_FOR).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.copied.as_deref() == Some(button.as_str()) {
-                    this.copied = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        self.flash_copied(button, cx);
     }
 
     /// A copy button's label: `label`, or "Copied" just after it was used.

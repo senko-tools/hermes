@@ -20,7 +20,7 @@ use hermes_client_core::proto::models::Message as ChatMessage;
 use hermes_client_core::store::InstanceStore;
 use hermes_client_core::time;
 
-use crate::markup::{self, Block};
+use crate::markup::Block;
 use crate::rows::{MessageRow, Row};
 use crate::shell::Shell;
 use crate::theme;
@@ -705,7 +705,8 @@ impl Shell {
             );
             parts.push((TIME, time_text, Vec::new()));
         }
-        let blocks = markup::blocks(&msg.content, s, space);
+        // The same blocks the message is drawn with: with Markdown off, its plain text.
+        let blocks = self.cached_blocks(&msg.content, s, space);
         let last = blocks.len().saturating_sub(1);
         let mark_after_text = crate::channel::edited_after_text(msg, m, self.config.buffer.compact);
         for (i, block) in blocks.iter().enumerate() {

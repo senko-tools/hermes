@@ -345,24 +345,19 @@ impl Shell {
 
     /// Takes a sample of the connection once a second while in voice.
     pub fn start_net_sampler(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let result = this.update(cx, |this, cx| {
-                    if let VoiceStatus::Connected { ping_ms, .. } = this.core.voice_status() {
-                        let link = this.core.voice_link();
-                        this.net.push(ping_ms, link);
-                        if this.network_open.is_some() {
-                            cx.notify();
-                        }
+        self.every(
+            Duration::from_secs(1),
+            |this, cx| {
+                if let VoiceStatus::Connected { ping_ms, .. } = this.core.voice_status() {
+                    let link = this.core.voice_link();
+                    this.net.push(ping_ms, link);
+                    if this.network_open.is_some() {
+                        cx.notify();
                     }
-                });
-                if result.is_err() {
-                    return;
                 }
-            }
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     // ---- the banner ---------------------------------------------------------------------------

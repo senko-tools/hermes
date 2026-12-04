@@ -640,8 +640,8 @@ impl Shell {
                         this.info(text, cx);
                     }
                     Err(err) => {
-                        if same {
-                            this.crop.as_mut().unwrap().saving = false;
+                        if same && let Some(crop) = this.crop.as_mut() {
+                            crop.saving = false;
                         }
                         this.error(format!("could not save the picture: {err}"), cx);
                     }

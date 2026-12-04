@@ -1049,8 +1049,8 @@ fn run_hardware(
                     }
                     let sent = core.send_screen_frame(ScreenFrame {
                         keyframe: is_key,
-                        width: picture.width as u16,
-                        height: picture.height as u16,
+                        width: u16::try_from(picture.width).unwrap_or(u16::MAX),
+                        height: u16::try_from(picture.height).unwrap_or(u16::MAX),
                         timestamp: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
                         data,
                     });
@@ -1336,8 +1336,8 @@ fn encode_loop(
                     .fetch_add(micros(begin.elapsed()), Ordering::Relaxed);
                 let sent = core.send_screen_frame(ScreenFrame {
                     keyframe: is_key,
-                    width: frame.width as u16,
-                    height: frame.height as u16,
+                    width: u16::try_from(frame.width).unwrap_or(u16::MAX),
+                    height: u16::try_from(frame.height).unwrap_or(u16::MAX),
                     timestamp: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
                     data,
                 });

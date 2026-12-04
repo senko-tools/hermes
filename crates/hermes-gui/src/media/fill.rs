@@ -272,11 +272,18 @@ impl Shell {
                 this.media.fill.running.remove(&key);
                 match result {
                     Ok(seen) => {
+                        // Its size is in the JPEG's header: no need to decode it here.
                         let poster_side = seen
                             .poster
                             .as_ref()
-                            .and_then(|p| image::load_from_memory(p).ok())
-                            .map_or(0, |p| longest((p.width(), p.height())));
+                            .and_then(|p| {
+                                image::ImageReader::new(std::io::Cursor::new(p))
+                                    .with_guessed_format()
+                                    .ok()?
+                                    .into_dimensions()
+                                    .ok()
+                            })
+                            .map_or(0, longest);
                         this.media.fill.keep(
                             key.clone(),
                             Filled {

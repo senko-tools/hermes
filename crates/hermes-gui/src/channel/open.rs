@@ -204,7 +204,7 @@ impl Shell {
     }
 
     /// What `content` looks like parsed, from the cache when it was parsed before.
-    pub(super) fn cached_blocks(
+    pub(crate) fn cached_blocks(
         &self,
         content: &str,
         s: &hermes_client_core::store::InstanceStore,

@@ -1585,7 +1585,10 @@ impl Shell {
     ) -> AnyElement {
         let st = &s.spaces[&page.space];
         let space = page.space;
-        let role = st.role(draft.id).expect("checked by the caller");
+        // Deleted by someone else while open: nothing to show until the page notices.
+        let Some(role) = st.role(draft.id) else {
+            return div().into_any_element();
+        };
         let id = role.id;
         let everyone = role.is_everyone();
         let editable = view::can_manage_role(s, space, id);
@@ -1992,7 +1995,9 @@ impl Shell {
         id: Id,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let channel = s.channel(id).expect("checked by the caller");
+        let Some(channel) = s.channel(id) else {
+            return div().into_any_element();
+        };
         let st = &s.spaces[&page.space];
         let space = page.space;
         let inst = page.inst.clone();

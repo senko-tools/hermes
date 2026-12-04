@@ -567,20 +567,15 @@ impl Shell {
 
     /// Looks over the paused files every few seconds and lets go of what is not needed.
     pub fn start_media_sweep(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(SWEEP_EVERY).await;
-                let alive = this.update(cx, |this, cx| {
-                    if this.sweep_media() {
-                        cx.notify();
-                    }
-                });
-                if alive.is_err() {
-                    return;
+        self.every(
+            SWEEP_EVERY,
+            |this, cx| {
+                if this.sweep_media() {
+                    cx.notify();
                 }
-            }
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     /// Lets go of paused files off screen for [`OFF_SCREEN_FOR`], then of the least recently

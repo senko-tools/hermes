@@ -666,10 +666,17 @@ impl Shell {
             }
         }
         // Those without a place of their own keep the server's order, after the others.
-        let order = &self.config.sidebar.server_order;
-        spaces.sort_by_key(|(inst, id, ..)| {
+        let order: std::collections::HashMap<&str, usize> = self
+            .config
+            .sidebar
+            .server_order
+            .iter()
+            .enumerate()
+            .map(|(place, key)| (key.as_str(), place))
+            .collect();
+        spaces.sort_by_cached_key(|(inst, id, ..)| {
             let key = format!("{inst}/{id}");
-            order.iter().position(|e| *e == key).unwrap_or(usize::MAX)
+            order.get(key.as_str()).copied().unwrap_or(usize::MAX)
         });
         spaces
     }
