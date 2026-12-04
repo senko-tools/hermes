@@ -203,8 +203,89 @@ pub fn long(unix_ms: i64, offset_secs: i64) -> String {
     )
 }
 
+const MINUTE_MS: i64 = 60_000;
+const HOUR_MS: i64 = 60 * MINUTE_MS;
+const DAY_MS: i64 = 24 * HOUR_MS;
+
+/// A date like `Mar 4, 2026`.
+pub fn short_date(unix_ms: i64, offset_secs: i64) -> String {
+    format(unix_ms, "%b %e, %Y", offset_secs)
+}
+
+/// How long ago `at` was: "Just now", "5 minutes ago", "3 hours ago", "2 days ago"; past a
+/// week, the date.
+pub fn ago(now: i64, at: i64, offset_secs: i64) -> String {
+    let ago = (now - at).max(0);
+    let count = |n: i64, unit: &str| {
+        let plural = if n == 1 { "" } else { "s" };
+        format!("{n} {unit}{plural} ago")
+    };
+    match ago {
+        _ if ago < MINUTE_MS => "Just now".to_owned(),
+        _ if ago < HOUR_MS => count(ago / MINUTE_MS, "minute"),
+        _ if ago < DAY_MS => count(ago / HOUR_MS, "hour"),
+        _ if ago < 7 * DAY_MS => count(ago / DAY_MS, "day"),
+        _ => short_date(at, offset_secs),
+    }
+}
+
+/// When a device was last used, by the calendar: "Active now" (under 5 minutes),
+/// "12 minutes ago", "Today at 14:02", "Yesterday at 14:02", "Tuesday at 09:15" within a week,
+/// then the date. `clock` is the time pattern, e.g. `%H:%M`.
+pub fn last_active(now: i64, at: i64, offset_secs: i64, clock: &str) -> String {
+    let ago = (now - at).max(0);
+    if ago < 5 * MINUTE_MS {
+        return "Active now".to_owned();
+    }
+    if ago < HOUR_MS {
+        return format!("{} minutes ago", ago / MINUTE_MS);
+    }
+    let time = format(at, clock, offset_secs);
+    match day(now, offset_secs) - day(at, offset_secs) {
+        0 => format!("Today at {time}"),
+        1 => format!("Yesterday at {time}"),
+        2..=6 => format!("{} at {time}", format(at, "%A", offset_secs)),
+        _ => short_date(at, offset_secs),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn ago_reads_as_time_ago_then_a_date() {
+        let now = 100 * DAY_MS;
+        let ago_ = |ms| ago(now, now - ms, 0);
+        assert_eq!(ago_(30_000), "Just now");
+        assert_eq!(ago_(MINUTE_MS), "1 minute ago");
+        assert_eq!(ago_(59 * MINUTE_MS), "59 minutes ago");
+        assert_eq!(ago_(2 * HOUR_MS), "2 hours ago");
+        assert_eq!(ago_(3 * DAY_MS), "3 days ago");
+        assert_eq!(ago_(8 * DAY_MS), "Apr 3, 1970");
+        assert_eq!(ago(now, now + 5, 0), "Just now");
+        // 2026-03-04 12:00 UTC.
+        assert_eq!(short_date(1_772_625_600_000, 0), "Mar 4, 2026");
+    }
+
+    #[test]
+    fn last_active_reads_by_the_calendar() {
+        // Wednesday 2026-03-04 12:00 UTC.
+        let now = 1_772_625_600_000;
+        let at = |ms| last_active(now, now - ms, 0, "%H:%M");
+        assert_eq!(at(2 * MINUTE_MS), "Active now");
+        assert_eq!(at(12 * MINUTE_MS), "12 minutes ago");
+        assert_eq!(at(3 * HOUR_MS), "Today at 09:00");
+        assert_eq!(
+            at(DAY_MS - 2 * HOUR_MS - 2 * MINUTE_MS),
+            "Yesterday at 14:02"
+        );
+        assert_eq!(
+            at(2 * DAY_MS + 2 * HOUR_MS + 45 * MINUTE_MS),
+            "Monday at 09:15"
+        );
+        assert_eq!(at(10 * DAY_MS), "Feb 22, 2026");
+    }
     #[test]
     fn every_listed_code_is_known() {
         for (code, _) in super::CODES {
@@ -215,8 +296,6 @@ mod tests {
             }
         }
     }
-
-    use super::*;
 
     #[test]
     fn days_parse() {

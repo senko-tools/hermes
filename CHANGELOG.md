@@ -26,6 +26,17 @@ How to write it:
   - Close to the tray and Start minimized work as on Windows, on X11 and Wayland
   - Installs made with install.sh update themselves like on Windows (from the first Linux release on)
   - Logs are kept in ~/.local/state/hermes/logs
+- Signed-in devices (Settings, Account) say which app, version and system each one is, the computer's name, when it was last used ("Today at 14:02") and which ones are on the same network as you; this device comes first, and each can be given a name
+  - A Privacy switch decides whether your server sees this computer's name
+- When the microphone or speakers cannot be opened, one notice says why (blocked by Windows privacy settings, in use by another app, unplugged), and the mute or deafen button turns grey and crossed out with the reason on hover; Hermes keeps trying quietly and says when it works again
+- Owners and people with Manage Server can start a new key for an encrypted channel when nobody online holds its keys (channel menu, the server's Encryption tab, or the failed message)
+
+### Changed
+- Voice channels have no chat: no Mark as read, Pins, history or message notifications
+- Two-factor codes work only once, and setting up two-factor login on two devices at once activates only the code you checked
+
+### Fixed
+- Members who may not start a channel key no longer get an error while answering another device's key request
 
 ## 1.4.4
 

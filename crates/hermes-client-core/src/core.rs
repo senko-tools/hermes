@@ -1033,6 +1033,12 @@ impl Core {
         format!("{} on {}", self.inner.client_name, std::env::consts::OS)
     }
 
+    /// What this device says about itself in my list of signed-in devices (#81).
+    pub fn device_details(&self) -> hermes_proto::api::DeviceDetails {
+        let with_hostname = self.config().privacy.send_device_name;
+        crate::device::details(&self.inner.client_name, with_hostname)
+    }
+
     pub async fn login(
         &self,
         host: &HostPort,
@@ -1057,6 +1063,7 @@ impl Core {
                 username: username.into(),
                 password: password.into(),
                 device_name: self.device_name(),
+                device: self.device_details(),
                 totp: totp.map(str::to_owned),
             })
             .await?;
@@ -1078,6 +1085,7 @@ impl Core {
                 password: password.into(),
                 invite_code: invite.map(str::to_owned),
                 device_name: self.device_name(),
+                device: self.device_details(),
             })
             .await?;
         self.signed_in(host, &res.user.user.username, &res.token)

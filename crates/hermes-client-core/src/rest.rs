@@ -10,7 +10,7 @@ use hermes_proto::api::{
     CreateChannelRequest, CreateDmRequest, CreateInviteRequest, CreateRoleRequest,
     CreateSpaceRequest, EditMessageRequest, HistoryQuery, InstanceResponse, LoginRequest,
     NotificationSettingRequest, OverrideRequest, RegisterRequest, RemoveAttachmentResponse,
-    RolePosition, SearchQuery, SearchResponse, SendMessageRequest, SessionInfo,
+    RolePosition, SearchQuery, SearchResponse, SendMessageRequest, SessionInfo, SessionPatch,
     TransferSpaceRequest, UpdateChannelRequest, UpdateMeRequest, UpdateMemberRequest,
     UpdatePrivacyRequest, UpdateRoleRequest, UpdateSpaceRequest, UserProfile, VoiceJoinRequest,
     VoiceJoinResponse, VoiceSelfStateRequest, VoiceStatePatchRequest,
@@ -347,6 +347,12 @@ impl Rest {
 
     pub async fn sessions(&self) -> Result<Vec<SessionInfo>> {
         self.get("/auth/sessions").await
+    }
+
+    /// Renames a session, or (the current one) updates what its device says about itself.
+    pub async fn update_session(&self, id: Id, patch: &SessionPatch) -> Result<()> {
+        self.empty(Method::PATCH, &format!("/auth/sessions/{id}"), Some(patch))
+            .await
     }
 
     pub async fn delete_session(&self, id: Id) -> Result<()> {

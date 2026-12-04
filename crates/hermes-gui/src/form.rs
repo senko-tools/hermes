@@ -127,6 +127,11 @@ pub enum Purpose {
         space: Id,
     },
     ChangePassword(InstanceId),
+    /// A name for one of my signed-in devices (#81).
+    RenameDevice {
+        inst: InstanceId,
+        session: Id,
+    },
     LoginCode {
         host: hermes_client_core::address::HostPort,
         username: String,
@@ -785,6 +790,24 @@ impl Shell {
         self.finish(fields);
     }
 
+    pub fn open_form_rename_device(
+        &mut self,
+        inst: InstanceId,
+        session: Id,
+        current: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(
+            Purpose::RenameDevice { inst, session },
+            "Name this device",
+            "Save",
+        )
+        .text("Only you see it, in this list. Empty goes back to what the device says it is.");
+        let fields = Self::fields(form, window, cx).text("Name", "Work laptop", current);
+        self.finish(fields);
+    }
+
     pub fn open_form_local_name(
         &mut self,
         inst: InstanceId,
@@ -1318,6 +1341,32 @@ impl Shell {
                         .await?;
                     Ok("Reported to the moderators".to_owned())
                 });
+            }
+            Purpose::RenameDevice { inst, session } => {
+                let name = form.value(0, cx);
+                let patch = hermes_client_core::proto::api::SessionPatch {
+                    label: Some((!name.is_empty()).then_some(name)),
+                    device: None,
+                };
+                self.run(
+                    cx,
+                    async move {
+                        core.rest(&inst)?.update_session(session, &patch).await?;
+                        Ok::<(), CoreError>(())
+                    },
+                    |this, result, _, cx| {
+                        let ok = result.is_ok();
+                        this.form_done(
+                            result
+                                .map(|()| "Saved".to_owned())
+                                .map_err(|e| e.to_string()),
+                            cx,
+                        );
+                        if ok {
+                            this.load_sessions(cx);
+                        }
+                    },
+                );
             }
             Purpose::ChangePassword(inst) => {
                 let (current, new, again) = (form.raw(0, cx), form.raw(1, cx), form.raw(2, cx));

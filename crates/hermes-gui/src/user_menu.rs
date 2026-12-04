@@ -597,7 +597,8 @@ impl Shell {
             .space
             .and_then(|space| s.spaces.get(&space))
             .and_then(|state| Some((state, state.members.get(&user)?)));
-        let joined = member.map(|(_, m)| long_date(m.joined_at, self.utc_offset));
+        let joined =
+            member.map(|(_, m)| hermes_client_core::time::short_date(m.joined_at, self.utc_offset));
         let roles: Vec<(String, Option<gpui_kit::Rgba>)> = member
             .map(|(state, member)| {
                 let mut roles: Vec<_> = state
@@ -621,8 +622,9 @@ impl Shell {
         let last_online = if looks_online {
             Some("Online now".to_owned())
         } else {
-            card.last_online
-                .map(|at| last_online_text(hermes_client_core::now_ms(), at, self.utc_offset))
+            card.last_online.map(|at| {
+                hermes_client_core::time::ago(hermes_client_core::now_ms(), at, self.utc_offset)
+            })
         };
         let in_voice = s.voice_states.get(&user).and_then(|v| {
             let channel = s.channel(v.channel_id)?;
@@ -1315,53 +1317,4 @@ fn presence_lines(current: PresenceStatus) -> Vec<Line> {
         }),
     })
     .collect()
-}
-
-/// A date like `Mar 4, 2026`.
-/// How long ago someone was last online; past a week, the date.
-fn last_online_text(now: i64, at: i64, offset_secs: i64) -> String {
-    const MINUTE: i64 = 60_000;
-    const HOUR: i64 = 60 * MINUTE;
-    const DAY: i64 = 24 * HOUR;
-    let ago = (now - at).max(0);
-    let count = |n: i64, unit: &str| {
-        let plural = if n == 1 { "" } else { "s" };
-        format!("{n} {unit}{plural} ago")
-    };
-    match ago {
-        _ if ago < MINUTE => "Just now".to_owned(),
-        _ if ago < HOUR => count(ago / MINUTE, "minute"),
-        _ if ago < DAY => count(ago / HOUR, "hour"),
-        _ if ago < 7 * DAY => count(ago / DAY, "day"),
-        _ => long_date(at, offset_secs),
-    }
-}
-
-fn long_date(unix_ms: i64, offset_secs: i64) -> String {
-    hermes_client_core::time::format(unix_ms, "%b %e, %Y", offset_secs)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn last_online_reads_as_time_ago_then_a_date() {
-        const MINUTE: i64 = 60_000;
-        let now = 100 * 24 * 60 * MINUTE;
-        let ago = |ms| last_online_text(now, now - ms, 0);
-        assert_eq!(ago(30_000), "Just now");
-        assert_eq!(ago(MINUTE), "1 minute ago");
-        assert_eq!(ago(59 * MINUTE), "59 minutes ago");
-        assert_eq!(ago(2 * 60 * MINUTE), "2 hours ago");
-        assert_eq!(ago(3 * 24 * 60 * MINUTE), "3 days ago");
-        assert_eq!(ago(8 * 24 * 60 * MINUTE), "Apr 3, 1970");
-        assert_eq!(last_online_text(now, now + 5, 0), "Just now");
-    }
-
-    #[test]
-    fn dates_read_like_words() {
-        // 2026-03-04 12:00 UTC.
-        assert_eq!(super::long_date(1_772_625_600_000, 0), "Mar 4, 2026");
-    }
 }

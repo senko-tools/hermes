@@ -633,6 +633,8 @@ pub struct Privacy {
     pub warn_unencrypted: WarnUnencrypted,
     /// The chats that warning was shown for (`instance/channel`), for `"first"`.
     pub warned_unencrypted: Vec<String>,
+    /// My server may see this computer's name in my list of signed-in devices.
+    pub send_device_name: bool,
 }
 
 impl Default for Privacy {
@@ -643,6 +645,7 @@ impl Default for Privacy {
             local_search_only: false,
             warn_unencrypted: WarnUnencrypted::First,
             warned_unencrypted: Vec::new(),
+            send_device_name: true,
         }
     }
 }

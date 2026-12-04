@@ -177,6 +177,14 @@ impl Shell {
                 flag!(
                     self,
                     cx,
+                    "Show this computer's name to my server",
+                    "So you can tell your devices apart under Account. Takes effect when \
+                        that list next loads.",
+                    privacy.send_device_name
+                ),
+                flag!(
+                    self,
+                    cx,
                     "Search on this device only",
                     "Older unencrypted messages are then not found.",
                     privacy.local_search_only

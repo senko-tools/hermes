@@ -338,7 +338,7 @@ impl Shell {
             .or_else(|| ids.first().cloned())
     }
 
-    pub(super) fn load_sessions(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_sessions(&mut self, cx: &mut Context<Self>) {
         let Some(inst) = self.account_instance() else {
             return;
         };
@@ -367,6 +367,7 @@ impl Shell {
             },
         );
         let core = self.core.clone();
+        let inst_again = inst.clone();
         self.run(
             cx,
             async move {
@@ -375,16 +376,22 @@ impl Shell {
                     .await
                     .map_err(|e| e.to_string())
             },
-            move |this, result, _, _| {
+            move |this, result, _, cx| {
                 // An older load (another instance picked since, or a reload after signing a
                 // device out) is of no use any more.
-                if let Some(page) = &mut this.settings
-                    && page.sessions_load == load
-                {
-                    page.sessions = match result {
-                        Ok(list) => Remote::Ready(list),
-                        Err(err) => Remote::Failed(err),
-                    };
+                if this.settings.as_ref().map(|p| p.sessions_load) != Some(load) {
+                    return;
+                }
+                let sessions = match result {
+                    Ok(mut list) => {
+                        this_device_first(&mut list);
+                        update_own_details(this, &inst_again, &mut list, cx);
+                        Remote::Ready(list)
+                    }
+                    Err(err) => Remote::Failed(err),
+                };
+                if let Some(page) = &mut this.settings {
+                    page.sessions = sessions;
                 }
             },
         );
@@ -804,4 +811,71 @@ impl Shell {
     }
 
     // ---- drawing ------------------------------------------------------------------------------
+}
+
+/// This device first, then the others by when they were last used (#81).
+fn this_device_first(list: &mut [SessionInfo]) {
+    list.sort_by_key(|s| (!s.current, std::cmp::Reverse(s.last_seen_at)));
+}
+
+/// A session signed in by an older version (or before the Privacy switch changed) says what it
+/// is now; the list shows it at once, and the server keeps it.
+fn update_own_details(
+    shell: &mut Shell,
+    inst: &InstanceId,
+    list: &mut [SessionInfo],
+    cx: &mut Context<Shell>,
+) {
+    let details = shell.core.device_details();
+    let Some(own) = list.iter_mut().find(|s| s.current) else {
+        return;
+    };
+    if own.device == details {
+        return;
+    }
+    own.device = details.clone();
+    let (core, inst, id) = (shell.core.clone(), inst.clone(), own.id);
+    let patch = hermes_client_core::proto::api::SessionPatch {
+        label: None,
+        device: Some(details),
+    };
+    shell.run(
+        cx,
+        async move {
+            core.rest(&inst)?.update_session(id, &patch).await?;
+            Ok::<(), hermes_client_core::CoreError>(())
+        },
+        |_, result, _, _| {
+            if let Err(err) = result {
+                tracing::debug!("could not update this device's details: {err}");
+            }
+        },
+    );
+}
+
+#[cfg(test)]
+mod device_order_tests {
+    use super::*;
+
+    #[test]
+    fn this_device_comes_first_then_the_most_recent() {
+        let session = |id: u64, current, last_seen_at| SessionInfo {
+            id: Id(id),
+            device_name: String::new(),
+            created_at: 0,
+            last_seen_at,
+            current,
+            device: Default::default(),
+            last_ip: None,
+            label: None,
+        };
+        let mut list = vec![
+            session(1, false, 10),
+            session(2, true, 5),
+            session(3, false, 30),
+        ];
+        this_device_first(&mut list);
+        let ids: Vec<u64> = list.iter().map(|s| s.id.0).collect();
+        assert_eq!(ids, vec![2, 3, 1]);
+    }
 }

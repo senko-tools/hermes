@@ -304,10 +304,39 @@ impl Shell {
                     .into_any_element(),
             ),
             Remote::Ready(list) => {
+                let now = hermes_client_core::now_ms();
+                let clock = &self.config.buffer.timestamp_format;
+                // The address this device was last seen from, to point out the others on it.
+                let here = list
+                    .iter()
+                    .find(|s| s.current)
+                    .and_then(|s| s.last_ip.clone());
                 for s in list {
-                    let seen = time::format(s.last_seen_at, "%Y-%m-%d %H:%M", self.utc_offset);
                     let id = s.id;
-                    let control: AnyElement = if s.current {
+                    let rename = {
+                        let inst = page.account_inst.clone();
+                        let current = s.label.clone().unwrap_or_default();
+                        crate::ui::button(
+                            self,
+                            format!("session-rename-{id}"),
+                            "Rename",
+                            ButtonKind::Secondary,
+                            true,
+                            move |this, window, cx| {
+                                if let Some(inst) = inst.clone() {
+                                    this.open_form_rename_device(
+                                        inst,
+                                        id,
+                                        current.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            },
+                            cx,
+                        )
+                    };
+                    let sign_out: AnyElement = if s.current {
                         // A note, not a control: nothing to press here.
                         muted("This device")
                     } else {
@@ -322,10 +351,26 @@ impl Shell {
                         )
                         .into_any_element()
                     };
+                    let mut about = vec![time::last_active(
+                        now,
+                        s.last_seen_at,
+                        self.utc_offset,
+                        clock,
+                    )];
+                    about.extend(s.device.client_version.clone());
+                    about.extend(s.device.os.clone());
+                    if !s.current && s.last_ip.is_some() && s.last_ip == here {
+                        about.push("Same network as this device".into());
+                    }
                     rows.push(setting_fit(
-                        &s.device_name,
-                        &format!("Last active {seen}"),
-                        control,
+                        &device_title(s),
+                        &about.join(" · "),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(rename)
+                            .child(sign_out),
                     ));
                 }
             }
@@ -351,4 +396,13 @@ impl Shell {
         };
         group_with("Signed-in devices", sign_out_others, rows)
     }
+}
+
+/// What a signed-in device is called: the name I gave it, else its computer's name, else what
+/// it called itself when signing in.
+fn device_title(s: &SessionInfo) -> String {
+    s.label
+        .clone()
+        .or_else(|| s.device.hostname.clone())
+        .unwrap_or_else(|| s.device_name.clone())
 }
