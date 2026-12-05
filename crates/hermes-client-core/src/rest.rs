@@ -567,6 +567,16 @@ impl Rest {
             .await
     }
 
+    /// Instance owners only: deletes an account after the grace period, or with `now` at once.
+    pub async fn admin_delete_user(&self, user: Id, now: bool) -> Result<()> {
+        self.empty::<()>(
+            Method::DELETE,
+            &format!("/admin/users/{user}?now={now}"),
+            None,
+        )
+        .await
+    }
+
     pub async fn change_password(&self, req: &ChangePasswordRequest) -> Result<()> {
         self.empty(Method::POST, "/users/@me/password", Some(req))
             .await

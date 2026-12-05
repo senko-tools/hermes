@@ -992,6 +992,19 @@ impl Core {
         password: &str,
         totp: Option<&str>,
     ) -> Result<InstanceId> {
+        self.sign_in(host, username, password, totp, false).await
+    }
+
+    /// [`Core::login_with_code`]; with `restore`, an account waiting to be deleted
+    /// (`ACCOUNT_PENDING_DELETION`) is restored instead of refused.
+    pub async fn sign_in(
+        &self,
+        host: &HostPort,
+        username: &str,
+        password: &str,
+        totp: Option<&str>,
+        restore: bool,
+    ) -> Result<InstanceId> {
         self.check_trusted(host).await?;
         let rest = Rest::new(host, self.trust(host))?;
         let res = rest
@@ -1001,6 +1014,7 @@ impl Core {
                 device_name: self.device_name(),
                 device: self.device_details(),
                 totp: totp.map(str::to_owned),
+                restore,
             })
             .await?;
         self.signed_in(host, &res.user.user.username, &res.token)

@@ -1190,6 +1190,7 @@ pub(crate) mod tests {
             user: CurrentUser {
                 user: me,
                 instance_admin: false,
+                instance_owner: false,
             },
             spaces: vec![SpaceSnapshot {
                 space: Space {
@@ -1232,6 +1233,7 @@ pub(crate) mod tests {
                 name: "Test".into(),
                 limits: InstanceLimits::default(),
                 features: Vec::new(),
+                deletion_grace_days: 0,
             },
         }
     }

@@ -430,6 +430,7 @@ async fn revoked_sessions_log_out_and_login_works() {
             device_name: "Phone".into(),
             device: Default::default(),
             totp: None,
+            restore: false,
         })
         .await
         .unwrap();

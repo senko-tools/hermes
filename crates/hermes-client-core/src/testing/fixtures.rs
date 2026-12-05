@@ -86,6 +86,7 @@ pub fn store() -> InstanceStore {
         user: CurrentUser {
             user: me.clone(),
             instance_admin: false,
+            instance_owner: false,
         },
         spaces: vec![SpaceSnapshot {
             space: Space {
@@ -155,6 +156,7 @@ pub fn store() -> InstanceStore {
             name: "Test".into(),
             limits: InstanceLimits::default(),
             features: Vec::new(),
+            deletion_grace_days: 0,
         },
     };
     let mut store = InstanceStore::default();
