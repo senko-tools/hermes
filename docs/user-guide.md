@@ -89,7 +89,7 @@ The *Mentions* page (in the command bar) lists every message that mentions you.
 ## Your profile and status
 
 - Click your name at the bottom left for your profile; right-click it for status (Online, Idle,
-  Do not disturb, Invisible), Sign out, Sign in as someone else and Add an account. While you are
+  Do not disturb, Invisible), Add an account and Sign out (which asks first). While you are
   signed out, a click opens sign-in. The profile card is edited in place: avatar, banner, display
   name and bio.
 - *Settings → Account* has your password, two-factor authentication, the devices you are

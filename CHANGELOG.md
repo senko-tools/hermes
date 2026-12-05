@@ -46,7 +46,9 @@ How to write it:
 - Messages this device cannot read yet keep their width while their made-up characters change, and Settings, Chat, "Animate unreadable messages" can stop the changes (they are made up once each time the channel opens)
 - Connecting tries IPv6 and IPv4 side by side (Happy Eyeballs), for chat and voice alike: a network where one of them does not get through costs a quarter of a second instead of several, and the one that worked goes first next time; the connection icon's hover says which one is in use
 - Servers listen on IPv4 and IPv6 by default (`network.bind = "::"`, falling back to IPv4 where IPv6 is off), and `network.bind` also takes a list of addresses
-- Your name at the bottom left: when you are signed out, a click opens sign-in; its menu has Sign out, Sign in as someone else and Add an account, and only offers what works (no statuses or Copy username while signed out)
+- Your name at the bottom left: when you are signed out, a click opens sign-in; its menu has Add an account and, last, Sign out, and only offers what works (no statuses or Copy username while signed out)
+- Signing out asks first in a small card beside what you clicked (your name's menu, a server's menu, Settings)
+- Signing in to an address as someone else says it replaces the account signed in there, and that account's session is ended properly instead of left behind
 
 ### Fixed
 - Text and buttons in the built-in themes meet the WCAG AA contrast guideline: darker red buttons in Dark, a deeper gold accent, green and amber in Light, a lighter error red in Neko
