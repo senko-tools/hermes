@@ -188,6 +188,20 @@ impl SpaceState {
     }
 }
 
+/// Whom a server is shown as, while its managers check its permissions (#96). Only this client
+/// changes: nothing is sent to the server as them, and nothing they could see but I cannot is
+/// shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ViewAs {
+    /// These roles together, plus `@everyone` (implicit).
+    Roles(Vec<Id>),
+    /// This member, with their roles (and everything, if they own the server).
+    Member(Id),
+}
+
+/// Who stands in for a previewed role set: never the owner, so roles alone decide.
+const NOBODY: Id = Id(0);
+
 /// Everything known about one instance.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InstanceStore {
@@ -213,6 +227,8 @@ pub struct InstanceStore {
     pub blocked: std::collections::HashSet<Id>,
     /// Names I gave people, shown only to me.
     pub local_names: HashMap<Id, String>,
+    /// Spaces shown as someone else sees them (#96), by space. Not saved: a restart ends them.
+    view_as: BTreeMap<Id, ViewAs>,
     /// channel → space, for space channels.
     channel_space: HashMap<Id, Id>,
 }
@@ -299,7 +315,10 @@ impl InstanceStore {
     /// pending messages are kept so they can still be sent.
     pub fn apply_ready(&mut self, ready: Ready) {
         let windows = std::mem::take(&mut self.windows);
+        let view_as = std::mem::take(&mut self.view_as);
         *self = InstanceStore::default();
+        // A reconnect keeps a preview, as long as it still makes sense (see `apply`).
+        self.view_as = view_as;
         self.windows = windows
             .into_iter()
             .filter(|(_, w)| !w.pending.is_empty())
@@ -349,6 +368,7 @@ impl InstanceStore {
             .into_iter()
             .map(|n| (n.target_id, n))
             .collect();
+        self.prune_view_as();
     }
 
     fn insert_space(&mut self, snapshot: SpaceSnapshot) {
@@ -476,28 +496,112 @@ impl InstanceStore {
             .map_or_else(|| format!("user {user}"), |u| u.name().to_owned())
     }
 
-    /// My permissions in a space (`channel = None`) or a channel. Until the member list is
-    /// loaded, only `@everyone` is counted (owners always have everything).
+    /// My permissions in a space (`channel = None`) or a channel, as whoever the space is
+    /// previewed as ([`ViewAs`]). Until the member list is loaded, only `@everyone` is counted
+    /// (owners always have everything).
     pub fn permissions(&self, space: Id, channel: Option<Id>) -> Permissions {
-        let (Some(me), Some(state)) = (self.me_id(), self.spaces.get(&space)) else {
+        let (Some(member), Some(state)) = (self.acting_member(space), self.spaces.get(&space))
+        else {
             return Permissions::empty();
         };
-        let fallback;
-        let member = match state.members.get(&me) {
-            Some(m) => m,
-            None => {
-                fallback = Member {
-                    space_id: space,
-                    user: self.me.as_ref().expect("me is set").user.clone(),
-                    nickname: None,
-                    role_ids: Vec::new(),
-                    joined_at: 0,
-                };
-                &fallback
-            }
+        let channel = channel.and_then(|c| state.channels.get(&c));
+        permissions::compute(&state.space, &state.roles, &member, channel)
+    }
+
+    /// [`InstanceStore::permissions`] as I really am, whatever the preview.
+    pub fn own_permissions(&self, space: Id, channel: Option<Id>) -> Permissions {
+        let (Some(member), Some(state)) = (self.own_member(space), self.spaces.get(&space)) else {
+            return Permissions::empty();
         };
         let channel = channel.and_then(|c| state.channels.get(&c));
-        permissions::compute(&state.space, &state.roles, member, channel)
+        permissions::compute(&state.space, &state.roles, &member, channel)
+    }
+
+    /// Me as a member of `space`: without roles until the member list is loaded.
+    fn own_member(&self, space: Id) -> Option<Member> {
+        let me = self.me.as_ref()?;
+        let state = self.spaces.get(&space)?;
+        Some(state.members.get(&me.user.id).cloned().unwrap_or(Member {
+            space_id: space,
+            user: me.user.clone(),
+            nickname: None,
+            role_ids: Vec::new(),
+            joined_at: 0,
+        }))
+    }
+
+    /// Whom permissions in `space` are worked out for: me, or whoever it is previewed as.
+    pub fn acting_member(&self, space: Id) -> Option<Member> {
+        let mut member = self.own_member(space)?;
+        match self.view_as.get(&space) {
+            None => {}
+            Some(ViewAs::Roles(roles)) => {
+                member.user.id = NOBODY;
+                member.role_ids = roles.clone();
+            }
+            Some(ViewAs::Member(user)) => {
+                let state = self.spaces.get(&space)?;
+                member.user.id = *user;
+                member.role_ids = state
+                    .members
+                    .get(user)
+                    .map(|m| m.role_ids.clone())
+                    .unwrap_or_default();
+            }
+        }
+        Some(member)
+    }
+
+    /// Whom `space` is previewed as, if anyone.
+    pub fn view_as(&self, space: Id) -> Option<&ViewAs> {
+        self.view_as.get(&space)
+    }
+
+    /// Whether I may preview `space` as someone else: Manage Roles (or Administrator) as I
+    /// really am.
+    pub fn can_view_as(&self, space: Id) -> bool {
+        self.own_permissions(space, None)
+            .intersects(Permissions::MANAGE_ROLES | Permissions::ADMINISTRATOR)
+    }
+
+    /// Starts showing `space` as `view` sees it (`None` stops). Refused (`false`) for someone
+    /// who may not, or for roles and members the space does not have.
+    pub fn set_view_as(&mut self, space: Id, view: Option<ViewAs>) -> bool {
+        let Some(view) = view else {
+            return self.view_as.remove(&space).is_some();
+        };
+        if !self.can_view_as(space) {
+            return false;
+        }
+        self.view_as.insert(space, view);
+        !self.prune_view_as().contains(&space)
+    }
+
+    /// Ends previews that no longer make sense: the space went, I lost Manage Roles, the member
+    /// left, or every previewed role was deleted. Returns the spaces whose preview ended.
+    fn prune_view_as(&mut self) -> Vec<Id> {
+        let mut ended = Vec::new();
+        let spaces: Vec<Id> = self.view_as.keys().copied().collect();
+        for space in spaces {
+            let keep = self.can_view_as(space)
+                && match self.view_as.get_mut(&space) {
+                    Some(ViewAs::Roles(roles)) => {
+                        let state = &self.spaces[&space];
+                        roles.retain(|r| state.role(*r).is_some_and(|role| !role.is_everyone()));
+                        roles.sort();
+                        roles.dedup();
+                        // `@everyone` alone (an empty list) is a preview too.
+                        true
+                    }
+                    Some(ViewAs::Member(user)) => self.spaces[&space].members.contains_key(user),
+                    None => false,
+                };
+            if !keep {
+                self.view_as.remove(&space);
+                ended.push(space);
+            }
+        }
+        ended
     }
 
     /// My permissions in any channel, DMs included.
@@ -853,6 +957,17 @@ impl InstanceStore {
 
     /// Applies a dispatch event. `now` is Unix ms (for typing).
     pub fn apply(&mut self, event: ServerEvent, now: i64) -> Vec<Changed> {
+        let mut changed = self.apply_event(event, now);
+        if !self.view_as.is_empty() {
+            for space in self.prune_view_as() {
+                changed.push(Changed::Space(space));
+                changed.push(Changed::Members(space));
+            }
+        }
+        changed
+    }
+
+    fn apply_event(&mut self, event: ServerEvent, now: i64) -> Vec<Changed> {
         use Changed as C;
         match event {
             ServerEvent::Hello { .. }
@@ -1293,6 +1408,167 @@ pub(crate) mod tests {
             !s.permissions(Id(10), None)
                 .contains(Permissions::MANAGE_SPACE)
         );
+    }
+
+    /// Space 10 owned by me, with roles Mod (21) and Guest (20), `#staff` (12) only Mod sees,
+    /// and Carol (3), a Mod; space 40 is another of mine.
+    fn view_as_store() -> InstanceStore {
+        let mut ready = ready();
+        let space = &mut ready.spaces[0];
+        space.space.owner_id = Id(1);
+        let role = |id: u64, name: &str, position: i32| Role {
+            id: Id(id),
+            space_id: Id(10),
+            name: name.into(),
+            color: None,
+            hoist: false,
+            mentionable: false,
+            position,
+            permissions: Permissions::empty(),
+        };
+        space.roles.push(role(20, "Guest", 1));
+        space.roles.push(role(21, "Mod", 2));
+        let mut staff = channel(12, Some(10), ChannelKind::Text, "staff");
+        staff.overrides = vec![
+            hermes_proto::models::Override {
+                role_id: Id(10),
+                allow: Permissions::empty(),
+                deny: Permissions::VIEW_CHANNEL,
+            },
+            hermes_proto::models::Override {
+                role_id: Id(21),
+                allow: Permissions::VIEW_CHANNEL,
+                deny: Permissions::empty(),
+            },
+        ];
+        space.channels.push(staff);
+        space.members = vec![
+            Member {
+                space_id: Id(10),
+                user: user(1, "me"),
+                nickname: None,
+                role_ids: vec![],
+                joined_at: 0,
+            },
+            Member {
+                space_id: Id(10),
+                user: user(3, "carol"),
+                nickname: None,
+                role_ids: vec![Id(21)],
+                joined_at: 0,
+            },
+        ];
+        let mut other = ready.spaces[0].clone();
+        other.space.id = Id(40);
+        other.roles[0].id = Id(40);
+        other.roles[0].space_id = Id(40);
+        other.roles.truncate(1);
+        other.channels = vec![channel(41, Some(40), ChannelKind::Text, "lobby")];
+        ready.spaces.push(other);
+        let mut s = InstanceStore::default();
+        s.apply_ready(ready);
+        s
+    }
+
+    fn tree(s: &InstanceStore, space: u64) -> Vec<String> {
+        crate::view::channel_tree(s, Id(space))
+            .into_iter()
+            .map(|c| c.name)
+            .collect()
+    }
+
+    /// #96: a role preview hides what the role cannot see and changes nothing elsewhere.
+    #[test]
+    fn viewing_as_a_role_shows_what_it_sees() {
+        let mut s = view_as_store();
+        assert_eq!(tree(&s, 10), ["general", "staff"]);
+        assert!(s.set_view_as(Id(10), Some(ViewAs::Roles(vec![Id(20)]))));
+        assert_eq!(tree(&s, 10), ["general"]);
+        assert!(
+            !s.permissions(Id(10), None)
+                .contains(Permissions::MANAGE_SPACE)
+        );
+        assert_eq!(
+            crate::view::previewing(&s, Id(10)).as_deref(),
+            Some("Guest")
+        );
+        // My own permissions and other spaces are as before.
+        assert!(
+            s.own_permissions(Id(10), None)
+                .contains(Permissions::MANAGE_SPACE)
+        );
+        assert_eq!(tree(&s, 40), ["lobby"]);
+        assert!(
+            s.permissions(Id(40), None)
+                .contains(Permissions::MANAGE_SPACE)
+        );
+
+        s.set_view_as(Id(10), Some(ViewAs::Roles(vec![Id(20), Id(21)])));
+        assert_eq!(tree(&s, 10), ["general", "staff"]);
+        assert_eq!(
+            crate::view::previewing(&s, Id(10)).as_deref(),
+            Some("Guest + Mod")
+        );
+
+        assert!(s.set_view_as(Id(10), None));
+        assert_eq!(s.view_as(Id(10)), None);
+        assert!(
+            s.permissions(Id(10), None)
+                .contains(Permissions::MANAGE_SPACE)
+        );
+    }
+
+    #[test]
+    fn viewing_as_a_member_uses_their_roles() {
+        let mut s = view_as_store();
+        assert!(s.set_view_as(Id(10), Some(ViewAs::Member(Id(3)))));
+        assert_eq!(tree(&s, 10), ["general", "staff"]);
+        assert_eq!(
+            crate::view::previewing(&s, Id(10)).as_deref(),
+            Some("carol")
+        );
+        assert!(!crate::view::outranks(&s, Id(10), Id(1)), "never above me");
+        // Their leaving ends it.
+        s.apply(
+            ServerEvent::MemberRemove {
+                space_id: Id(10),
+                user_id: Id(3),
+            },
+            0,
+        );
+        assert_eq!(s.view_as(Id(10)), None);
+    }
+
+    #[test]
+    fn previews_end_when_they_stop_making_sense() {
+        let mut s = view_as_store();
+        s.set_view_as(Id(10), Some(ViewAs::Roles(vec![Id(21)])));
+        s.apply(
+            ServerEvent::RoleDelete {
+                id: Id(21),
+                space_id: Id(10),
+            },
+            0,
+        );
+        // Mod went: what is left is @everyone.
+        assert_eq!(s.view_as(Id(10)), Some(&ViewAs::Roles(vec![])));
+        assert_eq!(
+            crate::view::previewing(&s, Id(10)).as_deref(),
+            Some("@everyone")
+        );
+        // A reconnect keeps it.
+        s.apply_ready(ready());
+        assert_eq!(
+            s.view_as(Id(10)),
+            None,
+            "space 10 is no longer mine in this ready"
+        );
+        // Someone without Manage Roles cannot start one.
+        assert!(!s.set_view_as(Id(10), Some(ViewAs::Roles(vec![]))));
+        let mut s = view_as_store();
+        s.set_view_as(Id(40), Some(ViewAs::Roles(vec![])));
+        s.apply(ServerEvent::SpaceDelete { id: Id(40) }, 0);
+        assert_eq!(s.view_as(Id(40)), None);
     }
 
     /// #86: voice channels are never unread, a channel whose last message went back (a delete)

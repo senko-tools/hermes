@@ -179,6 +179,10 @@ pub enum Action {
     DeleteRole,
     CopyInviteLink,
     RevokeInvite,
+    // Permission preview (#96)
+    /// Shows the server as this role or member sees it.
+    ViewServerAs,
+    StopViewingAs,
 }
 
 impl Action {
@@ -285,6 +289,8 @@ impl Action {
             Action::DeleteRole => "Delete role",
             Action::CopyInviteLink => "Copy invite link",
             Action::RevokeInvite => "Revoke invite",
+            Action::ViewServerAs => "View server as…",
+            Action::StopViewingAs => "Stop viewing as…",
         }
     }
 
@@ -421,6 +427,50 @@ impl Action {
         }
     }
 
+    /// Changes nothing in a server, so it stays offered while the server is previewed (#96).
+    pub const fn only_looks(self) -> bool {
+        matches!(
+            self,
+            Action::MoveServerUp
+                | Action::MoveServerDown
+                | Action::MarkSpaceRead
+                | Action::SearchSpace
+                | Action::SpaceSettings
+                | Action::SpaceInfo
+                | Action::NotifyAll
+                | Action::NotifyMentions
+                | Action::NotifyNothing
+                | Action::NotifyDefault
+                | Action::MuteFor15Minutes
+                | Action::MuteForHour
+                | Action::MuteFor8Hours
+                | Action::MuteForDay
+                | Action::Mute
+                | Action::Unmute
+                | Action::CopySpaceId
+                | Action::MarkRead
+                | Action::ShowPins
+                | Action::CopyChannelId
+                | Action::CopyText
+                | Action::CopyMessageId
+                | Action::CopyLink
+                | Action::Save
+                | Action::Unsave
+                | Action::MarkUnreadHere
+                | Action::Profile
+                | Action::Volume
+                | Action::MuteForMe
+                | Action::UnmuteForMe
+                | Action::EditNote
+                | Action::EditLocalName
+                | Action::CopyUsername
+                | Action::CopyUserId
+                | Action::CopyInviteLink
+                | Action::ViewServerAs
+                | Action::StopViewingAs
+        )
+    }
+
     /// Mutes or unmutes: these get a separator of their own in the notifications submenu.
     const fn is_mute(self) -> bool {
         self.mute_minutes().is_some() || matches!(self, Action::Mute | Action::Unmute)
@@ -465,6 +515,24 @@ pub struct Extra {
     pub saved: bool,
     /// Developer mode: menus offer copying IDs.
     pub developer: bool,
+}
+
+/// The space `target` is in, if any.
+fn target_space(target: &Target, s: &InstanceStore) -> Option<Id> {
+    match target {
+        Target::Space(_, space)
+        | Target::Role(_, space, _)
+        | Target::Invite(_, space, _)
+        | Target::ChannelArea(_, space)
+        | Target::Member(_, Some(space), _) => Some(*space),
+        Target::Channel(_, channel)
+        | Target::Message(_, channel, _)
+        | Target::Messages(_, channel, _)
+        | Target::File(_, channel, ..) => s.space_of(*channel),
+        Target::Member(_, None, _) | Target::Instance(_) | Target::Me(_) | Target::Instances => {
+            None
+        }
+    }
 }
 
 /// The entries for `target`; `status` is the instance's connection status and `s` its store.
@@ -746,6 +814,10 @@ pub fn entries_with(
                     out.push(None);
                     push(&mut out, moderation);
                 }
+                if !me && s.can_view_as(*space) {
+                    out.push(None);
+                    push(&mut out, [Action::ViewServerAs]);
+                }
             }
         }
         Target::Role(_, space, role) => {
@@ -755,6 +827,12 @@ pub fn entries_with(
                 && view::can_manage_role(s, *space, *role)
             {
                 push(&mut out, [Action::DeleteRole]);
+            }
+            if let Some(s) = s
+                && s.can_view_as(*space)
+            {
+                out.push(None);
+                push(&mut out, [Action::ViewServerAs]);
             }
         }
         Target::Invite(..) => push(&mut out, [Action::CopyInviteLink, Action::RevokeInvite]),
@@ -790,6 +868,17 @@ pub fn entries_with(
             if inst.is_some() {
                 push(&mut out, [Action::CopyUsername]);
             }
+        }
+    }
+    // A previewed server is only looked at: nothing is done in it with my own permissions (#96).
+    if let Some(s) = s
+        && let Some(space) = target_space(target, s)
+        && s.view_as(space).is_some()
+    {
+        out.retain(|e| e.is_none_or(|e| e.action.only_looks()));
+        if matches!(target, Target::Space(..)) {
+            out.push(None);
+            push(&mut out, [Action::StopViewingAs]);
         }
     }
     // No separator first, last or twice.
@@ -995,6 +1084,37 @@ mod tests {
             ],
             "a lone group member stays a plain entry"
         );
+    }
+
+    /// #96: managers can preview the server as someone, and a previewed server's menus only
+    /// offer what changes nothing.
+    #[test]
+    fn a_previewed_server_is_only_looked_at() {
+        let mut s = crate::testing::fixtures::store();
+        let (inst, space, bob, general) = ("h".to_owned(), Id(10), Id(3), Id(11));
+        let menu = |s: &InstanceStore, target: Target| {
+            actions(&entries(&target, &ConnStatus::Connected, Some(s)))
+        };
+        let member = Target::Member(inst.clone(), Some(space), bob);
+        let before = menu(&s, member.clone());
+        assert!(before.contains(&Action::ViewServerAs));
+        assert!(before.contains(&Action::Kick));
+        assert!(
+            !menu(&s, Target::Member(inst.clone(), Some(space), Id(1)))
+                .contains(&Action::ViewServerAs),
+            "not as myself"
+        );
+        assert!(menu(&s, Target::Channel(inst.clone(), general)).contains(&Action::EditChannel));
+
+        assert!(s.set_view_as(space, Some(crate::store::ViewAs::Member(bob))));
+        let during = menu(&s, member);
+        assert!(during.contains(&Action::Profile));
+        assert!(!during.contains(&Action::Kick));
+        assert!(!during.contains(&Action::SendMessage));
+        assert!(!menu(&s, Target::Channel(inst.clone(), general)).contains(&Action::EditChannel));
+        let space_menu = menu(&s, Target::Space(inst.clone(), space));
+        assert_eq!(space_menu.last(), Some(&Action::StopViewingAs));
+        assert!(!space_menu.contains(&Action::LeaveSpace));
     }
 
     #[test]

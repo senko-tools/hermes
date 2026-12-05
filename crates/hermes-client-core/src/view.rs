@@ -32,17 +32,27 @@ fn order(a: &Channel, b: &Channel) -> std::cmp::Ordering {
 }
 
 /// A space's channels in display order: top-level channels and categories by position, each
-/// category followed by its children. Channels I cannot see are not in the store at all.
+/// category followed by its children. Channels I cannot see are not in the store at all; while
+/// the space is previewed as someone else ([`InstanceStore::view_as`]), those they cannot see
+/// are left out too.
 pub fn channel_tree(store: &InstanceStore, space: Id) -> Vec<TreeChannel> {
     let Some(state) = store.spaces.get(&space) else {
         return Vec::new();
+    };
+    let previewing = store.view_as(space).is_some();
+    let visible = |c: &Channel| {
+        c.kind != ChannelKind::Unknown
+            && (!previewing
+                || store
+                    .permissions(space, Some(c.id))
+                    .contains(Permissions::VIEW_CHANNEL))
     };
     let mut top: Vec<&Channel> = state
         .channels
         .values()
         .filter(|c| c.parent_id.is_none_or(|p| !state.channels.contains_key(&p)))
         // Kinds from a newer server: nothing here could open them.
-        .filter(|c| c.kind != ChannelKind::Unknown)
+        .filter(|c| visible(c))
         .collect();
     top.sort_by(|a, b| order(a, b));
     let entry = |c: &Channel, depth| {
@@ -64,7 +74,7 @@ pub fn channel_tree(store: &InstanceStore, space: Id) -> Vec<TreeChannel> {
             let mut children: Vec<&Channel> = state
                 .channels
                 .values()
-                .filter(|child| child.parent_id == Some(c.id) && child.kind != ChannelKind::Unknown)
+                .filter(|child| child.parent_id == Some(c.id) && visible(child))
                 .collect();
             children.sort_by(|a, b| order(a, b));
             out.extend(children.into_iter().map(|child| entry(child, 1)));
@@ -590,41 +600,61 @@ pub fn can_restart_channel_key(store: &InstanceStore, channel: Id) -> bool {
 /// Whether I may edit, delete or assign `role`: `MANAGE_ROLES` and a higher role (the owner
 /// always may). `@everyone` can be edited but never assigned or deleted.
 pub fn can_manage_role(store: &InstanceStore, space: Id, role: Id) -> bool {
-    let (Some(me), Some(state)) = (store.me_id(), store.spaces.get(&space)) else {
+    let (Some(actor), Some(state)) = (store.acting_member(space), store.spaces.get(&space)) else {
         return false;
     };
     if !can_in_space(store, space, Permissions::MANAGE_ROLES) {
         return false;
     }
-    if state.space.owner_id == me {
+    if state.space.owner_id == actor.user.id {
         return true;
     }
-    match (state.members.get(&me), state.role(role)) {
-        (Some(actor), Some(role)) => {
-            hermes_proto::permissions::can_manage_role(&state.space, &state.roles, actor, role)
+    match state.role(role) {
+        Some(role) => {
+            hermes_proto::permissions::can_manage_role(&state.space, &state.roles, &actor, role)
         }
-        _ => false,
+        None => false,
     }
 }
 
 /// Whether I am above `user` in the role hierarchy (kick, ban, roles, nickname). Nobody is above
 /// the owner, and I am never above myself.
 pub fn outranks(store: &InstanceStore, space: Id, user: Id) -> bool {
-    let (Some(me), Some(state)) = (store.me_id(), store.spaces.get(&space)) else {
+    let (Some(actor), Some(state)) = (store.acting_member(space), store.spaces.get(&space)) else {
         return false;
     };
-    if me == user || user == state.space.owner_id {
+    if actor.user.id == user || store.me_id() == Some(user) || user == state.space.owner_id {
         return false;
     }
-    if state.space.owner_id == me {
+    if state.space.owner_id == actor.user.id {
         return true;
     }
-    match (state.members.get(&me), state.members.get(&user)) {
-        (Some(actor), Some(target)) => {
-            hermes_proto::permissions::can_manage_member(&state.space, &state.roles, actor, target)
-        }
-        _ => false,
+    // A role preview stands in for nobody in particular: only roles decide.
+    if store.view_as(space).is_none() && !state.members.contains_key(&actor.user.id) {
+        return false;
     }
+    match state.members.get(&user) {
+        Some(target) => {
+            hermes_proto::permissions::can_manage_member(&state.space, &state.roles, &actor, target)
+        }
+        None => false,
+    }
+}
+
+/// What the preview notice says `space` is shown as ("Moderator", "Moderator + Helper",
+/// "@everyone", or a member's name), if it is previewed (#96).
+pub fn previewing(store: &InstanceStore, space: Id) -> Option<String> {
+    let state = store.spaces.get(&space)?;
+    Some(match store.view_as(space)? {
+        crate::store::ViewAs::Roles(roles) if roles.is_empty() => "@everyone".to_owned(),
+        crate::store::ViewAs::Roles(roles) => roles
+            .iter()
+            .filter_map(|r| state.role(*r))
+            .map(|r| r.name.clone())
+            .collect::<Vec<_>>()
+            .join(" + "),
+        crate::store::ViewAs::Member(user) => store.display_name(Some(space), *user),
+    })
 }
 
 /// Message markup as one line of plain text (for result lists and previews): formatting is

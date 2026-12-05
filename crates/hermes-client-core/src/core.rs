@@ -1175,6 +1175,18 @@ impl Core {
         self.changed(inst, [Changed::Users]);
     }
 
+    /// Shows `space` as `view` sees it, or as I do again with `None` (#96). Refused (`false`)
+    /// without Manage Roles there.
+    pub fn set_view_as(&self, inst: &str, space: Id, view: Option<crate::store::ViewAs>) -> bool {
+        let done = self
+            .with_store(inst, |s| s.set_view_as(space, view))
+            .unwrap_or(false);
+        if done {
+            self.changed(inst, [Changed::Space(space), Changed::Members(space)]);
+        }
+        done
+    }
+
     /// Goes offline (keeping the session to resume) or back online.
     pub fn set_online(&self, inst: &str, online: bool) -> Result<()> {
         let handle = self.handle_or_err(inst)?;
