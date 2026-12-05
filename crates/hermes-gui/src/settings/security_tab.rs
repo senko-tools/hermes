@@ -11,6 +11,23 @@ impl Shell {
             .is_some_and(|me| me.instance_admin)
     }
 
+    /// Whether I am an owner of the instance whose Administration is open (#89).
+    pub(super) fn is_instance_owner(&self) -> bool {
+        let store = self.core.store();
+        self.account_instance()
+            .and_then(|inst| store.instance(&inst).and_then(|s| s.me.clone()))
+            .is_some_and(|me| me.instance_owner)
+    }
+
+    /// For how many days a deleted account on `inst` can be restored by signing in (#87).
+    pub(crate) fn deletion_grace_days(&self, inst: &InstanceId) -> u32 {
+        self.core
+            .store()
+            .instance(inst)
+            .and_then(|s| s.instance.as_ref())
+            .map_or(0, |i| i.deletion_grace_days)
+    }
+
     /// Two-factor login and connecting on start, for the Login group of the Account tab.
     pub(super) fn security_rows(
         &self,
@@ -72,6 +89,11 @@ impl Shell {
     /// Taking your data with you, or deleting the account.
     pub(super) fn data_group(&self, inst: &InstanceId, cx: &mut Context<Self>) -> AnyElement {
         let (export_inst, delete_inst) = (inst.clone(), inst.clone());
+        let delete_hint = match self.deletion_grace_days(inst) {
+            0 => "This cannot be undone.".to_owned(),
+            1 => "You can restore it by signing in within a day.".to_owned(),
+            days => format!("You can restore it by signing in within {days} days."),
+        };
         group(
             "Your data",
             vec![
@@ -90,7 +112,7 @@ impl Shell {
                 ),
                 setting_fit(
                     "Delete account",
-                    "This cannot be undone.",
+                    &delete_hint,
                     crate::ui::button(
                         self,
                         "delete-account",
@@ -128,7 +150,7 @@ impl Shell {
         });
     }
 
-    pub(super) fn load_admin(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_admin(&mut self, cx: &mut Context<Self>) {
         let Some(inst) = self.account_instance() else {
             return;
         };
@@ -194,6 +216,7 @@ impl Shell {
                             core.rest(&inst)?
                                 .set_admin_settings(&AdminSettings {
                                     registration_mode: mode,
+                                    delete_messages_on_removal: false,
                                 })
                                 .await
                                 .map_err(|e| e.to_string())
@@ -212,22 +235,69 @@ impl Shell {
             Remote::Idle | Remote::Loading => users.push(theme::skeleton("users", 4)),
             Remote::Failed(err) => users.push(muted(err.clone())),
             Remote::Ready(list) => {
+                let i_own = self.is_instance_owner();
                 for entry in list {
                     let id = entry.user.id;
-                    let flags = match (entry.instance_admin, entry.disabled) {
-                        (true, _) => "admin",
-                        (_, true) => "disabled",
-                        _ => "",
-                    };
+                    let handle = entry.user.handle();
+                    // Purged: what is left is a nameless account (#87).
+                    let purged = entry.disabled && handle.starts_with("deleted-");
+                    let mut flags = Vec::new();
+                    if entry.instance_owner {
+                        flags.push("owner".to_owned());
+                    } else if entry.instance_admin {
+                        flags.push("admin".to_owned());
+                    }
+                    if purged {
+                        flags.push("deleted".to_owned());
+                    } else if entry.disabled {
+                        flags.push("disabled".to_owned());
+                    }
+                    if let Some(at) = entry.deletes_at {
+                        flags.push(format!(
+                            "deletes on {}",
+                            hermes_client_core::time::short_date(at, self.utc_offset)
+                        ));
+                    }
+                    let flags = flags.join(", ");
+                    // Owners are changed only on the server's command line (#89).
+                    if entry.instance_owner || purged {
+                        users.push(setting_fit(&handle, &flags, div()));
+                        continue;
+                    }
                     let disabled = entry.disabled;
                     let admin = entry.instance_admin;
-                    let (disable_inst, admin_inst) = (inst.clone(), inst.clone());
+                    let (disable_inst, admin_inst, delete_inst) =
+                        (inst.clone(), inst.clone(), inst.clone());
+                    let delete_handle = handle.clone();
+                    let messages_go = page
+                        .admin_settings
+                        .is_some_and(|s| s.delete_messages_on_removal);
                     users.push(setting_fit(
-                        &entry.user.handle(),
-                        flags,
+                        &handle,
+                        &flags,
                         div()
                             .flex()
                             .gap(px(8.))
+                            .when(i_own, |row| {
+                                row.child(crate::ui::button(
+                                    self,
+                                    format!("admin-delete-{id}"),
+                                    "Delete…",
+                                    ButtonKind::Danger,
+                                    true,
+                                    move |this, window, cx| {
+                                        this.open_form_admin_delete_user(
+                                            delete_inst.clone(),
+                                            id,
+                                            delete_handle.clone(),
+                                            messages_go,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                    cx,
+                                ))
+                            })
                             .child(crate::ui::button(
                                 self,
                                 format!("admin-admin-{id}"),

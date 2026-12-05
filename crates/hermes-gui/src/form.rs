@@ -133,11 +133,12 @@ pub enum Purpose {
         session: Id,
     },
     LoginCode {
-        host: hermes_client_core::address::HostPort,
-        username: String,
-        password: String,
-        invite: Option<String>,
+        sign_in: SignIn,
+        /// Also restores an account waiting to be deleted (#87).
+        restore: bool,
     },
+    /// Signing in found the account waiting to be deleted (#87).
+    RestoreAccount(SignIn),
     QuickReactions,
     /// Shows a channel's messages from the start of a day.
     JumpToDate {
@@ -158,6 +159,12 @@ pub enum Purpose {
     TwoFactorConfirm(InstanceId),
     TwoFactorDisable(InstanceId),
     DeleteAccount(InstanceId),
+    /// An instance owner deletes someone's account (#89).
+    AdminDeleteUser {
+        inst: InstanceId,
+        user: Id,
+        handle: String,
+    },
     Report {
         inst: InstanceId,
         channel: Id,
@@ -166,6 +173,16 @@ pub enum Purpose {
     },
     ChangeUsername(InstanceId),
     AddFriend,
+}
+
+/// A sign-in that needs one more step: a two-factor code, or restoring the account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    pub host: hermes_client_core::address::HostPort,
+    pub username: String,
+    pub password: String,
+    /// Joined once signed in.
+    pub invite: Option<String>,
 }
 
 pub enum Field {
@@ -828,22 +845,33 @@ impl Shell {
 
     pub fn open_form_login_code(
         &mut self,
-        host: hermes_client_core::address::HostPort,
-        username: String,
-        password: String,
-        invite: Option<String>,
+        sign_in: SignIn,
+        restore: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let purpose = Purpose::LoginCode {
-            host,
-            username,
-            password,
-            invite,
-        };
+        let purpose = Purpose::LoginCode { sign_in, restore };
         let form = Form::new(purpose, "Two-factor login", "Sign in")
             .text("Enter the six digits your authenticator shows for this account.");
         let fields = Self::fields(form, window, cx).text("Code", "123456", "");
+        self.finish(fields);
+    }
+
+    /// Asks whether to bring back an account that waits to be deleted on `deletes_at`.
+    pub fn open_form_restore_account(
+        &mut self,
+        sign_in: SignIn,
+        deletes_at: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let date = hermes_client_core::time::short_date(deletes_at, self.utc_offset);
+        let purpose = Purpose::RestoreAccount(sign_in);
+        let form = Form::new(purpose, "Restore your account?", "Restore").text(format!(
+            "This account is scheduled for deletion on {date}. Restoring it brings back your \
+             servers, roles and friends."
+        ));
+        let fields = Self::fields(form, window, cx);
         self.finish(fields);
     }
 
@@ -907,19 +935,74 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let text = match self.deletion_grace_days(&inst) {
+            0 => "This cannot be undone. Your name, picture and devices go, and you leave every \
+                  server. Servers you own have to be given away or deleted first."
+                .to_owned(),
+            days => format!(
+                "You are signed out everywhere and others see a deactivated account. You can \
+                 restore it by signing in within {}; after that it is gone for good. Servers \
+                 you own have to be given away or deleted first.",
+                if days == 1 {
+                    "a day".to_owned()
+                } else {
+                    format!("{days} days")
+                }
+            ),
+        };
         let form = Form::new(
             Purpose::DeleteAccount(inst),
             "Delete your account?",
             "Delete account",
         )
-        .text(
-            "This cannot be undone. Your name, picture and devices go, and you leave every \
-                 server. Servers you own have to be given away or deleted first.",
-        )
+        .text(text)
         .danger();
         let fields = Self::fields(form, window, cx)
             .password("Your password")
             .check("Also delete all my messages", "", false);
+        self.finish(fields);
+    }
+
+    /// `messages_go`: the server's config deletes the account's messages too.
+    pub fn open_form_admin_delete_user(
+        &mut self,
+        inst: InstanceId,
+        user: Id,
+        handle: String,
+        messages_go: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let days = self.deletion_grace_days(&inst);
+        let messages = if messages_go {
+            "Their messages are deleted too."
+        } else {
+            "Their messages stay, under a nameless account."
+        };
+        let text = if days == 0 {
+            format!("This cannot be undone. {messages}")
+        } else {
+            format!(
+                "They are signed out everywhere and can restore the account by signing in \
+                 within {days} days, unless you delete it now. {messages}"
+            )
+        };
+        let form = Form::new(
+            Purpose::AdminDeleteUser {
+                inst,
+                user,
+                handle: handle.clone(),
+            },
+            format!("Delete {handle}?"),
+            "Delete account",
+        )
+        .text(text)
+        .danger();
+        let mut fields =
+            Self::fields(form, window, cx).text("Type their name to confirm", &handle, "");
+        if days > 0 {
+            fields = fields.check("Delete now, without the grace period", "", false);
+        }
         self.finish(fields);
     }
 
@@ -1216,16 +1299,50 @@ impl Shell {
                     },
                 );
             }
-            Purpose::LoginCode {
-                host,
-                username,
-                password,
-                invite,
-            } => {
+            Purpose::RestoreAccount(sign_in) => {
+                let SignIn {
+                    host,
+                    username,
+                    password,
+                    invite,
+                } = sign_in.clone();
+                self.run(
+                    cx,
+                    async move {
+                        let inst = core
+                            .sign_in(&host, &username, &password, None, true)
+                            .await?;
+                        if let Some(invite) = invite {
+                            let _ = core.join_invite(&inst, &invite).await;
+                        }
+                        Ok::<_, CoreError>(inst)
+                    },
+                    move |this, result, window, cx| match result {
+                        Ok(inst) => {
+                            this.form_done(Ok(format!("Account restored. Signed in to {inst}")), cx)
+                        }
+                        Err(CoreError::Rest(hermes_client_core::rest::Error::Api(api)))
+                            if api.code
+                                == hermes_client_core::proto::ErrorCode::TwoFactorRequired =>
+                        {
+                            this.close_later("form", |s| s.form = None, cx);
+                            this.open_form_login_code(sign_in, true, window, cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
+            }
+            Purpose::LoginCode { sign_in, restore } => {
                 let code = form.required(0, "the code", cx)?;
+                let SignIn {
+                    host,
+                    username,
+                    password,
+                    invite,
+                } = sign_in;
                 self.form_call(cx, async move {
                     let inst = core
-                        .login_with_code(&host, &username, &password, Some(&code))
+                        .sign_in(&host, &username, &password, Some(&code), restore)
                         .await?;
                     if let Some(invite) = invite {
                         let _ = core.join_invite(&inst, &invite).await;
@@ -1314,18 +1431,45 @@ impl Shell {
                     Ok("Two-factor login is off".to_owned())
                 });
             }
+            Purpose::AdminDeleteUser { inst, user, handle } => {
+                let typed = form.value(0, cx);
+                if typed.trim_start_matches('@').to_lowercase() != handle.to_lowercase() {
+                    return Err(format!("Type {handle} to confirm."));
+                }
+                let now = form.checked(1);
+                self.run(
+                    cx,
+                    async move {
+                        core.rest(&inst)?.admin_delete_user(user, now).await?;
+                        Ok::<_, CoreError>(())
+                    },
+                    move |this, result, _, cx| match result {
+                        Ok(()) => {
+                            this.form_done(Ok(format!("{handle} is deleted")), cx);
+                            this.load_admin(cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
+            }
             Purpose::DeleteAccount(inst) => {
                 let password = form.raw(0, cx);
                 if password.is_empty() {
                     return Err("Your password is needed.".into());
                 }
                 let delete_messages = form.checked(1);
+                let done = match self.deletion_grace_days(&inst) {
+                    0 => "Your account has been deleted".to_owned(),
+                    days => format!(
+                        "Your account will be deleted. Sign in within {days} days to restore it."
+                    ),
+                };
                 self.form_call(cx, async move {
                     core.rest(&inst)?
                         .delete_account(password, delete_messages)
                         .await?;
                     core.remove_instance(&inst).await?;
-                    Ok("Your account has been deleted".to_owned())
+                    Ok(done)
                 });
             }
             Purpose::Report {

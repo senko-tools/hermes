@@ -43,6 +43,18 @@ pub enum Step {
     Account(Box<Account>),
 }
 
+impl Account {
+    /// What a follow-up step of signing in needs (a two-factor code, restoring the account).
+    fn sign_in(&self) -> crate::form::SignIn {
+        crate::form::SignIn {
+            host: self.host.clone(),
+            username: self.username.trim().to_owned(),
+            password: self.password.clone(),
+            invite: self.invite.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
     pub host: HostPort,
@@ -87,6 +99,8 @@ fn parse_message_link(link: &str) -> Option<(InstanceId, Id, Id)> {
 
 /// `submit` says this when the password was right and a code is still needed.
 const NEEDS_CODE: &str = "two-factor code needed";
+/// Followed by when the account goes for good (Unix milliseconds).
+const PENDING_DELETION: &str = "account pending deletion:";
 
 /// What a probe found.
 #[derive(Debug, Clone, PartialEq)]
@@ -361,14 +375,14 @@ impl Shell {
                     Err(err) if err == NEEDS_CODE => {
                         if current {
                             this.close_later("add-instance", |s| s.add_instance = None, cx);
-                            this.open_form_login_code(
-                                retry.host.clone(),
-                                retry.username.trim().to_owned(),
-                                retry.password.clone(),
-                                retry.invite.clone(),
-                                window,
-                                cx,
-                            );
+                            this.open_form_login_code(retry.sign_in(), false, window, cx);
+                        }
+                    }
+                    Err(err) if err.starts_with(PENDING_DELETION) => {
+                        if current {
+                            let deletes_at = err[PENDING_DELETION.len()..].parse().unwrap_or(0);
+                            this.close_later("add-instance", |s| s.add_instance = None, cx);
+                            this.open_form_restore_account(retry.sign_in(), deletes_at, window, cx);
                         }
                     }
                     Err(err) => {
@@ -719,6 +733,14 @@ pub async fn submit(core: Core, account: Account) -> Result<InstanceId, String> 
                 if api.code == hermes_client_core::proto::ErrorCode::TwoFactorRequired =>
             {
                 return Err(NEEDS_CODE.to_owned());
+            }
+            Err(CoreError::Rest(hermes_client_core::rest::Error::Api(api)))
+                if api.code == hermes_client_core::proto::ErrorCode::AccountPendingDeletion =>
+            {
+                return Err(format!(
+                    "{PENDING_DELETION}{}",
+                    api.deletes_at.unwrap_or_default()
+                ));
             }
             Err(e) => Err(e),
         },
