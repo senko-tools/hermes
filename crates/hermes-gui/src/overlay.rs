@@ -167,6 +167,6 @@ mod tests {
         }
         // Adding a variant without placing it here fails to compile in `overlay_open`'s
         // match, and this length keeps the two together.
-        assert_eq!(order.len(), 18);
+        assert_eq!(order.len(), 19);
     }
 }
