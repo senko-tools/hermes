@@ -1322,7 +1322,7 @@ impl Shell {
         } else {
             match &self.page {
                 Page::Friends => "Friends".to_owned(),
-                Page::Results(Key::Search(..)) => "Search".to_owned(),
+                Page::Results(Key::Search(..) | Key::SearchAll) => "Search".to_owned(),
                 Page::Results(Key::Mentions) => "Mentions".to_owned(),
                 Page::Results(Key::Saved) => "Saved messages".to_owned(),
                 Page::Results(Key::Pins(..)) => "Pinned messages".to_owned(),

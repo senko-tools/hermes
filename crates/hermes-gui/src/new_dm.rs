@@ -102,6 +102,17 @@ impl Shell {
                 .flex_col()
                 .gap(px(14.))
                 .child(heading("New message"))
+                .children(self.account_picker(
+                    "new-dm-account",
+                    &state.inst,
+                    |this, inst, _| {
+                        if let Some(dialog) = &mut this.new_dm {
+                            dialog.inst = inst;
+                            dialog.error = None;
+                        }
+                    },
+                    cx,
+                ))
                 .child(paragraph(
                     "Names of your friends and people you share a server with, separated by commas (name or name#1234).",
                 ))

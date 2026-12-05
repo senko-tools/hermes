@@ -108,7 +108,7 @@ impl Shell {
             ),
         ];
         let title = if many {
-            format!("Who can reach you on {inst}")
+            format!("Who can reach you as {}", self.core.account_label(&inst))
         } else {
             "Who can reach you".to_owned()
         };

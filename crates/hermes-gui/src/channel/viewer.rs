@@ -305,7 +305,10 @@ impl Shell {
                 &author,
                 &place,
                 m.attachments.len(),
-                &format!("hermes://{inst}/channels/{from}/{message}"),
+                &format!(
+                    "hermes://{}/channels/{from}/{message}",
+                    self.core.server_address(&inst)
+                ),
             )
         };
         let draft = Draft {

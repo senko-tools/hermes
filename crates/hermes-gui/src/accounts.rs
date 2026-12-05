@@ -557,6 +557,120 @@ fn card_link(
         .into_any_element()
 }
 
+impl Shell {
+    /// Which of my accounts opens a link to `channel` on the server at `host` (#100): the one in
+    /// use if it is there, else one that can see the channel, else any on that server.
+    pub fn account_for_link(&self, host: &str, channel: Id) -> Option<InstanceId> {
+        let on_host: Vec<InstanceId> = self
+            .core
+            .instance_ids()
+            .into_iter()
+            .filter(|i| i == host || self.core.server_address(i).eq_ignore_ascii_case(host))
+            .collect();
+        let sees = |i: &InstanceId| {
+            self.core
+                .store()
+                .instance(i)
+                .is_some_and(|s| s.channel(channel).is_some())
+        };
+        self.default_account()
+            .filter(|d| on_host.contains(d) && sees(d))
+            .or_else(|| on_host.iter().find(|i| sees(i)).cloned())
+            .or_else(|| on_host.first().cloned())
+    }
+}
+
+/// Which account a dialog acts as.
+pub type PickAccount = fn(&mut Shell, InstanceId, &mut Context<Shell>);
+
+impl Shell {
+    /// A dialog's account choice (#100): the chosen account's picture in its colour, its name
+    /// and server, and a menu of the signed-in accounts. Nothing with one account.
+    pub fn account_picker(
+        &self,
+        id: &'static str,
+        chosen: &InstanceId,
+        pick: PickAccount,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.several_accounts() {
+            return None;
+        }
+        let button = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(36.))
+            .px(px(10.))
+            .rounded(theme::radius_small())
+            .border_1()
+            .border_color(theme::border())
+            .cursor_pointer()
+            .hover(|d| d.bg(theme::hover()))
+            .child(self.account_mark(chosen, 18.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.core.account_label(chosen)),
+            )
+            .child(crate::assets::icon(
+                crate::assets::CHEVRON_DOWN,
+                16.,
+                theme::text_tertiary(),
+            ))
+            .on_click(
+                cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                    let lines = this.account_picker_lines(pick);
+                    let trigger = this.popup_from(event.position()).trigger;
+                    this.open_lines(
+                        crate::modal::PopupKey::AccountPicker,
+                        lines,
+                        event.position(),
+                        trigger,
+                        window,
+                        cx,
+                    );
+                }),
+            );
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(theme::secondary_size())
+                        .text_color(theme::text_tertiary())
+                        .child("As"),
+                )
+                .child(self.hug_target(button.into_any_element()))
+                .into_any_element(),
+        )
+    }
+
+    /// The accounts a dialog can act as: those signed in, each with its colour.
+    fn account_picker_lines(&self, pick: PickAccount) -> Vec<crate::menu::Line> {
+        self.core
+            .instance_ids()
+            .into_iter()
+            .filter(|inst| self.core.status(inst) != ConnStatus::LoggedOut)
+            .map(|inst| crate::menu::Line::Item {
+                label: self.core.account_label(&inst).into(),
+                checked: false,
+                danger: false,
+                dot: Some(self.account_colour_always(&inst)),
+                run: std::rc::Rc::new(move |this, _, cx| {
+                    pick(this, inst.clone(), cx);
+                    cx.notify();
+                }),
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

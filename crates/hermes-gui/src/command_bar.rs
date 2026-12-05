@@ -185,12 +185,20 @@ impl Shell {
     pub fn open_command_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let entries = {
             let store = self.core.store();
-            entries(
-                &store,
-                &self.core.instance_ids(),
-                &self.themes,
-                &self.config.keys,
-            )
+            let instances: Vec<(InstanceId, String)> = self
+                .core
+                .instance_ids()
+                .into_iter()
+                .map(|i| {
+                    let label = if self.several_accounts() {
+                        self.core.account_label(&i)
+                    } else {
+                        i.clone()
+                    };
+                    (i, label)
+                })
+                .collect();
+            entries(&store, &instances, &self.themes, &self.config.keys)
         };
         self.show_command_bar(
             entries,
@@ -489,46 +497,56 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
 }
 
 /// Every entry: channels and DMs of each instance, users to message, actions and themes.
+/// `instances` pairs each account with the name it is shown by.
 pub fn entries(
     store: &Store,
-    instances: &[InstanceId],
+    instances: &[(InstanceId, String)],
     themes: &[String],
     keys: &std::collections::BTreeMap<String, String>,
 ) -> Vec<Entry> {
     let mut out = Vec::new();
-    for inst in instances {
+    // Several accounts (#100): one search covers them all.
+    if instances.len() > 1 {
+        out.push(Entry {
+            label: "Search all accounts".into(),
+            detail: format!("{} accounts", instances.len()),
+            command: Command::Results(Key::SearchAll),
+            section: Section::Actions,
+        });
+    }
+    for (inst, label) in instances {
         let Some(s) = store.instance(inst) else {
             continue;
         };
         out.push(Entry {
             label: "Create a server".into(),
-            detail: inst.clone(),
+            detail: label.clone(),
             command: Command::Menu(Target::Instance(inst.clone()), M::CreateSpace),
             section: Section::Servers,
         });
         out.push(Entry {
             label: "Edit profile".into(),
-            detail: inst.clone(),
+            detail: label.clone(),
             command: Command::Menu(Target::Instance(inst.clone()), M::EditProfile),
             section: Section::Actions,
         });
         out.push(Entry {
             label: "Search everywhere".into(),
-            detail: inst.clone(),
+            detail: label.clone(),
             command: Command::Results(Key::Search(inst.clone(), None)),
             section: Section::Actions,
         });
         for (space_id, space) in &s.spaces {
             out.push(Entry {
                 label: format!("Search in {}", space.space.name),
-                detail: inst.clone(),
+                detail: label.clone(),
                 command: Command::Results(Key::Search(inst.clone(), Some(*space_id))),
                 section: Section::Servers,
             });
             if view::can_open_space_settings(s, *space_id) {
                 out.push(Entry {
                     label: format!("Server settings: {}", space.space.name),
-                    detail: inst.clone(),
+                    detail: label.clone(),
                     command: Command::SpaceSettings(inst.clone(), *space_id),
                     section: Section::Servers,
                 });
@@ -536,7 +554,7 @@ pub fn entries(
             if view::can_in_space(s, *space_id, Permissions::MANAGE_CHANNELS) {
                 out.push(Entry {
                     label: format!("Create channel in {}", space.space.name),
-                    detail: inst.clone(),
+                    detail: label.clone(),
                     command: Command::Menu(
                         Target::Space(inst.clone(), *space_id),
                         M::CreateChannel,
@@ -547,7 +565,7 @@ pub fn entries(
             if view::can_in_space(s, *space_id, Permissions::CREATE_INVITES) {
                 out.push(Entry {
                     label: format!("Invite people to {}", space.space.name),
-                    detail: inst.clone(),
+                    detail: label.clone(),
                     command: Command::Menu(Target::Space(inst.clone(), *space_id), M::InvitePeople),
                     section: Section::Servers,
                 });
@@ -580,7 +598,7 @@ pub fn entries(
         for dm in view::dm_list(s) {
             out.push(Entry {
                 label: dm.name,
-                detail: format!("Direct message · {inst}"),
+                detail: format!("Direct message · {label}"),
                 command: Command::Open(inst.clone(), dm.id),
                 section: Section::DirectMessages,
             });
@@ -591,7 +609,7 @@ pub fn entries(
         for user in users {
             out.push(Entry {
                 label: format!("Message @{}", user.username),
-                detail: inst.clone(),
+                detail: label.clone(),
                 command: Command::MessageUser(inst.clone(), user.id),
                 section: Section::People,
             });
@@ -676,7 +694,7 @@ mod tests {
         store.instances.insert("h".into(), fixtures::store());
         let entries = entries(
             &store,
-            &["h".into()],
+            &[("h".into(), "h".into())],
             &["dark".into(), "light".into()],
             &Default::default(),
         );
@@ -701,7 +719,7 @@ mod tests {
         store.instances.insert("h".into(), fixtures::store());
         let entries = entries(
             &store,
-            &["h".into()],
+            &[("h".into(), "h".into())],
             &["dark".into(), "light".into()],
             &Default::default(),
         );

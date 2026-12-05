@@ -55,6 +55,12 @@ impl Shell {
                 _ => "Message".to_owned(),
             }
         };
+        // Several accounts (#100): which of them writes here.
+        let placeholder = if self.several_accounts() {
+            format!("{placeholder} as {}", self.core.account_name(&key.0))
+        } else {
+            placeholder
+        };
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 10)

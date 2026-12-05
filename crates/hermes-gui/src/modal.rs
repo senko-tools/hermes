@@ -141,6 +141,8 @@ pub enum PopupKey {
     ProfilePart(crate::user_menu::ProfilePart),
     /// The card of my accounts (#100).
     Accounts,
+    /// The account a dialog acts as (#100).
+    AccountPicker,
 }
 
 /// The dimmed backdrop with `card` in the middle. `id` names the dialog. The backdrop darkens
@@ -448,7 +450,10 @@ impl Shell {
         let s = target.inst().and_then(|i| store.instance(i));
         match (target, action) {
             (Target::Instance(inst), _) => {
-                format!("{inst} is removed from this client, with its saved sign-in.")
+                format!(
+                    "{} is removed from this client, with its saved sign-in.",
+                    self.core.account_label(inst)
+                )
             }
             (Target::Space(_, space), Action::DeleteSpace) => format!(
                 "{} and everything in it are deleted for everyone. This cannot be undone.",

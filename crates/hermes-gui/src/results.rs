@@ -9,6 +9,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div};
+use hermes_client_core::gateway::ConnStatus;
 use hermes_client_core::proto::api::{SearchHas, SearchQuery, SearchSort};
 use hermes_client_core::proto::id::Id;
 use hermes_client_core::proto::models::Message as ChatMessage;
@@ -30,10 +31,18 @@ const MENTIONS: u32 = 50;
 pub enum Key {
     /// Search in a space, or (`None`) in every channel and DM of the instance.
     Search(InstanceId, Option<Id>),
+    /// Search every account at once (#100), newest first.
+    SearchAll,
     Mentions,
     Pins(InstanceId, Id),
     /// My saved messages on every instance (kept on this device).
     Saved,
+}
+
+impl Key {
+    pub fn is_search(&self) -> bool {
+        matches!(self, Key::Search(..) | Key::SearchAll)
+    }
 }
 
 /// A list loaded over REST.
@@ -104,6 +113,8 @@ pub struct ResultsPage {
     sort: SearchSort,
     /// Counts what was typed: a search waits for a pause in typing.
     typed: u64,
+    /// Where a search started (#100): the account and server its scope chips offer.
+    origin: (Option<InstanceId>, Option<Id>),
 }
 
 /// Loaded results and, for a search, the total number of matches.
@@ -231,7 +242,7 @@ impl Shell {
     /// Shows a results page, loading it unless it is a search or loaded already.
     pub fn open_results(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
         if !self.results.contains_key(&key) {
-            let (input, events) = if matches!(key, Key::Search(..)) {
+            let (input, events) = if key.is_search() {
                 let input = cx
                     .new(|cx| InputState::new(window, cx).placeholder("Search messages… (Enter)"));
                 let event_key = key.clone();
@@ -255,6 +266,10 @@ impl Shell {
                     _input_events: events,
                     sort: SearchSort::Newest,
                     typed: 0,
+                    origin: match &key {
+                        Key::Search(inst, space) => (Some(inst.clone()), *space),
+                        _ => (self.default_account(), None),
+                    },
                 },
             );
         }
@@ -435,6 +450,80 @@ impl Shell {
                     move |this, result, _, cx| this.results_loaded(&done, append, result, cx),
                 );
             }
+            Key::SearchAll => {
+                if query.is_empty() {
+                    state.items = Remote::Idle;
+                    cx.notify();
+                    return;
+                }
+                state.searched = query.clone();
+                // Servers rank on their own, so across them it is newest first.
+                state.ranked = false;
+                let before = if append {
+                    state
+                        .items
+                        .ready()
+                        .and_then(|l| l.last())
+                        .map(|(_, m)| m.id)
+                } else {
+                    None
+                };
+                let accounts: Vec<(InstanceId, Filters)> = {
+                    let store = self.core.store();
+                    self.core
+                        .instance_ids()
+                        .into_iter()
+                        .filter(|i| self.core.status(i) == ConnStatus::Connected)
+                        .filter_map(|i| {
+                            let f = filters(store.instance(&i)?, &query, None, self.utc_offset);
+                            (!f.words.is_empty() || f.any()).then_some((i, f))
+                        })
+                        .collect()
+                };
+                if accounts.is_empty() {
+                    state.items = Remote::Idle;
+                    cx.notify();
+                    return;
+                }
+                // Every account appends to the same list; the totals add up.
+                for (inst, f) in accounts {
+                    let before = match (before, f.before) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                    let request = SearchQuery {
+                        q: f.words.clone(),
+                        space_id: None,
+                        channel_id: None,
+                        author_id: f.author,
+                        before,
+                        after: f.after,
+                        has: f.has,
+                        limit: Some(PAGE),
+                        sort: None,
+                        offset: None,
+                    };
+                    let core = self.core.clone();
+                    let done = key.clone();
+                    self.run(
+                        cx,
+                        async move {
+                            let rest = core.rest(&inst)?;
+                            let mut res = core.search_with(&rest, &inst, &request).await?;
+                            core.open_messages(&inst, &mut res.messages).await;
+                            res.messages.retain(|m| passes(m, &f));
+                            Ok::<ResultPage, String>((
+                                res.messages
+                                    .into_iter()
+                                    .map(|m| (inst.clone(), m))
+                                    .collect(),
+                                (!append).then_some(res.total),
+                            ))
+                        },
+                        move |this, result, _, cx| this.results_loaded(&done, true, result, cx),
+                    );
+                }
+            }
             Key::Pins(inst, channel) => {
                 let core = self.core.clone();
                 let done = key.clone();
@@ -501,11 +590,16 @@ impl Shell {
                 if state.ranked {
                     state.next_offset += PAGE;
                 }
-                // Mentions: the first instance's answer replaces "Loading…".
+                // Mentions and searching every account: the first answer replaces "Loading…".
                 let append = append && matches!(state.items, Remote::Ready(_));
                 state.add(append, items);
-                if total.is_some() {
-                    state.total = total;
+                match total {
+                    // Each account's matches add up.
+                    Some(total) if *key == Key::SearchAll && append => {
+                        state.total = Some(state.total.unwrap_or(0) + total);
+                    }
+                    Some(total) => state.total = Some(total),
+                    None => {}
                 }
             }
             Err(err) if append && matches!(state.items, Remote::Ready(_)) => {
@@ -595,7 +689,7 @@ impl Shell {
             list.extend(self.saved_rows(cx));
         } else {
             match &state.items {
-            Remote::Idle => list.push(muted(if matches!(key, Key::Search(..)) {
+            Remote::Idle => list.push(muted(if key.is_search() {
                 "Type to search: every word must appear somewhere in the message. Narrow it with \
                  from:, in:, has:, before:, after: or during:."
                     .to_owned()
@@ -611,7 +705,7 @@ impl Shell {
                     .into_any_element(),
             ),
             Remote::Ready(items) if items.is_empty() => list.push(match &key {
-                Key::Search(..) => theme::empty_state(
+                Key::Search(..) | Key::SearchAll => theme::empty_state(
                     "search",
                     crate::assets::SEARCH,
                     "Nothing found",
@@ -632,7 +726,7 @@ impl Shell {
                 Key::Saved => div().into_any_element(),
             }),
             Remote::Ready(items) => {
-                if let (Key::Search(..), Some(total)) = (&key, state.total) {
+                if let (true, Some(total)) = (key.is_search(), state.total) {
                     list.push(muted(format!(
                         "{total} result{}",
                         if total == 1 { "" } else { "s" }
@@ -641,7 +735,7 @@ impl Shell {
                 let words = search_words(&state.searched);
                 let lines = self.result_lines(&key, items, &words);
                 for (n, line) in lines.into_iter().enumerate() {
-                    list.push(result_row(n, line, cx));
+                    list.push(self.result_row(n, line, cx));
                 }
                 if state.has_more() {
                     let more_key = key.clone();
@@ -706,7 +800,6 @@ impl Shell {
                 "Right-click a message and choose Save message.",
             )];
         }
-        let many = self.core.instance_ids().len() > 1;
         saved
             .into_iter()
             .enumerate()
@@ -715,11 +808,6 @@ impl Shell {
                     .instance(&inst)
                     .and_then(|s| Some(view::channel_title(s, s.channel(item.channel)?)))
                     .unwrap_or_else(|| "a channel".into());
-                let place = if many {
-                    format!("{place} \u{b7} {inst}")
-                } else {
-                    place
-                };
                 let when = time::format(
                     item.message.timestamp_ms() as i64,
                     "%Y-%m-%d %H:%M",
@@ -740,7 +828,7 @@ impl Shell {
                     .flex()
                     .items_start()
                     .gap(px(4.))
-                    .child(div().flex_1().min_w_0().child(result_row(n, line, cx)))
+                    .child(div().flex_1().min_w_0().child(self.result_row(n, line, cx)))
                     .child(
                         crate::ui::tip_button(
                             self,
@@ -767,11 +855,18 @@ impl Shell {
                 let scope = space
                     .and_then(|sp| store.instance(inst)?.spaces.get(&sp))
                     .map_or_else(
-                        || format!("everywhere on {inst}"),
+                        || {
+                            if self.several_accounts() {
+                                format!("everywhere as {}", self.core.account_label(inst))
+                            } else {
+                                format!("everywhere on {inst}")
+                            }
+                        },
                         |sp| sp.space.name.clone(),
                     );
                 ("Search".into(), scope)
             }
+            Key::SearchAll => ("Search".into(), "all your accounts".into()),
             Key::Mentions => ("Mentions".into(), "Recent messages that mention you".into()),
             Key::Saved => (
                 "Saved messages".into(),
@@ -795,19 +890,37 @@ impl Shell {
         page: &ResultsPage,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let Key::Search(inst, space) = key else {
-            return None;
+        // Searching every account: one of them suggests names; what one does not know,
+        // another may, so nothing is said to match nobody.
+        let all = *key == Key::SearchAll;
+        let (inst, space) = match key {
+            Key::Search(inst, space) => (inst.clone(), *space),
+            Key::SearchAll => (page.origin.0.clone()?, None),
+            _ => return None,
         };
+        let space = &space;
         let input = page.input.as_ref()?;
         let typed = input.read(cx).value().to_string();
         let store = self.core.store();
-        let s = store.instance(inst)?;
-        let ranks = s.has_feature(hermes_client_core::proto::compat::features::SEARCH_RANK);
-        let f = filters(s, &typed, *space, self.utc_offset);
+        let s = store.instance(&inst)?;
+        let ranks = !all && s.has_feature(hermes_client_core::proto::compat::features::SEARCH_RANK);
+        let mut f = filters(s, &typed, *space, self.utc_offset);
+        if all {
+            f.unresolved.clear();
+        }
         let suggestions = filter_suggestions(s, *space, &typed);
         drop(store);
 
-        let mut row: Vec<AnyElement> = Vec::new();
+        let mut row: Vec<AnyElement> = self.search_scopes(key, page, cx);
+        if !row.is_empty() && ranks {
+            row.push(
+                div()
+                    .w(px(1.))
+                    .h(px(16.))
+                    .bg(theme::border())
+                    .into_any_element(),
+            );
+        }
         if ranks {
             for (n, (sort, name)) in [
                 (SearchSort::Newest, "Newest"),
@@ -919,7 +1032,9 @@ impl Shell {
                     .unwrap_or_else(|| "a channel".into());
                 let place = match (key, space.and_then(|sp| s.spaces.get(&sp))) {
                     (Key::Mentions, Some(sp)) => format!("{place} · {}", sp.space.name),
-                    (Key::Mentions, None) => format!("{place} · {inst}"),
+                    (Key::Mentions, None) if !self.several_accounts() => {
+                        format!("{place} · {inst}")
+                    }
                     _ => place,
                 };
                 let text = view::plain_text(s, space, &m.content, 4000);
@@ -956,6 +1071,102 @@ struct ResultLine {
     text: String,
     /// Where the searched words are in `text`.
     marks: Vec<std::ops::Range<usize>>,
+}
+
+impl Shell {
+    /// One result: who and when, where, and the text with the searched words marked. With
+    /// several accounts, the account's bar and, on hover, its mark (#100).
+    fn result_row(&self, n: usize, line: ResultLine, cx: &mut Context<Shell>) -> AnyElement {
+        let bar = self.account_bar(&line.inst);
+        let mark = self.account_hover_mark(
+            &line.inst,
+            crate::sidebar::ACCOUNT_ROW,
+            SharedString::from(format!("result-mark-{n}")),
+        );
+        let row = result_row(n, line, cx);
+        if bar.is_none() && mark.is_none() {
+            return row;
+        }
+        div()
+            .group(crate::sidebar::ACCOUNT_ROW)
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(div().flex_1().min_w_0().child(row))
+            .children(mark)
+            .children(bar)
+            .into_any_element()
+    }
+
+    /// The chips that change what a search covers (#100), with several accounts: the server
+    /// it started in, that account, or all of them. The query goes along.
+    fn search_scopes(
+        &self,
+        key: &Key,
+        page: &ResultsPage,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !self.several_accounts() {
+            return Vec::new();
+        }
+        let (Some(inst), space) = page.origin.clone() else {
+            return Vec::new();
+        };
+        let mut scopes: Vec<(Key, &str)> = Vec::new();
+        if let Some(space) = space {
+            scopes.push((Key::Search(inst.clone(), Some(space)), "This server"));
+        }
+        scopes.push((Key::Search(inst, None), "This account"));
+        scopes.push((Key::SearchAll, "All accounts"));
+        scopes
+            .into_iter()
+            .enumerate()
+            .map(|(n, (scope, label))| {
+                let from = key.clone();
+                let chosen = scope == *key;
+                crate::ui::chip(self, ("search-scope", n), label, chosen, cx)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.switch_search_scope(&from, scope.clone(), window, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Moves a search to another scope, with what was typed and where it started.
+    fn switch_search_scope(
+        &mut self,
+        from: &Key,
+        to: Key,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if *from == to {
+            return;
+        }
+        let Some(old) = self.results.get(from) else {
+            return;
+        };
+        let origin = old.origin.clone();
+        let query = old
+            .input
+            .as_ref()
+            .map(|i| i.read(cx).value().to_string())
+            .unwrap_or_default();
+        // Closing goes back to where the search was opened from, not to the other scope.
+        let back = self.previous_page.clone();
+        self.open_results(to.clone(), window, cx);
+        self.previous_page = back;
+        let Some(page) = self.results.get_mut(&to) else {
+            return;
+        };
+        page.origin = origin;
+        if let Some(input) = page.input.clone() {
+            input.update(cx, |input, cx| input.set_value(query, window, cx));
+        }
+        self.load_results(to, false, cx);
+    }
 }
 
 fn result_row(n: usize, line: ResultLine, cx: &mut Context<Shell>) -> AnyElement {

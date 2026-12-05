@@ -238,6 +238,8 @@ impl Shell {
             }
             KeyAction::Search => match self.open_channel() {
                 Some((inst, channel)) => self.search_from(inst, channel, window, cx),
+                // From Home: every account when there are several (#100).
+                None if self.several_accounts() => self.open_results(Key::SearchAll, window, cx),
                 None => {
                     if let Some(inst) = self.core.instance_ids().first().cloned() {
                         self.open_results(Key::Search(inst, None), window, cx);

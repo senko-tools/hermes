@@ -40,7 +40,7 @@ impl Shell {
             .instances
             .iter()
             .find(|e| &e.id == inst)
-            .map(|e| format!("@{} on {inst}", e.username))
+            .map(|e| format!("@{} on {}", e.username, self.core.server_address(inst)))
             .unwrap_or_else(|| inst.to_string());
         let target = Target::Instance(inst.clone());
         let cancel = Button::new("sign-out-cancel")

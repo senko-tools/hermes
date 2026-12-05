@@ -1165,8 +1165,12 @@ impl Shell {
                 | ConnStatus::Offline
                 | ConnStatus::Connecting
                 | ConnStatus::Reconnecting { .. } => continue,
-                ConnStatus::Failed { reason } => format!("{inst}: {reason}"),
-                ConnStatus::LoggedOut => format!("{inst}: sign in"),
+                ConnStatus::Failed { reason } => {
+                    format!("{}: {reason}", self.core.account_label(&inst))
+                }
+                ConnStatus::LoggedOut => {
+                    format!("{}: sign in", self.core.account_label(&inst))
+                }
             };
             let logged_out = status == ConnStatus::LoggedOut;
             let id = SharedString::from(format!("notice-{inst}"));
@@ -1556,7 +1560,7 @@ impl Shell {
                     .text_size(theme::body_size())
                     .child(icon(assets::PLUS, 18., theme::text_tertiary()))
                     .child(if many {
-                        format!("New message on {inst}")
+                        format!("New message as {}", self.core.account_label(&inst))
                     } else {
                         "New message".to_owned()
                     })

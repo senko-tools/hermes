@@ -401,8 +401,17 @@ impl Shell {
             _ => {}
         }
         let open_inst = inst.clone();
+        // Several accounts (#100): whose friend this is.
+        let bar = self.account_bar(&inst);
+        let mark = self.account_hover_mark(
+            &inst,
+            crate::sidebar::ACCOUNT_ROW,
+            format!("person-mark-{inst}-{id}-{}", kind_key(kind)),
+        );
         let element = div()
             .id(element_id)
+            .group(crate::sidebar::ACCOUNT_ROW)
+            .relative()
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -453,7 +462,9 @@ impl Shell {
                             .child(detail),
                     ),
             )
-            .children(buttons);
+            .children(mark)
+            .children(buttons)
+            .children(bar);
         self.with_menu(element, target, cx).into_any_element()
     }
 }

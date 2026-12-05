@@ -152,8 +152,8 @@ impl Shell {
     /// Starts the add-instance flow with an invite link or address (command line, a forwarded
     /// `hermes://` link) and goes on with it.
     pub fn open_link(&mut self, link: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((inst, channel, message)) = parse_message_link(&link)
-            && self.core.instance_ids().contains(&inst)
+        if let Some((host, channel, message)) = parse_message_link(&link)
+            && let Some(inst) = self.account_for_link(&host, channel)
         {
             self.jump_to(inst, channel, message, window, cx);
             return;
@@ -369,7 +369,10 @@ impl Shell {
                         if current || this.add_instance.as_ref().is_some_and(|d| !d.busy) {
                             this.close_later("add-instance", |s| s.add_instance = None, cx);
                         }
-                        this.success(format!("Signed in to {inst}"), cx);
+                        this.success(
+                            format!("Signed in to {}", this.core.server_address(&inst)),
+                            cx,
+                        );
                     }
                     // Only for the dialog that asked: one left with Back dropped this sign-in.
                     Err(err) if err == NEEDS_CODE => {

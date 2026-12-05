@@ -749,8 +749,17 @@ impl Shell {
             .text("Ask them for their whole name: it is on their user panel, like name#1234.");
         let mut fields = Self::fields(form, window, cx).text("Name", "name#1234", "");
         if instances.len() > 1 {
-            let options: Vec<&str> = instances.iter().map(String::as_str).collect();
-            fields = fields.choice("Account", "", &options, &instances[0]);
+            // Each account as its name and server (#100); the one in use first chosen.
+            let labels: Vec<String> = instances
+                .iter()
+                .map(|i| self.core.account_label(i))
+                .collect();
+            let options: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let chosen = self
+                .default_account()
+                .and_then(|d| instances.iter().position(|i| *i == d))
+                .unwrap_or(0);
+            fields = fields.choice_at("As", "", &options, chosen);
         }
         self.finish(fields);
     }
@@ -1129,12 +1138,27 @@ impl Shell {
                 let text = form.required(0, "an invite link", cx)?;
                 let link = hermes_client_core::address::InviteLink::parse(&text)
                     .map_err(|e| e.to_string())?;
-                let account = self
+                // Several accounts there (#100): the one in use, else one that is connected.
+                let on_host: Vec<InstanceId> = self
                     .config
                     .instances
                     .iter()
-                    .find(|e| e.url == link.host)
-                    .map(|e| e.id.clone());
+                    .filter(|e| e.url == link.host)
+                    .map(|e| e.id.clone())
+                    .collect();
+                let account = self
+                    .default_account()
+                    .filter(|d| on_host.contains(d))
+                    .or_else(|| {
+                        on_host
+                            .iter()
+                            .find(|i| {
+                                self.core.status(i)
+                                    == hermes_client_core::gateway::ConnStatus::Connected
+                            })
+                            .cloned()
+                    })
+                    .or_else(|| on_host.first().cloned());
                 match account {
                     Some(inst) => {
                         let code = link.code.clone();
@@ -1373,9 +1397,13 @@ impl Shell {
                         Ok::<_, CoreError>(inst)
                     },
                     move |this, result, window, cx| match result {
-                        Ok(inst) => {
-                            this.form_done(Ok(format!("Account restored. Signed in to {inst}")), cx)
-                        }
+                        Ok(inst) => this.form_done(
+                            Ok(format!(
+                                "Account restored. Signed in to {}",
+                                this.core.server_address(&inst)
+                            )),
+                            cx,
+                        ),
                         Err(CoreError::Rest(hermes_client_core::rest::Error::Api(api)))
                             if api.code
                                 == hermes_client_core::proto::ErrorCode::TwoFactorRequired =>
@@ -1402,7 +1430,7 @@ impl Shell {
                     if let Some(invite) = invite {
                         let _ = core.join_invite(&inst, &invite).await;
                     }
-                    Ok(format!("Signed in to {inst}"))
+                    Ok(format!("Signed in to {}", core.server_address(&inst)))
                 });
             }
             Purpose::JumpToDate { inst, channel } => {
@@ -1621,15 +1649,13 @@ impl Shell {
             }
             Purpose::AddFriend => {
                 let handle = form.required(0, "a name", cx)?;
-                let inst = match form.selected(1) {
-                    "" => self
-                        .core
-                        .instance_ids()
-                        .first()
-                        .cloned()
-                        .unwrap_or_default(),
-                    chosen => chosen.to_owned(),
-                };
+                let ids = self.core.instance_ids();
+                let inst = form
+                    .selected_index(1)
+                    .and_then(|n| ids.get(n))
+                    .or_else(|| ids.first())
+                    .cloned()
+                    .unwrap_or_default();
                 self.form_call(cx, async move {
                     let added = core.rest(&inst)?.add_friend(&handle).await?;
                     Ok(match added.kind {

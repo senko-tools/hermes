@@ -96,7 +96,11 @@ impl Shell {
             }
             (Target::Message(inst, channel, message), Action::CopyLink) => {
                 self.copy(
-                    format!("hermes://{inst}/channels/{channel}/{message}"),
+                    // The server's address: an account's own id is not for others (#100).
+                    format!(
+                        "hermes://{}/channels/{channel}/{message}",
+                        self.core.server_address(&inst)
+                    ),
                     "Message link",
                     cx,
                 );
