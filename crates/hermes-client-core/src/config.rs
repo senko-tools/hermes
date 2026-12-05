@@ -468,6 +468,9 @@ pub struct Buffer {
     pub quick_reactions: String,
     /// The emoji picked last, newest first, separated by spaces.
     pub recent_emoji: String,
+    /// Stand-ins for messages this device cannot read keep changing their characters (off: each
+    /// is made up once when its channel opens; reduced motion keeps them still either way).
+    pub animate_stand_ins: bool,
 }
 
 impl Default for Buffer {
@@ -487,6 +490,7 @@ impl Default for Buffer {
             media_scale: 100,
             quick_reactions: "👍 ❤️ 😂 😮 😢 🎉 👀 🔥".into(),
             recent_emoji: String::new(),
+            animate_stand_ins: true,
         }
     }
 }
@@ -1137,6 +1141,14 @@ mod tests {
     fn log_days_default_to_a_week() {
         let config: ClientConfig = toml::from_str("[general]\ntheme = \"x\"\n").unwrap();
         assert_eq!(config.general.log_days, crate::logs::DEFAULT_LOG_DAYS);
+    }
+
+    #[test]
+    fn stand_ins_animate_unless_turned_off() {
+        let config: ClientConfig = toml::from_str("[buffer]\ncompact = true\n").unwrap();
+        assert!(config.buffer.animate_stand_ins);
+        let config: ClientConfig = toml::from_str("[buffer]\nanimate_stand_ins = false\n").unwrap();
+        assert!(!config.buffer.animate_stand_ins);
     }
 
     /// A setting changed in code is written exactly like the same setting typed as text, so

@@ -67,6 +67,11 @@ pub enum Action {
     EditProfile,
     LogOut,
     RemoveInstance,
+    /// Signs in again on an account that is signed out.
+    SignIn,
+    /// Signs out, then opens the sign-in dialog for the same address.
+    SwitchAccount,
+    AddAccount,
     // Space
     SpaceSettings,
     /// What a server is, for members who cannot change anything in its settings (#82).
@@ -193,8 +198,11 @@ impl Action {
             Action::GoOnline => "Go online",
             Action::CreateSpace => "Create a server…",
             Action::EditProfile => "Edit profile…",
-            Action::LogOut => "Log out",
+            Action::LogOut => "Sign out",
             Action::RemoveInstance => "Remove account",
+            Action::SignIn => "Sign in…",
+            Action::SwitchAccount => "Sign in as someone else…",
+            Action::AddAccount => "Add an account…",
             Action::SpaceSettings => "Server settings",
             Action::SpaceInfo => "Server info",
             Action::CreateChannel => "Create channel…",
@@ -850,24 +858,32 @@ pub fn entries_with(
         // Selected messages have a bar of their own, not a menu.
         Target::Messages(..) | Target::File(..) => {}
         Target::Me(inst) => {
-            let current = extra.presence.unwrap_or(PresenceStatus::Online);
-            for (action, status) in [
-                (Action::SetOnline, PresenceStatus::Online),
-                (Action::SetIdle, PresenceStatus::Idle),
-                (Action::SetDnd, PresenceStatus::Dnd),
-                (Action::SetInvisible, PresenceStatus::Invisible),
-            ] {
-                out.push(Some(Entry {
-                    action,
-                    checked: current == status,
-                    until: None,
-                }));
-            }
-            // Settings, Mentions and the profile have their own buttons and card (#16).
-            out.push(None);
-            if inst.is_some() {
+            let signed_in = s.is_some_and(|s| s.me.is_some());
+            if signed_in {
+                let current = extra.presence.unwrap_or(PresenceStatus::Online);
+                for (action, status) in [
+                    (Action::SetOnline, PresenceStatus::Online),
+                    (Action::SetIdle, PresenceStatus::Idle),
+                    (Action::SetDnd, PresenceStatus::Dnd),
+                    (Action::SetInvisible, PresenceStatus::Invisible),
+                ] {
+                    out.push(Some(Entry {
+                        action,
+                        checked: current == status,
+                        until: None,
+                    }));
+                }
+                // Settings, Mentions and the profile have their own buttons and card (#16).
+                out.push(None);
                 push(&mut out, [Action::CopyUsername]);
+                out.push(None);
+                push(&mut out, [Action::LogOut, Action::SwitchAccount]);
+            } else if inst.is_some()
+                && matches!(status, ConnStatus::LoggedOut | ConnStatus::Failed { .. })
+            {
+                push(&mut out, [Action::SignIn]);
             }
+            push(&mut out, [Action::AddAccount]);
         }
     }
     // A previewed server is only looked at: nothing is done in it with my own permissions (#96).
@@ -1398,5 +1414,37 @@ mod tests {
         assert!(!Action::MarkRead.is_destructive());
         assert!(Action::CloseDm.is_negative() && !Action::CloseDm.is_destructive());
         assert!(Action::LeaveSpace.is_negative() && !Action::MarkRead.is_negative());
+    }
+
+    #[test]
+    fn my_menu_signs_in_and_out() {
+        let mut s = InstanceStore::default();
+        s.apply_ready(crate::store::tests::ready());
+        let me = Target::Me(Some("h".into()));
+        let signed_in = actions(&entries(&me, &ConnStatus::Connected, Some(&s)));
+        assert_eq!(
+            signed_in[4..],
+            [
+                Action::CopyUsername,
+                Action::LogOut,
+                Action::SwitchAccount,
+                Action::AddAccount
+            ]
+        );
+        let empty = InstanceStore::default();
+        // Signed out: no statuses, nothing to copy.
+        assert_eq!(
+            actions(&entries(&me, &ConnStatus::LoggedOut, Some(&empty))),
+            [Action::SignIn, Action::AddAccount]
+        );
+        // Still connecting: nothing to sign in to yet.
+        assert_eq!(
+            actions(&entries(&me, &ConnStatus::Connecting, Some(&empty))),
+            [Action::AddAccount]
+        );
+        assert_eq!(
+            actions(&entries(&Target::Me(None), &ConnStatus::LoggedOut, None)),
+            [Action::AddAccount]
+        );
     }
 }
