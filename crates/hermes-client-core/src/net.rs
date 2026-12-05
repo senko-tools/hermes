@@ -13,10 +13,12 @@
 //! Callers with a tight connect timeout look the name up first ([`warm`]), so the time a first
 //! lookup takes (up to [`LOOKUP_TIMEOUT`]) is never counted against the connect.
 //!
-//! **Address order.** Some networks lose IPv6 connections now and then while IPv4 works. After a
-//! connect to a host fails, its IPv4 addresses go first for [`PREFER_IPV4_FOR`], for HTTPS
-//! (through [`Resolver`]), the gateway and voice alike. Its IPv6 addresses stay in the list
-//! behind them, so a host whose IPv4 is the broken one still answers.
+//! **Address order (#88).** The gateway and voice connect with Happy Eyeballs
+//! ([`happy_connect`], RFC 8305): the first address, then after [`NEXT_ATTEMPT_AFTER`] the other
+//! family's first beside it, and so on; the first to connect wins. The family that won goes first
+//! for that host next time, for HTTPS too (through [`Resolver`], whose connector races the
+//! families the same way), so a network whose IPv6 or IPv4 does not get through costs a quarter
+//! of a second, not a timeout.
 
 use crate::sync::LockAny;
 use std::collections::HashMap;
@@ -168,73 +170,151 @@ pub async fn warm(host: &str) -> std::io::Result<()> {
     lookup(host).await.map(|_| ())
 }
 
-/// How long a host keeps its IPv4 addresses first after a failed connect.
-pub const PREFER_IPV4_FOR: Duration = Duration::from_secs(10 * 60);
+/// How long an attempt gets before the next address is tried beside it (RFC 8305 suggests
+/// 250 ms).
+pub const NEXT_ATTEMPT_AFTER: Duration = Duration::from_millis(250);
 
-/// Host → until when its IPv4 addresses go first.
-static PREFER_IPV4: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// Host → whether IPv6 won its last connect, so that family goes first next time.
+static WINNER: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Default::default);
 
-fn preferences() -> std::sync::MutexGuard<'static, HashMap<String, Instant>> {
-    PREFER_IPV4.lock_any()
+fn winners() -> std::sync::MutexGuard<'static, HashMap<String, bool>> {
+    WINNER.lock_any()
 }
 
-/// Whether `host`'s IPv4 addresses go first right now.
-pub fn prefers_ipv4(host: &str) -> bool {
-    prefers_ipv4_at(host, Instant::now())
+/// The address family that won `host`'s last connect: `Some(true)` for IPv6.
+pub fn winner(host: &str) -> Option<bool> {
+    winners().get(&host.to_ascii_lowercase()).copied()
 }
 
-fn prefers_ipv4_at(host: &str, now: Instant) -> bool {
-    preferences()
-        .get(&host.to_ascii_lowercase())
-        .is_some_and(|until| now < *until)
-}
-
-/// A connect to `host` failed: try its IPv4 addresses first for a while. `why` goes in the log
-/// line, which is written once each time the preference starts.
-pub fn connect_failed(host: &str, why: &str) {
-    if note_failure_at(host, Instant::now()) {
+/// A connect to `host` reached `addr`: its family goes first from now on. Addresses typed as
+/// the host are not remembered.
+pub fn connected(host: &str, addr: SocketAddr) {
+    if host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok() {
+        return;
+    }
+    let before = winners().insert(host.to_ascii_lowercase(), addr.is_ipv6());
+    if before.is_some_and(|v6| v6 != addr.is_ipv6()) {
         tracing::info!(
-            "connecting to {host} failed ({why}); trying its IPv4 addresses first for {} minutes",
-            PREFER_IPV4_FOR.as_secs() / 60
+            "{host} answered over {} this time; trying that first from now on",
+            family(addr.ip())
         );
     }
 }
 
-/// Records the failure; `true` when the preference was not already on.
-fn note_failure_at(host: &str, now: Instant) -> bool {
-    if host.parse::<std::net::IpAddr>().is_ok() {
-        return false;
+/// "IPv6" or "IPv4".
+pub fn family(ip: IpAddr) -> &'static str {
+    // An IPv4 address seen through a dual-stack socket is still IPv4.
+    match ip {
+        IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none() => "IPv6",
+        _ => "IPv4",
     }
-    let mut prefs = preferences();
-    let was_on = prefs
-        .get(&host.to_ascii_lowercase())
-        .is_some_and(|until| now < *until);
-    prefs.insert(host.to_ascii_lowercase(), now + PREFER_IPV4_FOR);
-    !was_on
 }
 
-/// `addrs` without repeats, in the order to try them: as given (the system's preference), or
-/// IPv4 first while `host` [`prefers_ipv4`].
+/// A connect to `host` failed altogether. Only logged: which family goes first follows the
+/// connects that work ([`connected`]).
+pub fn connect_failed(host: &str, why: &str) {
+    tracing::info!("connecting to {host} failed ({why})");
+}
+
+/// `addrs` without repeats, in the order to try them: the family that won `host`'s last
+/// connect first (each family keeping the system's order), else as given.
 pub fn order(host: &str, addrs: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
-    order_at(host, addrs, Instant::now())
-}
-
-fn order_at(
-    host: &str,
-    addrs: impl IntoIterator<Item = SocketAddr>,
-    now: Instant,
-) -> Vec<SocketAddr> {
     let mut out: Vec<SocketAddr> = Vec::new();
     for addr in addrs {
         if !out.contains(&addr) {
             out.push(addr);
         }
     }
-    if prefers_ipv4_at(host, now) {
+    if let Some(v6) = winner(host) {
         // Stable: each family keeps the system's order.
-        out.sort_by_key(SocketAddr::is_ipv6);
+        out.sort_by_key(|a| a.is_ipv6() != v6);
     }
     out
+}
+
+/// The order Happy Eyeballs tries `addrs` in: the families take turns, starting with the
+/// first address's (RFC 8305 section 4).
+fn interleave(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
+    let Some(first) = addrs.first() else {
+        return Vec::new();
+    };
+    let (mut same, mut other): (Vec<SocketAddr>, Vec<SocketAddr>) =
+        addrs.iter().partition(|a| a.is_ipv6() == first.is_ipv6());
+    let mut out = Vec::with_capacity(addrs.len());
+    same.reverse();
+    other.reverse();
+    loop {
+        match (same.pop(), other.pop()) {
+            (None, None) => return out,
+            (a, b) => out.extend(a.into_iter().chain(b)),
+        }
+    }
+}
+
+/// Happy Eyeballs (RFC 8305): connects to one of `addrs` with `connect`, starting the next
+/// address when the ones running have not answered after [`NEXT_ATTEMPT_AFTER`] (or right away
+/// when one fails), the families taking turns. The first that connects wins, the others are
+/// dropped, and its family goes first for `host` next time. Each attempt gets `each`.
+/// On failure, every address with why it failed.
+pub async fn happy_connect<T, F, Fut>(
+    host: &str,
+    addrs: &[SocketAddr],
+    each: Duration,
+    connect: F,
+) -> Result<(SocketAddr, T), Vec<(SocketAddr, String)>>
+where
+    F: Fn(SocketAddr) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    use futures_util::StreamExt;
+    use futures_util::stream::FuturesUnordered;
+
+    let attempt = |addr: SocketAddr| {
+        let connecting = connect(addr);
+        async move { (addr, tokio::time::timeout(each, connecting).await) }
+    };
+    let mut waiting = interleave(addrs).into_iter();
+    let mut running = FuturesUnordered::new();
+    let mut failed: Vec<(SocketAddr, String)> = Vec::new();
+    loop {
+        if running.is_empty() {
+            match waiting.next() {
+                Some(addr) => running.push(attempt(addr)),
+                None => return Err(failed),
+            }
+        }
+        let more = waiting.len() > 0;
+        tokio::select! {
+            Some((addr, result)) = running.next() => match result {
+                Ok(Ok(done)) => {
+                    if !failed.is_empty() {
+                        let why: Vec<String> =
+                            failed.iter().map(|(a, e)| format!("{a}: {e}")).collect();
+                        tracing::debug!("{host}: {addr} answered after {}", why.join("; "));
+                    }
+                    connected(host, addr);
+                    return Ok((addr, done));
+                }
+                Ok(Err(err)) => {
+                    failed.push((addr, err));
+                    if let Some(next) = waiting.next() {
+                        running.push(attempt(next));
+                    }
+                }
+                Err(_) => {
+                    failed.push((addr, "timed out".to_owned()));
+                    if let Some(next) = waiting.next() {
+                        running.push(attempt(next));
+                    }
+                }
+            },
+            () = tokio::time::sleep(NEXT_ATTEMPT_AFTER), if more => {
+                if let Some(next) = waiting.next() {
+                    running.push(attempt(next));
+                }
+            }
+        }
+    }
 }
 
 /// The addresses of `host`:`port` (see [`lookup`]), in [`order`].
@@ -245,40 +325,35 @@ pub async fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> 
     Ok(addrs)
 }
 
-/// Connects a TCP stream to `host`:`port`, trying each address in [`order`] with `each` to
-/// answer. Notes a failure when an address had to be skipped.
+/// Connects a TCP stream to `host`:`port` with [`happy_connect`], giving each address `each`
+/// to answer.
 pub async fn connect_tcp(
     host: &str,
     port: u16,
     each: Duration,
 ) -> std::io::Result<tokio::net::TcpStream> {
     let addrs = resolve(host, port).await?;
-    let mut failed: Vec<String> = Vec::new();
-    for addr in &addrs {
-        let attempt = tokio::time::timeout(each, tokio::net::TcpStream::connect(addr)).await;
-        let why = match attempt {
-            Ok(Ok(stream)) => {
-                if !failed.is_empty() {
-                    connect_failed(host, &failed.join("; "));
-                }
-                return Ok(stream);
-            }
-            Ok(Err(err)) => err.to_string(),
-            Err(_) => "timed out".to_owned(),
-        };
-        failed.push(format!("{addr}: {why}"));
+    let connect = |addr: SocketAddr| async move {
+        tokio::net::TcpStream::connect(addr)
+            .await
+            .map_err(|e| e.to_string())
+    };
+    match happy_connect(host, &addrs, each, connect).await {
+        Ok((_, stream)) => Ok(stream),
+        Err(failed) => {
+            let why = if failed.is_empty() {
+                format!("{host} has no address")
+            } else {
+                failed
+                    .iter()
+                    .map(|(a, e)| format!("{a}: {e}"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            connect_failed(host, &why);
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, why))
+        }
     }
-    if !failed.is_empty() {
-        connect_failed(host, &failed.join("; "));
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::TimedOut,
-        if failed.is_empty() {
-            format!("{host} has no address")
-        } else {
-            failed.join("; ")
-        },
-    ))
 }
 
 /// reqwest's name lookup through [`resolve`], so HTTPS follows the same preference.
@@ -306,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn system_order_until_a_failure_then_ipv4_first_until_it_expires() {
+    fn the_winning_family_goes_first() {
         let host = "order-test.example";
         let list = [
             addr("[2001:db8::1]:7700"),
@@ -315,34 +390,146 @@ mod tests {
             addr("[2001:db8::1]:7700"),
             addr("192.0.2.2:7700"),
         ];
-        let now = Instant::now();
         assert_eq!(
-            order_at(host, list, now),
+            order(host, list),
             vec![list[0], list[1], list[2], list[4]],
             "the system's order, without repeats"
         );
-
-        assert!(note_failure_at(host, now), "the first failure starts it");
-        assert!(!note_failure_at(host, now), "a second one only extends it");
+        connected("ORDER-test.example", list[2]);
         assert_eq!(
-            order_at(host, list, now),
+            order(host, list),
             vec![list[2], list[4], list[0], list[1]],
-            "IPv4 first, each family in its order"
+            "IPv4 first, each family in its order; names ignore case"
         );
-        assert!(
-            prefers_ipv4_at("ORDER-test.example", now),
-            "names ignore case"
-        );
-
-        let later = now + PREFER_IPV4_FOR + Duration::from_secs(1);
-        assert_eq!(order_at(host, list, later)[0], list[0], "it wears off");
-        assert!(note_failure_at(host, later), "and starts again");
+        connected(host, list[1]);
+        assert_eq!(order(host, list)[0], list[0], "IPv6 won again");
     }
 
     #[test]
-    fn addresses_are_not_marked() {
-        assert!(!note_failure_at("192.0.2.9", Instant::now()));
-        assert!(!prefers_ipv4("192.0.2.9"));
+    fn addresses_are_not_remembered() {
+        connected("192.0.2.9", addr("192.0.2.9:1"));
+        connected("[2001:db8::9]", addr("[2001:db8::9]:1"));
+        assert_eq!(winner("192.0.2.9"), None);
+        assert_eq!(winner("[2001:db8::9]"), None);
+    }
+
+    #[test]
+    fn families_take_turns() {
+        let (s1, s2, s3) = (
+            addr("[2001:db8::1]:1"),
+            addr("[2001:db8::2]:1"),
+            addr("[2001:db8::3]:1"),
+        );
+        let (f1, f2) = (addr("192.0.2.1:1"), addr("192.0.2.2:1"));
+        assert_eq!(interleave(&[s1, s2, s3, f1, f2]), vec![s1, f1, s2, f2, s3]);
+        assert_eq!(interleave(&[f1, s1]), vec![f1, s1]);
+        assert_eq!(interleave(&[f1]), vec![f1]);
+        assert!(interleave(&[]).is_empty());
+        assert_eq!(family("::ffff:192.0.2.1".parse().unwrap()), "IPv4");
+        assert_eq!(family("2001:db8::1".parse().unwrap()), "IPv6");
+    }
+
+    /// A fake connector: `hang` never answers, `refuse` fails at once, the rest connect after
+    /// `delay`.
+    fn fake(
+        hang: Vec<SocketAddr>,
+        refuse: Vec<SocketAddr>,
+        delay: Duration,
+    ) -> impl Fn(SocketAddr) -> BoxFuture<'static, Result<SocketAddr, String>> {
+        move |a| {
+            let (hang, refuse) = (hang.contains(&a), refuse.contains(&a));
+            async move {
+                if hang {
+                    std::future::pending::<()>().await;
+                }
+                if refuse {
+                    return Err("refused".to_owned());
+                }
+                tokio::time::sleep(delay).await;
+                Ok(a)
+            }
+            .boxed()
+        }
+    }
+
+    #[tokio::test]
+    async fn timing_ipv6_that_hangs_costs_a_quarter_second() {
+        let (six, four) = (addr("[2001:db8::1]:7700"), addr("192.0.2.1:7700"));
+        let started = tokio::time::Instant::now();
+        let (won, _) = happy_connect(
+            "hangs.example",
+            &[six, four],
+            Duration::from_secs(10),
+            fake(vec![six], vec![], Duration::from_millis(20)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(won, four);
+        let took = started.elapsed();
+        assert!(took >= NEXT_ATTEMPT_AFTER, "{took:?}");
+        assert!(took < Duration::from_secs(1), "{took:?}");
+        assert_eq!(winner("hangs.example"), Some(false));
+    }
+
+    #[tokio::test]
+    async fn timing_a_refusal_starts_the_next_address_at_once() {
+        let (four, six) = (addr("192.0.2.1:7700"), addr("[2001:db8::1]:7700"));
+        let started = tokio::time::Instant::now();
+        let (won, _) = happy_connect(
+            "refuses.example",
+            &[four, six],
+            Duration::from_secs(10),
+            fake(vec![], vec![four], Duration::from_millis(20)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(won, six);
+        assert!(started.elapsed() < NEXT_ATTEMPT_AFTER);
+        assert_eq!(winner("refuses.example"), Some(true));
+    }
+
+    #[tokio::test]
+    async fn the_first_to_connect_wins() {
+        let (six, four) = (addr("[2001:db8::1]:7700"), addr("192.0.2.1:7700"));
+        let (won, _) = happy_connect(
+            "both.example",
+            &[six, four],
+            Duration::from_secs(10),
+            fake(vec![], vec![], Duration::from_millis(50)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            won, six,
+            "the first address answers before the other starts"
+        );
+    }
+
+    #[tokio::test]
+    async fn every_failure_is_reported() {
+        let (six, four) = (addr("[2001:db8::1]:7700"), addr("192.0.2.1:7700"));
+        let failed = happy_connect(
+            "down.example",
+            &[six, four],
+            Duration::from_millis(300),
+            fake(vec![six], vec![four], Duration::ZERO),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(failed.len(), 2);
+        assert!(failed.contains(&(four, "refused".to_owned())));
+        assert!(failed.contains(&(six, "timed out".to_owned())));
+        assert!(
+            happy_connect(
+                "none.example",
+                &[],
+                Duration::from_secs(1),
+                fake(vec![], vec![], Duration::ZERO)
+            )
+            .await
+            .unwrap_err()
+            .is_empty()
+        );
     }
 
     /// `host` was last found at `ips` `age` ago, and a lookup that never answers started

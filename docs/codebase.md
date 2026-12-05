@@ -12,7 +12,7 @@ A one-page map. The desktop client's own guide is `desktop-client.md`; encryptio
   - `menus`: which menu entries a target offers (the GUI draws them; the TUI asks `allowed_actions`).
   - `view`: member lists (per channel), mention names, role colours, typing lines, sizes.
   - `os_open`: handing links, folders and files to the system.
-  - `net`: which address to try first (IPv4 for 10 minutes after a failed connect).
+  - `net`: name lookups, and Happy Eyeballs for the gateway and voice (the family that won goes first next time).
   - Feature `testing`: `testing::fixtures`, a store for tests without a server.
 - `hermes-gui`: the desktop client; `hermes-tui`: the terminal client; `hermes-audio`; `hermes-voicebot`.
 

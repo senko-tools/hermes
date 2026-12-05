@@ -780,6 +780,22 @@ impl Core {
         since.map(|at| at.elapsed())
     }
 
+    /// "IPv6" or "IPv4": the family `inst`'s server was last reached over (#88). `None` while
+    /// it is not connected, or before a connect to it worked.
+    pub fn connected_over(&self, inst: &str) -> Option<&'static str> {
+        if self.status(inst) != ConnStatus::Connected {
+            return None;
+        }
+        let host = {
+            let config = self.inner.config.read_any();
+            config.instance(inst)?.url.host.clone()
+        };
+        match host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+            Ok(ip) => Some(crate::net::family(ip)),
+            Err(_) => crate::net::winner(&host).map(|v6| if v6 { "IPv6" } else { "IPv4" }),
+        }
+    }
+
     fn handle(&self, inst: &str) -> Option<Arc<InstanceHandle>> {
         self.inner.instances.lock_any().get(inst).cloned()
     }

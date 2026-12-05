@@ -1994,7 +1994,13 @@ impl Shell {
             instances
                 .iter()
                 .zip(&states)
-                .map(|(inst, (status, _))| status_line(inst, status))
+                .map(|(inst, (status, _))| {
+                    let line = status_line(inst, status);
+                    match self.core.connected_over(inst) {
+                        Some(family) => format!("{line} over {family}"),
+                        None => line,
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
                 .into()

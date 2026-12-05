@@ -2080,27 +2080,9 @@ pub async fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> 
     crate::net::resolve(host, port).await
 }
 
-/// The order to try `addrs` in: the system's first choice, then the other family's first, then
-/// the rest, so one family that does not get through costs one timeout, not several.
-fn try_order(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
-    let Some(&first) = addrs.first() else {
-        return Vec::new();
-    };
-    let mut order = vec![first];
-    if let Some(&other) = addrs.iter().find(|a| a.is_ipv6() != first.is_ipv6()) {
-        order.push(other);
-    }
-    for &addr in addrs {
-        if !order.contains(&addr) {
-            order.push(addr);
-        }
-    }
-    order
-}
-
-/// Connects to the voice endpoint `quic`, trying each of its addresses in turn: a server whose
-/// IPv6 does not reach it is still reached over IPv4, as the HTTPS connection is. Returns the
-/// address that answered.
+/// Connects to the voice endpoint `quic` with Happy Eyeballs (`net::happy_connect`): a server
+/// whose IPv6 does not reach it is still reached over IPv4 a quarter second later, as the
+/// gateway is. Returns the address that answered.
 pub async fn connect_quic(
     quic: &hermes_proto::api::QuicEndpoint,
 ) -> std::result::Result<(SocketAddr, quinn::Connection), QuicError> {
@@ -2111,10 +2093,8 @@ pub async fn connect_quic(
     if addrs.is_empty() {
         return Err(QuicError::Setup("no address".into()));
     }
-    // Every address together gets about as long as one did before, but at least a few seconds.
-    let each = (CONNECT_TIMEOUT / u32::try_from(addrs.len()).unwrap_or(u32::MAX))
-        .max(Duration::from_secs(4));
-    connect_any(quic, &addrs, each).await
+    // The attempts overlap, so each may take the whole timeout.
+    connect_any(quic, &addrs, CONNECT_TIMEOUT).await
 }
 
 /// [`connect_quic`] over `addrs` (as resolved), giving each `each` to answer.
@@ -2123,24 +2103,14 @@ pub async fn connect_any(
     addrs: &[SocketAddr],
     each: Duration,
 ) -> std::result::Result<(SocketAddr, quinn::Connection), QuicError> {
-    let mut failed: Vec<(SocketAddr, String)> = Vec::new();
-    let note = |failed: &[(SocketAddr, String)]| {
-        if !failed.is_empty() {
+    let connect = |addr| connect_addr(quic, addr, each);
+    crate::net::happy_connect(&quic.host, addrs, each, connect)
+        .await
+        .map_err(|failed| {
             let why: Vec<String> = failed.iter().map(|(a, e)| format!("{a}: {e}")).collect();
             crate::net::connect_failed(&quic.host, &format!("voice: {}", why.join("; ")));
-        }
-    };
-    for addr in try_order(addrs) {
-        match connect_addr(quic, addr, each).await {
-            Ok(conn) => {
-                note(&failed);
-                return Ok((addr, conn));
-            }
-            Err(e) => failed.push((addr, e)),
-        }
-    }
-    note(&failed);
-    Err(QuicError::Addresses(failed))
+            QuicError::Addresses(failed)
+        })
 }
 
 /// Connects to the voice endpoint `quic` at `addr` only, with the pinned certificate.
@@ -2249,18 +2219,6 @@ mod tests {
             }
         }
         assert_eq!(got, vec![(true, true), (true, false)]);
-    }
-
-    #[test]
-    fn addresses_are_tried_first_choice_then_the_other_family() {
-        let a = |s: &str| s.parse::<SocketAddr>().unwrap();
-        let six = a("[2001:db8::1]:7700");
-        let six_b = a("[2001:db8::2]:7700");
-        let four = a("192.0.2.1:7700");
-        assert_eq!(try_order(&[six, six_b, four]), vec![six, four, six_b]);
-        assert_eq!(try_order(&[four, six]), vec![four, six]);
-        assert_eq!(try_order(&[four]), vec![four]);
-        assert!(try_order(&[]).is_empty());
     }
 
     #[test]
