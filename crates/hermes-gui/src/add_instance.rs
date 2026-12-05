@@ -12,7 +12,6 @@ use gpui_kit::{
     AnimationExt as _, AnyElement, Context, Entity, SharedString, Subscription, Window, div,
 };
 use hermes_client_core::address::{AddTarget, HostPort, InviteLink};
-use hermes_client_core::gateway::ConnStatus;
 use hermes_client_core::proto::api::RegistrationMode;
 use hermes_client_core::proto::id::Id;
 use hermes_client_core::proto::models::Invite;
@@ -576,27 +575,37 @@ impl Shell {
                             .into_any_element(),
                     );
                 }
-                // One account per address: another name replaces the one signed in here.
-                let host = account.host.display();
-                let signed_in_as = self
+                // Several accounts on one address are fine (#100): say what signing in does.
+                let typed = dialog_state.username.read(cx).value().trim().to_owned();
+                let here: Vec<&hermes_client_core::config::InstanceEntry> = self
                     .config
                     .instances
                     .iter()
-                    .find(|e| e.id == host)
-                    .filter(|_| self.core.status(&host) != ConnStatus::LoggedOut)
-                    .map(|e| e.username.clone());
-                let typed = dialog_state.username.read(cx).value().trim().to_owned();
-                if let Some(current) = signed_in_as
-                    && !typed.eq_ignore_ascii_case(&current)
-                {
+                    .filter(|e| e.url == account.host)
+                    .collect();
+                let note = if here.iter().any(|e| e.username.eq_ignore_ascii_case(&typed)) {
+                    Some(format!(
+                        "@{typed} is already on this computer: this signs it in again."
+                    ))
+                } else {
+                    match here.as_slice() {
+                        [] => None,
+                        [one] => Some(format!(
+                            "You also have @{} here. This adds a second account beside it.",
+                            one.username
+                        )),
+                        _ => Some(format!(
+                            "You have {} accounts here already. This adds another beside them.",
+                            here.len()
+                        )),
+                    }
+                };
+                if let Some(note) = note {
                     body.push(
                         div()
                             .text_size(theme::caption_size())
-                            .text_color(theme::warning())
-                            .child(format!(
-                                "You're signed in here as @{current}. Signing in as someone \
-                                 else replaces that account."
-                            ))
+                            .text_color(theme::text_tertiary())
+                            .child(note)
                             .into_any_element(),
                     );
                 }

@@ -343,6 +343,11 @@ pub struct General {
     pub hint_scroll_delay_ms: u32,
     /// The crash report offered last on start (its file name), so each is offered once (#37).
     pub crash_offered: String,
+    /// With several accounts, rows and the composer show each account's colour (#100).
+    pub account_colours: bool,
+    /// With several accounts, server icons on the rail carry a dot in their account's colour.
+    /// A child of `account_colours` (#83): read [`General::rail_account_dot`].
+    pub account_dot: bool,
 }
 
 impl General {
@@ -351,6 +356,11 @@ impl General {
     /// parent is off, but takes effect only with it on. Code reads this, never the raw field.
     pub fn animate_in_background(&self) -> bool {
         self.animate_pictures && self.animate_unfocused
+    }
+
+    /// Whether rail icons carry the account dot: a child of the account colours (#83).
+    pub fn rail_account_dot(&self) -> bool {
+        self.account_colours && self.account_dot
     }
 }
 
@@ -381,6 +391,8 @@ impl Default for General {
             log_days: crate::logs::DEFAULT_LOG_DAYS,
             hint_scroll_delay_ms: 500,
             crash_offered: String::new(),
+            account_colours: true,
+            account_dot: true,
         }
     }
 }
@@ -424,6 +436,9 @@ pub struct Sidebar {
     pub visible: bool,
     pub show_unread_dots: bool,
     pub show_mention_counts: bool,
+    /// A server several of my accounts are in (one rail icon): the account used there last,
+    /// by `address/server id` (#100).
+    pub server_account: BTreeMap<String, String>,
 }
 
 impl Default for Sidebar {
@@ -438,6 +453,7 @@ impl Default for Sidebar {
             visible: true,
             show_unread_dots: true,
             show_mention_counts: true,
+            server_account: BTreeMap::new(),
         }
     }
 }
@@ -669,15 +685,51 @@ pub struct Tui {
     pub keys: BTreeMap<String, String>,
 }
 
-/// One saved instance. The token is not stored here (keyring).
+/// One saved account (an "instance"). The token is not stored here (keyring).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceEntry {
-    /// `host`, plus `:port` when not 7700.
+    /// The account's key here. The first account on a server keeps the server's address
+    /// (`host`, plus `:port` when not 7700); a further account on the same server is
+    /// `username@address` (#100). Networking uses `url`, never this.
     pub id: String,
     pub url: HostPort,
     pub username: String,
     #[serde(default = "yes")]
     pub autoconnect: bool,
+    /// The account's colour, an index into the GUI's account palette (#100). Missing in
+    /// configs from before #100: [`ClientConfig::account_colour`] falls back to the position.
+    #[serde(default)]
+    pub colour: Option<u8>,
+    /// Paused: the account stays saved and signed in, but is not connected, also after a
+    /// restart, until it is resumed.
+    #[serde(default)]
+    pub paused: bool,
+    /// No notifications or sounds from this account; unread marks still show.
+    #[serde(default)]
+    pub muted: bool,
+    /// This account's own status (`online`, `idle`, `dnd`, `invisible`) instead of the shared
+    /// one; empty = the shared status.
+    #[serde(default)]
+    pub presence: String,
+}
+
+/// How many colours the account palette has; `InstanceEntry::colour` is below this.
+pub const ACCOUNT_COLOURS: u8 = 8;
+
+impl InstanceEntry {
+    /// A new entry with nothing set beyond what signing in gives.
+    pub fn new(id: String, url: HostPort, username: String) -> Self {
+        InstanceEntry {
+            id,
+            url,
+            username,
+            autoconnect: true,
+            colour: None,
+            paused: false,
+            muted: false,
+            presence: String::new(),
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -739,10 +791,76 @@ impl ClientConfig {
     pub fn instance(&self, id: &str) -> Option<&InstanceEntry> {
         self.instances.iter().find(|i| i.id == id)
     }
+
+    /// The account saved for `username` on the server at `host`, if any (#100).
+    pub fn account_on(&self, host: &HostPort, username: &str) -> Option<&InstanceEntry> {
+        self.instances
+            .iter()
+            .find(|i| i.url == *host && i.username.eq_ignore_ascii_case(username))
+    }
+
+    /// The id a sign-in as `username` on `host` saves its account under: the account it
+    /// already has, else the server's address, else (an address taken by another account
+    /// there) `username@address`.
+    pub fn account_id_for(&self, host: &HostPort, username: &str) -> String {
+        if let Some(found) = self.account_on(host, username) {
+            return found.id.clone();
+        }
+        let address = host.display();
+        if self.instance(&address).is_none() {
+            return address;
+        }
+        let base = format!("{}@{address}", username.to_lowercase());
+        let mut id = base.clone();
+        let mut n = 2;
+        while self.instance(&id).is_some() {
+            id = format!("{base}~{n}");
+            n += 1;
+        }
+        id
+    }
+
+    /// The colour index of account `id`: its own, or (configs from before #100) one by its
+    /// place in the list. `None` for an unknown account.
+    pub fn account_colour(&self, id: &str) -> Option<u8> {
+        let at = self.instances.iter().position(|i| i.id == id)?;
+        let entry = &self.instances[at];
+        Some(
+            entry
+                .colour
+                .unwrap_or((at % usize::from(ACCOUNT_COLOURS)) as u8)
+                % ACCOUNT_COLOURS,
+        )
+    }
+
+    /// The colour a new account gets: the first one no saved account has yet, else the next
+    /// one round.
+    pub fn next_account_colour(&self) -> u8 {
+        let used: Vec<u8> = self
+            .instances
+            .iter()
+            .filter_map(|i| self.account_colour(&i.id))
+            .collect();
+        (0..ACCOUNT_COLOURS)
+            .find(|c| !used.contains(c))
+            .unwrap_or((self.instances.len() % usize::from(ACCOUNT_COLOURS)) as u8)
+    }
+
+    /// The accounts on the same server as `id` (itself included), in config order.
+    pub fn accounts_on_server_of(&self, id: &str) -> Vec<String> {
+        let Some(entry) = self.instance(id) else {
+            return Vec::new();
+        };
+        self.instances
+            .iter()
+            .filter(|i| i.url == entry.url)
+            .map(|i| i.id.clone())
+            .collect()
+    }
 }
 
 /// Tables whose keys are free-form.
-const OPEN_TABLES: [&str; 2] = ["keys", "tui.keys"];
+const OPEN_TABLES: [&str; 3] = ["keys", "tui.keys", "sidebar.server_account"];
 
 fn unknown_keys(value: &toml::Value, known: &toml::Value, path: &str, out: &mut Vec<String>) {
     if OPEN_TABLES.contains(&path) || path == "layout" {
@@ -763,16 +881,17 @@ fn unknown_keys(value: &toml::Value, known: &toml::Value, path: &str, out: &mut 
             }
         }
         (toml::Value::Array(items), _) if path == "instances" => {
-            let known = toml::Value::try_from(InstanceEntry {
-                id: String::new(),
-                url: HostPort {
+            let mut entry = InstanceEntry::new(
+                String::new(),
+                HostPort {
                     host: "x".into(),
                     port: 1,
                 },
-                username: String::new(),
-                autoconnect: true,
-            })
-            .expect("instance serializes");
+                String::new(),
+            );
+            // `None` is left out when serialized: give it a value so the key counts as known.
+            entry.colour = Some(0);
+            let known = toml::Value::try_from(entry).expect("instance serializes");
             for item in items {
                 unknown_keys(item, &known, "instances[]", out);
             }
@@ -1253,6 +1372,60 @@ mode = \"push_to_talk\"
         );
     }
 
+    /// #100: an account from before keeps its id; a second account on the same server gets one
+    /// of its own; signing in again finds the saved one.
+    #[test]
+    fn accounts_on_one_server_get_their_own_ids() {
+        let loaded = ClientConfig::parse(
+            r#"
+            [[instances]]
+            id = "example.com"
+            url = "https://example.com:7700"
+            username = "alice"
+            [[instances]]
+            id = "other.org"
+            url = "https://other.org:7700"
+            username = "alice"
+            "#,
+        )
+        .unwrap();
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        let mut c = loaded.config;
+        let host = HostPort::parse("example.com").unwrap();
+        assert_eq!(c.account_id_for(&host, "alice"), "example.com");
+        assert_eq!(c.account_id_for(&host, "ALICE"), "example.com");
+        let alt = c.account_id_for(&host, "Bob");
+        assert_eq!(alt, "bob@example.com");
+        let new = HostPort::parse("new.net:9000").unwrap();
+        assert_eq!(c.account_id_for(&new, "bob"), "new.net:9000");
+        c.instances
+            .push(InstanceEntry::new(alt.clone(), host.clone(), "bob".into()));
+        assert_eq!(c.account_id_for(&host, "bob"), alt);
+        assert_eq!(c.accounts_on_server_of(&alt), ["example.com", alt.as_str()]);
+        assert_eq!(c.accounts_on_server_of("other.org"), ["other.org"]);
+        // Colours: old entries by place, a new one the first free.
+        assert_eq!(c.account_colour("example.com"), Some(0));
+        assert_eq!(c.account_colour("other.org"), Some(1));
+        assert_eq!(c.next_account_colour(), 3);
+        c.instances[2].colour = Some(9);
+        assert_eq!(c.account_colour(&alt), Some(1), "kept inside the palette");
+        // Round trip with the new fields.
+        c.instances[0].paused = true;
+        c.instances[0].presence = "dnd".into();
+        let text = toml::to_string(&c).unwrap();
+        let back = ClientConfig::parse(&text).unwrap();
+        assert!(back.warnings.is_empty(), "{:?}", back.warnings);
+        assert_eq!(back.config, c);
+    }
+
+    #[test]
+    fn rail_dot_is_a_child_of_account_colours() {
+        let mut g = General::default();
+        assert!(g.rail_account_dot());
+        g.account_colours = false;
+        assert!(!g.rail_account_dot() && g.account_dot);
+    }
+
     #[test]
     fn hint_scroll_delay_defaults_for_older_files() {
         let config: ClientConfig = toml::from_str(
@@ -1352,12 +1525,11 @@ theme = \"dark\"",
         .unwrap();
         let mut c = ClientConfig::load(&path).unwrap().config;
         c.buffer.group_minutes = 5;
-        c.instances.push(InstanceEntry {
-            id: "example.com".into(),
-            url: HostPort::parse("example.com").unwrap(),
-            username: "alice".into(),
-            autoconnect: true,
-        });
+        c.instances.push(InstanceEntry::new(
+            "example.com".into(),
+            HostPort::parse("example.com").unwrap(),
+            "alice".into(),
+        ));
         save(&path, &c).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# my settings"), "{text}");

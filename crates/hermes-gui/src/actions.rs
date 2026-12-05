@@ -79,29 +79,41 @@ impl Shell {
                     self.error(err.to_string(), cx);
                 }
             }
-            (Target::Instance(inst), Action::GoOffline | Action::GoOnline) => {
-                if let Err(err) = core.set_online(&inst, action == Action::GoOnline) {
+            (Target::Instance(inst), Action::PauseAccount | Action::ResumeAccount) => {
+                if let Err(err) = core.set_paused(&inst, action == Action::PauseAccount) {
                     self.error(err.to_string(), cx);
                 }
+                cx.notify();
+            }
+            (Target::Instance(inst), Action::MuteAccount | Action::UnmuteAccount) => {
+                if let Err(err) = core.set_account_muted(&inst, action == Action::MuteAccount) {
+                    self.error(err.to_string(), cx);
+                }
+                cx.notify();
             }
             (Target::Me(Some(inst)), Action::SignIn) => self.sign_in(&inst, window, cx),
-            (Target::Me(_), Action::AddAccount) => {
+            (Target::Me(_) | Target::AllMe, Action::AddAccount) => {
                 self.open_add_instance(String::new(), window, cx);
             }
+            (Target::Me(_) | Target::AllMe, Action::ManageAccounts) => {
+                self.open_settings_account(None, window, cx);
+            }
             (Target::Instance(inst) | Target::Me(Some(inst)), Action::LogOut) => {
+                let label = core.account_label(&inst);
                 self.run_status(cx, async move {
                     core.logout(&inst)
                         .await
-                        .map(|()| format!("Signed out of {inst}"))
+                        .map(|()| format!("Signed out of {label}"))
                         .map_err(|e| e.to_string())
                 });
             }
             (Target::Instance(inst), Action::RemoveInstance) => {
+                let label = core.account_label(&inst);
                 self.leave_instance(&inst, cx);
                 self.run_status(cx, async move {
                     core.remove_instance(&inst)
                         .await
-                        .map(|()| format!("Removed {inst}"))
+                        .map(|()| format!("Removed {label}"))
                         .map_err(|e| e.to_string())
                 });
             }
@@ -116,8 +128,26 @@ impl Shell {
             (Target::Channel(inst, channel), Action::JoinVoice) => {
                 self.join_voice(inst, channel, cx);
             }
-            (Target::Me(_), Action::OpenSettings) => self.open_settings(window, cx),
-            (Target::Me(_), a) if a.status().is_some() => {
+            (Target::Me(_) | Target::AllMe, Action::OpenSettings) => {
+                self.open_settings(window, cx);
+            }
+            (Target::Me(Some(inst)), Action::UseSharedStatus) => {
+                if let Err(err) = core.set_own_presence(&inst, None) {
+                    self.error(err.to_string(), cx);
+                }
+            }
+            (
+                Target::Me(Some(inst)),
+                Action::SetOwnOnline
+                | Action::SetOwnIdle
+                | Action::SetOwnDnd
+                | Action::SetOwnInvisible,
+            ) => {
+                if let Err(err) = core.set_own_presence(&inst, action.status()) {
+                    self.error(err.to_string(), cx);
+                }
+            }
+            (Target::Me(_) | Target::AllMe, a) if a.status().is_some() => {
                 core.set_presence(a.status().unwrap_or(PresenceStatus::Online));
             }
             (Target::Me(Some(inst)), Action::CopyUsername) => {

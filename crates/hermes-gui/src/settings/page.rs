@@ -257,7 +257,11 @@ impl Shell {
         }
         self.settings = Some(SettingsPage {
             tab: self.settings_tab,
-            account_inst: None,
+            // The account of the open server, when one is open (#100).
+            account_inst: match &self.selected {
+                crate::shell::Selected::Space(inst, _) => Some(inst.clone()),
+                crate::shell::Selected::Home => None,
+            },
             sessions: Remote::Idle,
             sessions_load: 0,
             capturing_key: None,
@@ -326,6 +330,22 @@ impl Shell {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// Opens the settings at Account, showing `inst` (else the account of the open server).
+    pub(crate) fn open_settings_account(
+        &mut self,
+        inst: Option<InstanceId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(window, cx);
+        if let Some(page) = &mut self.settings
+            && inst.is_some()
+        {
+            page.account_inst = inst;
+        }
+        self.settings_open_tab(Tab::Account, cx);
     }
 
     /// The instance the Account tab shows.

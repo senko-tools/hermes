@@ -391,8 +391,13 @@ impl Shell {
         let status = target
             .inst()
             .map_or(ConnStatus::Connected, |inst| self.core.status(inst));
+        let inst = target.inst();
         let extra = menu_entries::Extra {
             presence: Some(self.core.presence()),
+            own_presence: inst.and_then(|i| self.core.own_presence(i)),
+            several_accounts: self.config.instances.len() > 1,
+            paused: inst.is_some_and(|i| self.core.is_paused(i)),
+            account_muted: inst.is_some_and(|i| self.core.is_account_muted(i)),
             locally_muted: match target {
                 Target::Member(inst, _, user) => self.core.user_muted(inst, *user),
                 _ => false,
@@ -470,7 +475,7 @@ impl Shell {
                 lines: several
                     .iter()
                     .map(|inst| Line::Item {
-                        label: format!("On {inst}…").into(),
+                        label: format!("As {}…", self.core.account_label(inst)).into(),
                         checked: false,
                         danger: false,
                         dot: None,

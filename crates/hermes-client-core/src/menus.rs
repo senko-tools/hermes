@@ -32,6 +32,8 @@ pub enum Target {
     Invite(InstanceId, Id, String),
     /// My own entry in the user panel (`None`: no instance yet).
     Me(Option<InstanceId>),
+    /// The user panel at Home with several accounts: all of me at once (#100).
+    AllMe,
     /// The rail's empty space and its plus: adding instances, and each instance's menu.
     Instances,
     /// The empty space around a server's channels: instance, server.
@@ -52,7 +54,7 @@ impl Target {
             | Target::Invite(inst, ..)
             | Target::ChannelArea(inst, _)
             | Target::Me(Some(inst)) => Some(inst),
-            Target::Me(None) | Target::Instances => None,
+            Target::Me(None) | Target::AllMe | Target::Instances => None,
         }
     }
 }
@@ -61,8 +63,12 @@ impl Target {
 pub enum Action {
     // Instance
     Reconnect,
-    GoOffline,
-    GoOnline,
+    /// The account stays saved and signed in but disconnects, also after a restart (#100).
+    PauseAccount,
+    ResumeAccount,
+    /// No notifications or sounds from the account.
+    MuteAccount,
+    UnmuteAccount,
     CreateSpace,
     EditProfile,
     LogOut,
@@ -175,6 +181,14 @@ pub enum Action {
     SetIdle,
     SetDnd,
     SetInvisible,
+    /// A status for one account only (#100), and back to the shared one.
+    SetOwnOnline,
+    SetOwnIdle,
+    SetOwnDnd,
+    SetOwnInvisible,
+    UseSharedStatus,
+    /// Settings > Account.
+    ManageAccounts,
     OpenSettings,
     ShowMentions,
     // Role / invite
@@ -192,8 +206,10 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Reconnect => "Reconnect",
-            Action::GoOffline => "Go offline",
-            Action::GoOnline => "Go online",
+            Action::PauseAccount => "Pause",
+            Action::ResumeAccount => "Resume",
+            Action::MuteAccount => "Mute notifications",
+            Action::UnmuteAccount => "Unmute notifications",
             Action::CreateSpace => "Create a server…",
             Action::EditProfile => "Edit profile…",
             Action::LogOut => "Sign out",
@@ -288,6 +304,12 @@ impl Action {
             Action::SetIdle => "Idle",
             Action::SetDnd => "Do not disturb",
             Action::SetInvisible => "Invisible",
+            Action::SetOwnOnline => "Online",
+            Action::SetOwnIdle => "Idle",
+            Action::SetOwnDnd => "Do not disturb",
+            Action::SetOwnInvisible => "Invisible",
+            Action::UseSharedStatus => "Use the shared status",
+            Action::ManageAccounts => "Manage accounts…",
             Action::OpenSettings => "Settings",
             Action::ShowMentions => "Mentions",
             Action::EditRole => "Edit role",
@@ -327,6 +349,11 @@ impl Action {
             Action::SetOnline | Action::SetIdle | Action::SetDnd | Action::SetInvisible => {
                 Some("Status")
             }
+            Action::SetOwnOnline
+            | Action::SetOwnIdle
+            | Action::SetOwnDnd
+            | Action::SetOwnInvisible
+            | Action::UseSharedStatus => Some("Only for this account"),
             _ => None,
         }
     }
@@ -362,7 +389,10 @@ impl Action {
             Action::SetOnline => Some(P::Online),
             Action::SetIdle => Some(P::Idle),
             Action::SetDnd => Some(P::Dnd),
-            Action::SetInvisible => Some(P::Invisible),
+            Action::SetInvisible | Action::SetOwnInvisible => Some(P::Invisible),
+            Action::SetOwnOnline => Some(P::Online),
+            Action::SetOwnIdle => Some(P::Idle),
+            Action::SetOwnDnd => Some(P::Dnd),
             _ => None,
         }
     }
@@ -512,8 +542,16 @@ pub fn allowed_actions(target: &Target, s: &InstanceStore) -> Vec<Action> {
 /// What the entries depend on beyond the store.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Extra {
-    /// My presence, for the user panel's menu.
+    /// My presence, for the user panel's menu: the shared status.
     pub presence: Option<PresenceStatus>,
+    /// The account's own status, if it has one (the user panel's menu, #100).
+    pub own_presence: Option<PresenceStatus>,
+    /// I have more than one account: my menu offers a status for one account only.
+    pub several_accounts: bool,
+    /// The account is paused (its menu).
+    pub paused: bool,
+    /// The account's notifications are muted (its menu).
+    pub account_muted: bool,
     /// The person is muted for me (a member's menu).
     pub locally_muted: bool,
     /// The message is in my saved messages (a message's menu).
@@ -534,9 +572,11 @@ fn target_space(target: &Target, s: &InstanceStore) -> Option<Id> {
         | Target::Message(_, channel, _)
         | Target::Messages(_, channel, _)
         | Target::File(_, channel, ..) => s.space_of(*channel),
-        Target::Member(_, None, _) | Target::Instance(_) | Target::Me(_) | Target::Instances => {
-            None
-        }
+        Target::Member(_, None, _)
+        | Target::Instance(_)
+        | Target::Me(_)
+        | Target::AllMe
+        | Target::Instances => None,
     }
 }
 
@@ -558,8 +598,18 @@ pub fn entries_with(
         Target::Instance(_) => {
             match status {
                 ConnStatus::LoggedOut => {}
-                ConnStatus::Offline => push(&mut out, [Action::GoOnline]),
-                _ => push(&mut out, [Action::Reconnect, Action::GoOffline]),
+                _ if extra.paused => push(&mut out, [Action::ResumeAccount]),
+                _ => push(&mut out, [Action::Reconnect, Action::PauseAccount]),
+            }
+            if *status != ConnStatus::LoggedOut {
+                push(
+                    &mut out,
+                    [if extra.account_muted {
+                        Action::UnmuteAccount
+                    } else {
+                        Action::MuteAccount
+                    }],
+                );
             }
             if *status == ConnStatus::Connected {
                 out.push(None);
@@ -854,6 +904,23 @@ pub fn entries_with(
         }
         // Selected messages have a bar of their own, not a menu.
         Target::Messages(..) | Target::File(..) => {}
+        Target::AllMe => {
+            let current = extra.presence.unwrap_or(PresenceStatus::Online);
+            for (action, status) in [
+                (Action::SetOnline, PresenceStatus::Online),
+                (Action::SetIdle, PresenceStatus::Idle),
+                (Action::SetDnd, PresenceStatus::Dnd),
+                (Action::SetInvisible, PresenceStatus::Invisible),
+            ] {
+                out.push(Some(Entry {
+                    action,
+                    checked: current == status,
+                    until: None,
+                }));
+            }
+            out.push(None);
+            push(&mut out, [Action::ManageAccounts, Action::AddAccount]);
+        }
         Target::Me(inst) => {
             let signed_in = s.is_some_and(|s| s.me.is_some());
             if signed_in {
@@ -869,6 +936,24 @@ pub fn entries_with(
                         checked: current == status,
                         until: None,
                     }));
+                }
+                if extra.several_accounts {
+                    out.push(None);
+                    for (action, status) in [
+                        (Action::SetOwnOnline, PresenceStatus::Online),
+                        (Action::SetOwnIdle, PresenceStatus::Idle),
+                        (Action::SetOwnDnd, PresenceStatus::Dnd),
+                        (Action::SetOwnInvisible, PresenceStatus::Invisible),
+                    ] {
+                        out.push(Some(Entry {
+                            action,
+                            checked: extra.own_presence == Some(status),
+                            until: None,
+                        }));
+                    }
+                    if extra.own_presence.is_some() {
+                        push(&mut out, [Action::UseSharedStatus]);
+                    }
                 }
                 // Settings, Mentions and the profile have their own buttons and card (#16).
                 out.push(None);
@@ -1319,10 +1404,9 @@ mod tests {
     fn member_entries(s: &InstanceStore, locally_muted: bool) -> Vec<Action> {
         let target = Target::Member("h".into(), Some(Id(10)), Id(3));
         let extra = Extra {
-            presence: None,
             locally_muted,
-            saved: false,
             developer: true,
+            ..Extra::default()
         };
         actions(&entries_with(
             &target,
@@ -1397,16 +1481,27 @@ mod tests {
             actions(&entries(&target, &ConnStatus::Connected, None)),
             [
                 Action::Reconnect,
-                Action::GoOffline,
+                Action::PauseAccount,
+                Action::MuteAccount,
                 Action::CreateSpace,
                 Action::EditProfile,
                 Action::LogOut,
                 Action::RemoveInstance
             ]
         );
+        let paused = Extra {
+            paused: true,
+            account_muted: true,
+            ..Extra::default()
+        };
         assert_eq!(
-            actions(&entries(&target, &ConnStatus::Offline, None)),
-            [Action::GoOnline, Action::LogOut, Action::RemoveInstance]
+            actions(&entries_with(&target, &ConnStatus::Offline, None, paused)),
+            [
+                Action::ResumeAccount,
+                Action::UnmuteAccount,
+                Action::LogOut,
+                Action::RemoveInstance
+            ]
         );
         let logged_out = entries(&target, &ConnStatus::LoggedOut, None);
         assert_eq!(actions(&logged_out), [Action::RemoveInstance]);
@@ -1443,5 +1538,46 @@ mod tests {
             actions(&entries(&Target::Me(None), &ConnStatus::LoggedOut, None)),
             [Action::AddAccount]
         );
+    }
+
+    #[test]
+    fn several_accounts_offer_a_status_for_one() {
+        let mut s = InstanceStore::default();
+        s.apply_ready(crate::store::tests::ready());
+        let me = Target::Me(Some("h".into()));
+        let extra = Extra {
+            several_accounts: true,
+            own_presence: Some(PresenceStatus::Dnd),
+            ..Extra::default()
+        };
+        let lines = entries_with(&me, &ConnStatus::Connected, Some(&s), extra);
+        let groups = grouped(&lines);
+        let own = groups
+            .iter()
+            .find_map(|g| match g {
+                Grouped::Submenu { label, entries } if *label == "Only for this account" => {
+                    Some(entries.clone())
+                }
+                _ => None,
+            })
+            .expect("a submenu for one account");
+        let checked: Vec<Action> = own
+            .iter()
+            .flatten()
+            .filter(|e| e.checked)
+            .map(|e| e.action)
+            .collect();
+        assert_eq!(checked, [Action::SetOwnDnd]);
+        assert!(
+            own.iter()
+                .flatten()
+                .any(|e| e.action == Action::UseSharedStatus)
+        );
+        // One account: no such submenu.
+        let one = actions(&entries(&me, &ConnStatus::Connected, Some(&s)));
+        assert!(!one.contains(&Action::SetOwnDnd));
+        // Home with several accounts: the shared status and the way to the accounts.
+        let all = actions(&entries(&Target::AllMe, &ConnStatus::Connected, None));
+        assert_eq!(all[4..], [Action::ManageAccounts, Action::AddAccount]);
     }
 }

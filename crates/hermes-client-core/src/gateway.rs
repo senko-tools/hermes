@@ -78,6 +78,7 @@ impl Gateway {
         token: String,
         client: ClientInfo,
         events: mpsc::UnboundedSender<GatewayEvent>,
+        start_offline: bool,
     ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         let task = Task {
@@ -92,7 +93,7 @@ impl Gateway {
             last_seq: 0,
             presence: None,
         };
-        tokio::spawn(task.run());
+        tokio::spawn(task.run(start_offline));
         Gateway { tx }
     }
 
@@ -155,7 +156,13 @@ impl Task {
         self.events.send(event).is_ok()
     }
 
-    async fn run(mut self) {
+    /// With `start_offline` (a paused account, #100), nothing connects until `Online`.
+    async fn run(mut self, start_offline: bool) {
+        if start_offline
+            && (!self.emit(GatewayEvent::Status(ConnStatus::Offline)) || !self.wait_online().await)
+        {
+            return;
+        }
         let mut attempt = 0u32;
         let mut lost_session = false;
         let mut min_wait = Duration::ZERO;

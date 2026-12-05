@@ -1452,7 +1452,7 @@ async fn files_come_off_encrypted_messages_and_an_empty_one_goes() {
 }
 
 #[tokio::test]
-async fn signing_in_as_someone_else_ends_the_replaced_session() {
+async fn a_second_account_on_one_server_stays_beside_the_first() {
     let server = start("replace").await;
     let (alice, mut events) = core();
     let inst = sign_up(
@@ -1473,14 +1473,37 @@ async fn signing_in_as_someone_else_ends_the_replaced_session() {
     let (bob, mut bob_events) = core();
     sign_up(&server, &bob, &mut bob_events, "bob", Some(&invite.code)).await;
 
-    // The same app signs in as Bob on the same address: Alice's session there ends.
-    let again = alice
+    // The same app signs in as Bob on the same address: a second account beside Alice's
+    // (#100), each with its own id, token and connection.
+    let alt = alice
         .login(&server.host, "bob", "correct horse")
+        .await
+        .unwrap();
+    assert_ne!(alt, inst);
+    wait_status(&mut events, &alt, ConnStatus::Connected).await;
+    assert_eq!(alice.status(&inst), ConnStatus::Connected);
+    let config = alice.config();
+    assert_eq!(config.instance(&inst).unwrap().username, "alice");
+    assert_eq!(config.instance(&alt).unwrap().username, "bob");
+    assert_eq!(config.accounts_on_server_of(&inst), [inst.clone(), alt.clone()]);
+    assert_ne!(
+        config.account_colour(&inst),
+        config.account_colour(&alt),
+        "each account its own colour"
+    );
+    for id in [&inst, &alt] {
+        let sessions = alice.rest(id).unwrap().sessions().await.unwrap();
+        assert!(sessions.iter().any(|s| s.current), "{id} is signed in");
+    }
+
+    // Signing in again as Alice keeps her account and ends her old session there.
+    let again = alice
+        .login(&server.host, "alice", "correct horse")
         .await
         .unwrap();
     assert_eq!(again, inst);
     wait_status(&mut events, &inst, ConnStatus::Connected).await;
-    assert_eq!(alice.config().instance(&inst).unwrap().username, "bob");
+    assert_eq!(alice.config().instances.len(), 2);
 
     let check = hermes_client_core::rest::Rest::new(
         &server.host,
@@ -1499,5 +1522,9 @@ async fn signing_in_as_someone_else_ends_the_replaced_session() {
         .await
         .unwrap();
     let sessions = check.with_token(&auth.token).sessions().await.unwrap();
-    assert_eq!(sessions.len(), 1, "only the check's own session is left");
+    assert_eq!(
+        sessions.len(),
+        2,
+        "Alice's new session and the check's: the replaced one ended"
+    );
 }

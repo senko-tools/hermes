@@ -473,7 +473,13 @@ pub(crate) struct Inner {
     local_reads: Mutex<LocalReadMarks>,
     /// [`CoreOptions::channel_state_max_age`], in milliseconds.
     pub(crate) channel_state_max_age_ms: i64,
+    /// The messages notified about lately, as (server, message), so a message two of my
+    /// accounts on one server both see notifies once (#100).
+    notified: Mutex<std::collections::VecDeque<(String, Id)>>,
 }
+
+/// How many notified messages [`Inner::notified`] remembers.
+const NOTIFIED_KEPT: usize = 256;
 
 /// The client core. Cheap to clone. Must be created inside a tokio runtime.
 #[derive(Clone)]
@@ -535,6 +541,19 @@ fn parse_presence(name: &str) -> PresenceStatus {
         "dnd" => PresenceStatus::Dnd,
         "invisible" => PresenceStatus::Invisible,
         _ => PresenceStatus::Online,
+    }
+}
+
+/// The status an account shows: its own (`own`, a status name) or, when it has none, the
+/// shared one. Going idle by itself reaches an account that chose Online for itself too, since
+/// I am away from all of them alike (#100).
+fn account_presence(shared: PresenceStatus, own: &str) -> PresenceStatus {
+    if own.is_empty() {
+        return shared;
+    }
+    match parse_presence(own) {
+        PresenceStatus::Online if shared == PresenceStatus::Idle => PresenceStatus::Idle,
+        own => own,
     }
 }
 
@@ -600,6 +619,7 @@ impl Core {
                 watcher: Mutex::new(None),
                 voice,
                 accounts: Mutex::default(),
+                notified: Mutex::default(),
             }),
         };
         core.spawn_ticker();
@@ -1037,19 +1057,22 @@ impl Core {
         self.signed_in(host, &res.user.user.username, &res.token)
     }
 
-    /// Before a new sign-in on `host` takes its place: ends the session already signed in there
-    /// on the server, and when it is another account, signs it out here too (its saved token
-    /// goes), so nothing of it is left behind.
+    /// Before signing in again as an account this device already has: ends that account's old
+    /// session on the server, so it is not left behind. Signing in as someone else on the same
+    /// server adds an account beside it instead (#100), so nothing is ended then.
     async fn end_replaced(&self, host: &HostPort, username: &str) {
-        let id = host.display();
+        let Some(id) = self
+            .config()
+            .account_on(host, username)
+            .map(|e| e.id.clone())
+        else {
+            return;
+        };
         let Some(old) = self.handle(&id) else {
             return;
         };
         if let Err(err) = old.rest.logout().await {
             tracing::info!("{id}: could not end the session being replaced: {err}");
-        }
-        if old.username != username {
-            self.disconnect(&id, &old);
         }
     }
 
@@ -1083,22 +1106,34 @@ impl Core {
         Ok(rest.invite_preview(code).await?)
     }
 
+    /// Saves the sign-in and connects. Signing in again as a saved account keeps its place and
+    /// what was set for it (colour, mute, status); a new account goes last with the next colour.
     fn signed_in(&self, host: &HostPort, username: &str, token: &str) -> Result<InstanceId> {
-        let id = host.display();
+        let config = self.config();
+        let id = config.account_id_for(host, username);
         self.inner
             .tokens
             .set(&id, username, token)
             .map_err(|e| CoreError::Io(format!("could not store the token: {e}")))?;
-        let entry = InstanceEntry {
-            id: id.clone(),
-            url: host.clone(),
-            username: username.to_owned(),
-            autoconnect: true,
+        let entry = match config.instance(&id) {
+            Some(old) => InstanceEntry {
+                url: host.clone(),
+                username: username.to_owned(),
+                autoconnect: true,
+                paused: false,
+                ..old.clone()
+            },
+            None => InstanceEntry {
+                colour: Some(config.next_account_colour()),
+                ..InstanceEntry::new(id.clone(), host.clone(), username.to_owned())
+            },
         };
-        self.update_config(|config| {
-            config.instances.retain(|i| i.id != id);
-            config.instances.push(entry.clone());
-        })?;
+        self.update_config(
+            |config| match config.instances.iter_mut().find(|i| i.id == id) {
+                Some(slot) => *slot = entry.clone(),
+                None => config.instances.push(entry.clone()),
+            },
+        )?;
         self.connect(&entry, token)?;
         Ok(id)
     }
@@ -1114,8 +1149,9 @@ impl Core {
             token.to_owned(),
             gateway::client_info(&self.inner.client_name),
             tx,
+            entry.paused,
         );
-        let presence = *self.inner.presence.lock_any();
+        let presence = account_presence(*self.inner.presence.lock_any(), &entry.presence);
         if presence != PresenceStatus::Online {
             gateway.send(Command::Presence(presence));
         }
@@ -1244,13 +1280,158 @@ impl Core {
     /// Changes my presence without making it the status chosen: going idle by itself.
     pub fn set_presence_for_now(&self, status: PresenceStatus) {
         *self.inner.presence.lock_any() = status;
-        for handle in self.inner.instances.lock_any().values() {
+        self.send_presences();
+    }
+
+    /// Sends each account the status it shows: the shared one, or its own (#100).
+    fn send_presences(&self) {
+        let shared = *self.inner.presence.lock_any();
+        let own: HashMap<InstanceId, String> = self
+            .inner
+            .config
+            .read_any()
+            .instances
+            .iter()
+            .map(|i| (i.id.clone(), i.presence.clone()))
+            .collect();
+        for (inst, handle) in self.inner.instances.lock_any().iter() {
+            let status = account_presence(shared, own.get(inst).map_or("", String::as_str));
             handle.gateway.send(Command::Presence(status));
         }
     }
 
+    /// The shared status, which every account without one of its own shows.
     pub fn presence(&self) -> PresenceStatus {
         *self.inner.presence.lock_any()
+    }
+
+    /// The status `inst` shows: its own, or the shared one (#100).
+    pub fn account_presence(&self, inst: &str) -> PresenceStatus {
+        let shared = self.presence();
+        let config = self.inner.config.read_any();
+        account_presence(
+            shared,
+            config.instance(inst).map_or("", |e| e.presence.as_str()),
+        )
+    }
+
+    /// The status `inst` was given for itself, if any.
+    pub fn own_presence(&self, inst: &str) -> Option<PresenceStatus> {
+        let config = self.inner.config.read_any();
+        let own = &config.instance(inst)?.presence;
+        (!own.is_empty()).then(|| parse_presence(own))
+    }
+
+    /// Gives `inst` a status of its own, or (`None`) lets it show the shared one again.
+    pub fn set_own_presence(&self, inst: &str, status: Option<PresenceStatus>) -> Result<()> {
+        let name = status.map_or("", presence_name);
+        self.update_config(|c| {
+            if let Some(entry) = c.instances.iter_mut().find(|i| i.id == inst) {
+                entry.presence = name.to_owned();
+            }
+        })?;
+        self.send_presences();
+        self.changed(inst, [Changed::Users]);
+        Ok(())
+    }
+
+    /// Pauses an account: it stays saved and signed in but disconnects, also after a restart,
+    /// until it is resumed (#100).
+    pub fn set_paused(&self, inst: &str, paused: bool) -> Result<()> {
+        self.update_config(|c| {
+            if let Some(entry) = c.instances.iter_mut().find(|i| i.id == inst) {
+                entry.paused = paused;
+            }
+        })?;
+        match self.handle(inst) {
+            Some(_) => self.set_online(inst, !paused)?,
+            None if !paused => {
+                if let Some(entry) = self.config().instance(inst).cloned() {
+                    self.start_saved(&entry);
+                }
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    pub fn is_paused(&self, inst: &str) -> bool {
+        self.inner
+            .config
+            .read_any()
+            .instance(inst)
+            .is_some_and(|e| e.paused)
+    }
+
+    /// Mutes an account: no notifications or sounds from it; unread marks still show.
+    pub fn set_account_muted(&self, inst: &str, muted: bool) -> Result<()> {
+        self.update_config(|c| {
+            if let Some(entry) = c.instances.iter_mut().find(|i| i.id == inst) {
+                entry.muted = muted;
+            }
+        })
+    }
+
+    pub fn is_account_muted(&self, inst: &str) -> bool {
+        self.inner
+            .config
+            .read_any()
+            .instance(inst)
+            .is_some_and(|e| e.muted)
+    }
+
+    /// Sets an account's colour (an index into the palette).
+    pub fn set_account_colour(&self, inst: &str, colour: u8) -> Result<()> {
+        self.update_config(|c| {
+            if let Some(entry) = c.instances.iter_mut().find(|i| i.id == inst) {
+                entry.colour = Some(colour % config::ACCOUNT_COLOURS);
+            }
+        })
+    }
+
+    /// Whether the two accounts are on the same server (#100).
+    pub fn same_server(&self, a: &str, b: &str) -> bool {
+        let config = self.inner.config.read_any();
+        match (config.instance(a), config.instance(b)) {
+            (Some(a), Some(b)) => a.url == b.url,
+            _ => false,
+        }
+    }
+
+    /// The server `inst` is on, as shown to people: `host`, plus `:port` when not 7700.
+    pub fn server_address(&self, inst: &str) -> String {
+        self.inner
+            .config
+            .read_any()
+            .instance(inst)
+            .map_or_else(|| inst.to_owned(), |e| e.url.display())
+    }
+
+    /// How an account is named to people: my display name there (else the username) and its
+    /// server, as `Name · host`.
+    pub fn account_label(&self, inst: &str) -> String {
+        let name = self.account_name(inst);
+        format!("{name} · {}", self.server_address(inst))
+    }
+
+    /// My display name on `inst`, else my username there.
+    pub fn account_name(&self, inst: &str) -> String {
+        let from_store = {
+            let store = self.store();
+            store.instance(inst).and_then(|s| s.me.as_ref()).map(|me| {
+                me.user
+                    .display_name
+                    .clone()
+                    .unwrap_or_else(|| me.user.username.clone())
+            })
+        };
+        from_store.unwrap_or_else(|| {
+            self.inner
+                .config
+                .read_any()
+                .instance(inst)
+                .map_or_else(|| inst.to_owned(), |e| e.username.clone())
+        })
     }
 
     /// The web invite link for `code`, with `#fp=` when the instance's certificate is pinned.
@@ -1442,7 +1623,8 @@ impl Core {
                 let store = self.store();
                 store
                     .instance(inst)
-                    .and_then(|s| notify::request(s, &dm, self.presence()))
+                    .filter(|_| !self.is_account_muted(inst))
+                    .and_then(|s| notify::request(s, &dm, self.account_presence(inst)))
             };
             if let Some(notification) = notification {
                 self.emit(CoreEvent::Notification {
@@ -1463,7 +1645,10 @@ impl Core {
                     .iter()
                     .any(|(i, c)| i == inst && *c == message.channel_id)
         };
-        let presence = self.presence();
+        if self.is_account_muted(inst) {
+            return;
+        }
+        let presence = self.account_presence(inst);
         let store = self.store();
         let Some(s) = store.instance(inst) else {
             return;
@@ -1478,11 +1663,29 @@ impl Core {
         if let Some(notification) = notify::check_with(s, message, focused, presence, now, keyword)
         {
             drop(store);
+            if !self.first_notice(inst, message.id) {
+                return;
+            }
             self.emit(CoreEvent::Notification {
                 inst: inst.to_owned(),
                 notification,
             });
         }
+    }
+
+    /// Whether `message` on `inst`'s server has not been notified about yet; remembers it. Two
+    /// accounts on one server both get a message they can both see (#100).
+    fn first_notice(&self, inst: &str, message: Id) -> bool {
+        let server = self.server_address(inst);
+        let mut notified = self.inner.notified.lock_any();
+        if notified.iter().any(|(s, m)| *m == message && *s == server) {
+            return false;
+        }
+        if notified.len() >= NOTIFIED_KEPT {
+            notified.pop_front();
+        }
+        notified.push_back((server, message));
+        true
     }
 
     fn spawn_members(&self, inst: &str, space: Id) {
@@ -2003,7 +2206,7 @@ impl Core {
             }
             sent.insert(channel, now);
         }
-        let invisible = self.presence() == PresenceStatus::Invisible;
+        let invisible = self.account_presence(inst) == PresenceStatus::Invisible;
         if invisible || !self.config().privacy.send_typing {
             return;
         }
@@ -2154,6 +2357,65 @@ mod tests {
         assert_eq!(&a[14..15], "4");
         assert!(matches!(&a[19..20], "8" | "9" | "a" | "b"));
         assert_ne!(a, uuid_v4());
+    }
+
+    /// #100: an account shows its own status, else the shared one; going idle reaches one
+    /// that chose Online for itself.
+    #[test]
+    fn accounts_show_their_own_status() {
+        use PresenceStatus::*;
+        assert_eq!(account_presence(Dnd, ""), Dnd);
+        assert_eq!(account_presence(Online, "invisible"), Invisible);
+        assert_eq!(account_presence(Idle, "online"), Idle);
+        assert_eq!(account_presence(Idle, "dnd"), Dnd);
+    }
+
+    fn two_accounts() -> ClientConfig {
+        let host = HostPort::parse("example.com").unwrap();
+        ClientConfig {
+            instances: vec![
+                InstanceEntry::new("example.com".into(), host.clone(), "alice".into()),
+                InstanceEntry::new("bob@example.com".into(), host, "bob".into()),
+                InstanceEntry::new(
+                    "other.org".into(),
+                    HostPort::parse("other.org").unwrap(),
+                    "alice".into(),
+                ),
+            ],
+            ..ClientConfig::default()
+        }
+    }
+
+    /// #100: a message two of my accounts on one server both get notifies once.
+    #[tokio::test]
+    async fn one_message_notifies_once_per_server() {
+        let (core, _events) = Core::new(two_accounts(), CoreOptions::in_memory("t"));
+        assert!(core.first_notice("example.com", Id(7)));
+        assert!(!core.first_notice("bob@example.com", Id(7)));
+        assert!(
+            core.first_notice("other.org", Id(7)),
+            "another server's message 7"
+        );
+        assert!(core.same_server("example.com", "bob@example.com"));
+        assert!(!core.same_server("example.com", "other.org"));
+        assert_eq!(core.server_address("bob@example.com"), "example.com");
+        assert_eq!(core.account_label("bob@example.com"), "bob · example.com");
+    }
+
+    #[tokio::test]
+    async fn accounts_pause_mute_and_keep_a_status() {
+        let (core, _events) = Core::new(two_accounts(), CoreOptions::in_memory("t"));
+        core.set_account_muted("other.org", true).unwrap();
+        assert!(core.is_account_muted("other.org") && !core.is_account_muted("example.com"));
+        core.set_paused("other.org", true).unwrap();
+        assert!(core.is_paused("other.org"));
+        core.set_own_presence("example.com", Some(PresenceStatus::Dnd))
+            .unwrap();
+        assert_eq!(core.account_presence("example.com"), PresenceStatus::Dnd);
+        assert_eq!(core.account_presence("other.org"), PresenceStatus::Online);
+        assert_eq!(core.own_presence("other.org"), None);
+        core.set_own_presence("example.com", None).unwrap();
+        assert_eq!(core.own_presence("example.com"), None);
     }
 
     #[test]

@@ -52,12 +52,12 @@ impl Shell {
             let mut buttons = div().flex().flex_wrap().justify_end().gap(px(6.));
             buttons = match status {
                 ConnStatus::LoggedOut => buttons.child(button("Sign in", None, false)),
-                ConnStatus::Offline => {
-                    buttons.child(button("Go online", Some(MenuAction::GoOnline), false))
+                _ if self.core.is_paused(&inst) => {
+                    buttons.child(button("Resume", Some(MenuAction::ResumeAccount), false))
                 }
                 _ => buttons
                     .child(button("Reconnect", Some(MenuAction::Reconnect), false))
-                    .child(button("Go offline", Some(MenuAction::GoOffline), false)),
+                    .child(button("Pause", Some(MenuAction::PauseAccount), false)),
             };
             if status != ConnStatus::LoggedOut {
                 buttons = buttons.child(button("Sign out", Some(MenuAction::LogOut), false));

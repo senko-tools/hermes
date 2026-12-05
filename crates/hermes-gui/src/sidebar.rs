@@ -86,15 +86,15 @@ impl ConnLook {
     }
 }
 
-/// One instance's line in the connection icon's tooltip.
-fn status_line(inst: &str, status: &ConnStatus) -> String {
+/// How an account's connection is, for its line in the connection icon's tooltip.
+fn status_line(status: &ConnStatus) -> String {
     match status {
-        ConnStatus::Connected => format!("{inst}: connected"),
-        ConnStatus::Connecting => format!("{inst}: connecting…"),
-        ConnStatus::Reconnecting { attempt } => format!("{inst}: reconnecting (try {attempt})…"),
-        ConnStatus::Failed { reason } => format!("{inst}: {reason}"),
-        ConnStatus::LoggedOut => format!("{inst}: signed out"),
-        ConnStatus::Offline => format!("{inst}: offline"),
+        ConnStatus::Connected => "connected".into(),
+        ConnStatus::Connecting => "connecting…".into(),
+        ConnStatus::Reconnecting { attempt } => format!("reconnecting (try {attempt})…"),
+        ConnStatus::Failed { reason } => reason.clone(),
+        ConnStatus::LoggedOut => "signed out".into(),
+        ConnStatus::Offline => "offline".into(),
     }
 }
 
@@ -1995,7 +1995,12 @@ impl Shell {
                 .iter()
                 .zip(&states)
                 .map(|(inst, (status, _))| {
-                    let line = status_line(inst, status);
+                    let status = if *status == ConnStatus::Offline && self.core.is_paused(inst) {
+                        "paused".to_owned()
+                    } else {
+                        status_line(status)
+                    };
+                    let line = format!("{}: {status}", self.core.account_label(inst));
                     match self.core.connected_over(inst) {
                         Some(family) => format!("{line} over {family}"),
                         None => line,
@@ -2042,7 +2047,8 @@ impl Shell {
                     if matches!(
                         status,
                         ConnStatus::Connected | ConnStatus::LoggedOut | ConnStatus::Failed { .. }
-                    ) {
+                    ) || this.core.is_paused(&inst)
+                    {
                         continue;
                     }
                     if let Err(err) = this.core.set_online(&inst, true) {

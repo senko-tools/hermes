@@ -29,6 +29,32 @@ impl Shell {
             ConnStatus::Failed { reason } => {
                 (format!("Not connected: {reason}"), Severity::Critical)
             }
+            // Paused on purpose (#100): said calmly, with the way back.
+            ConnStatus::Offline if self.core.is_paused(inst) => {
+                let resume = inst.clone();
+                return Some(
+                    Notice::new(
+                        format!("account-paused-{inst}"),
+                        Severity::Info,
+                        div().truncate().child(format!(
+                            "{} is paused. New messages come in once it is resumed.",
+                            self.core.account_label(inst)
+                        )),
+                    )
+                    .icon(icon(assets::LAN_DISCONNECT, 16., Severity::Info.color()))
+                    .button(
+                        Button::new("account-resume")
+                            .cursor_pointer()
+                            .label("Resume")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Err(err) = this.core.set_paused(&resume, false) {
+                                    this.error(format!("could not resume: {err}"), cx);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
             // Back after the notice showed: it says so in green for a moment, then goes.
             status => {
                 let mut banners = self.reconnect_banner.borrow_mut();
