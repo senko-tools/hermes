@@ -182,6 +182,26 @@ Testing on the developer's PC needs a scratch server and its own config dir; see
   are silent and the app plays its own ping.
 - **Sizes:** `assets::icon` and the shell go through `theme::px`, so icons follow the UI scale.
 - **Local data:** drafts, queued messages, notes and names given to people live sealed in the key ring file.
+- **Several accounts as one (#100, 2026-12-05):** nothing of this shows with one account.
+  - Ids: an account keeps `host[:port]` as its `InstanceId`; a further account on the same server gets
+    `username@host[:port]` (`ClientConfig::account_id_for`), so nothing was migrated. Networking uses
+    `InstanceEntry.url`; text uses `Core::account_label` ("Name · host"); message links use
+    `Core::server_address`, never the id.
+  - Colours: `InstanceEntry.colour` indexes an 8-colour palette (`accounts.rs`, tinted towards the text
+    colour); rows get a 2 px bar (`account_bar`) and, on hover, a 14 px picture of me there
+    (`account_hover_mark`, group `ACCOUNT_ROW`). Appearance › Accounts turns colours off, and the rail dot is
+    their child setting.
+  - Home: one DM list for every account, newest first by last message id (`tree::merged_dm_rows`), one
+    "New message" on the heading. The user panel there is all of me (picture stack, shared status); its
+    card lists the accounts, the right click sets the shared status.
+  - Rail: a server several accounts are in (same address and space id) is one icon with a split dot (up
+    to 4 colours, then neutral). The user panel there picks the account; `sidebar.server_account`
+    remembers it per server.
+  - Status: the shared one goes to every account without its own (`InstanceEntry.presence`); "Only for
+    this account" sets one. Pause (kept across restarts) starts the account offline; Mute stops its
+    toasts, sounds and ringing. A message two accounts see notifies once.
+  - Search from Home covers all accounts (`Key::SearchAll`, newest first, totals added up); chips move
+    a search between this server, this account and all accounts.
 
 ## Updates
 

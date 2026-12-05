@@ -14,6 +14,15 @@ How to write it:
 ## Unreleased
 
 ### New
+- Several accounts as one: sign in to as many servers as you like, and to one server more than once, and use them all side by side
+  - Home lists the direct messages of every account together, newest first, with one New message button that asks which account to use
+  - Each account has a colour: a thin line in it marks its rows, and hovering a row shows which of your accounts it belongs to
+  - A server several of your accounts are in is one icon; the user panel there switches which account you use, and the server remembers it
+  - At Home the user panel shows all of you; a click lists your accounts, a right click sets the status for all of them
+  - A status can also be set for one account only, and an account can be paused (it stays offline, even after a restart) or muted
+  - Search from Home looks through every account; chips switch between this server, this account and all accounts
+  - The message box says which account writes, and a message two of your accounts see notifies only once
+  - Settings > Account shows each account with its picture, name and status, and Appearance can turn the colours off
 - Hermes for Linux (beta): unpack Hermes-<version>-x86_64-linux.tar.gz and run ./install.sh
   - It gets a menu entry with its icon, opens hermes:// links, and can start when you sign in
   - The tray icon has Show Hermes, Mute, Deafen and Quit, and clicking a notification opens its channel
