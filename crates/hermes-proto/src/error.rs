@@ -19,6 +19,9 @@ pub enum ErrorCode {
     /// The password was right; this account also needs a code from its authenticator.
     TwoFactorRequired,
     AccountDisabled,
+    /// The password was right, but the account was deleted and waits out its grace period
+    /// (`deletes_at` is set). Signing in again with `LoginRequest::restore` brings it back.
+    AccountPendingDeletion,
     MissingPermission,
     NotFound,
     /// For example "username taken".
@@ -39,13 +42,14 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 18] = [
+    pub const ALL: [ErrorCode; 19] = [
         ErrorCode::BadRequest,
         ErrorCode::ValidationFailed,
         ErrorCode::Unauthorized,
         ErrorCode::InvalidCredentials,
         ErrorCode::TwoFactorRequired,
         ErrorCode::AccountDisabled,
+        ErrorCode::AccountPendingDeletion,
         ErrorCode::MissingPermission,
         ErrorCode::NotFound,
         ErrorCode::Conflict,
@@ -68,6 +72,7 @@ impl ErrorCode {
             | ErrorCode::InvalidCredentials
             | ErrorCode::TwoFactorRequired => 401,
             ErrorCode::AccountDisabled
+            | ErrorCode::AccountPendingDeletion
             | ErrorCode::MissingPermission
             | ErrorCode::RegistrationClosed
             | ErrorCode::Banned
@@ -90,6 +95,7 @@ impl ErrorCode {
             ErrorCode::InvalidCredentials => "INVALID_CREDENTIALS",
             ErrorCode::TwoFactorRequired => "TWO_FACTOR_REQUIRED",
             ErrorCode::AccountDisabled => "ACCOUNT_DISABLED",
+            ErrorCode::AccountPendingDeletion => "ACCOUNT_PENDING_DELETION",
             ErrorCode::MissingPermission => "MISSING_PERMISSION",
             ErrorCode::NotFound => "NOT_FOUND",
             ErrorCode::Conflict => "CONFLICT",
@@ -121,6 +127,9 @@ pub struct ApiError {
     /// Only for `VALIDATION_FAILED`: field name → what is wrong with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<BTreeMap<String, String>>,
+    /// Only for `ACCOUNT_PENDING_DELETION`: when the account goes for good (Unix milliseconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_at: Option<i64>,
 }
 
 impl ApiError {
@@ -130,6 +139,7 @@ impl ApiError {
             message: message.into(),
             retry_after_ms: None,
             fields: None,
+            deletes_at: None,
         }
     }
 

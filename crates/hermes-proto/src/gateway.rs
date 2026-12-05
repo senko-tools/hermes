@@ -212,6 +212,9 @@ pub struct InstanceInfo {
     /// What this server can do beyond protocol 2 ([`crate::compat::features`]).
     #[serde(default)]
     pub features: Vec<String>,
+    /// For how many days a deleted account can be restored by signing in; 0 = deleted at once.
+    #[serde(default)]
+    pub deletion_grace_days: u32,
 }
 
 /// The full snapshot sent after `identify` (PLAN.md section 11.3).
@@ -704,6 +707,7 @@ mod tests {
             user: CurrentUser {
                 user: user(1),
                 instance_admin: false,
+                instance_owner: false,
             },
             spaces: vec![SpaceSnapshot {
                 space: Space {
@@ -734,6 +738,7 @@ mod tests {
                 name: "Hermes".into(),
                 limits: InstanceLimits::default(),
                 features: Vec::new(),
+                deletion_grace_days: 0,
             },
         };
         let value = round_trip(&ServerMessage::control(ServerEvent::Ready(Box::new(ready))));

@@ -67,6 +67,10 @@ pub struct InstanceResponse {
     /// send none.
     #[serde(default)]
     pub features: Vec<String>,
+    /// For how many days a deleted account can be restored by signing in; 0 = deleted at once
+    /// (also what older servers mean).
+    #[serde(default)]
+    pub deletion_grace_days: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +125,9 @@ pub struct LoginRequest {
     /// The code from an authenticator, on accounts that have two-factor login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp: Option<String>,
+    /// Restores an account waiting to be deleted (`ACCOUNT_PENDING_DELETION`) and signs in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restore: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +214,10 @@ pub struct AdminLogEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminSettings {
     pub registration_mode: RegistrationMode,
+    /// Read only (`[accounts]` in the server's config): whether an account an instance owner
+    /// deletes loses its messages too. Ignored in a `PATCH`.
+    #[serde(default)]
+    pub delete_messages_on_removal: bool,
 }
 
 /// Response of register and login. `token` is sent as `Authorization: Bearer <token>`.
@@ -427,6 +438,21 @@ pub struct AdminUser {
     pub user: User,
     pub disabled: bool,
     pub instance_admin: bool,
+    /// Made only with the server's command line; nobody can disable, demote or delete an owner
+    /// through the API.
+    #[serde(default)]
+    pub instance_owner: bool,
+    /// When a deleted account goes for good, while it can still be restored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_at: Option<i64>,
+}
+
+/// The query of `DELETE /admin/users/{id}` (instance owners only).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminDeleteUserRequest {
+    /// Skip the grace period (`InstanceResponse::deletion_grace_days`).
+    #[serde(default)]
+    pub now: bool,
 }
 
 /// `PATCH /admin/users/{id}`.
@@ -854,6 +880,7 @@ mod tests {
                     banner: None,
                 },
                 instance_admin: true,
+                instance_owner: false,
             },
         };
         let value = serde_json::to_value(&res).unwrap();

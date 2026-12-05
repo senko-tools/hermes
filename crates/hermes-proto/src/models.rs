@@ -78,6 +78,9 @@ pub struct CurrentUser {
     #[serde(flatten)]
     pub user: User,
     pub instance_admin: bool,
+    /// Owners are admins too ([`CurrentUser::instance_admin`] is set) and may delete accounts.
+    #[serde(default)]
+    pub instance_owner: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -648,6 +651,7 @@ pub(crate) mod tests {
         let cu = CurrentUser {
             user: user(1),
             instance_admin: true,
+            instance_owner: false,
         };
         let value = serde_json::to_value(&cu).unwrap();
         assert_eq!(value["id"], "1");

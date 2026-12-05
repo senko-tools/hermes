@@ -28,8 +28,21 @@ pub mod features {
     /// `GET /search` finds parts of words and sorts by relevance (`sort`, `offset`).
     pub const SEARCH_RANK: &str = "search_rank";
 
+    /// A deleted account waits out a grace period and can be restored by signing in
+    /// (`ACCOUNT_PENDING_DELETION`, `LoginRequest::restore`).
+    pub const ACCOUNT_RESTORE: &str = "account_restore";
+
+    /// Instance owners (`AdminUser::instance_owner`) and `DELETE /admin/users/{id}`.
+    pub const INSTANCE_OWNER: &str = "instance_owner";
+
     /// Everything this build's server can do that older servers can't.
-    pub const ALL: &[&str] = &[SEARCH_FILTERS, BIO, SEARCH_RANK];
+    pub const ALL: &[&str] = &[
+        SEARCH_FILTERS,
+        BIO,
+        SEARCH_RANK,
+        ACCOUNT_RESTORE,
+        INSTANCE_OWNER,
+    ];
 }
 
 /// Whether a server's `features` list has `name`.
