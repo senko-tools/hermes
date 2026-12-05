@@ -81,6 +81,8 @@ pub const PULSE: &str = "pulse";
 pub const EYE: &str = "eye-outline";
 pub const BOOKMARK: &str = "bookmark-outline";
 pub const CALENDAR: &str = "calendar";
+/// Up and down: the user panel in a server several of my accounts are in (#100).
+pub const SWITCH: &str = "unfold-more-horizontal";
 
 const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Regular.ttf"),

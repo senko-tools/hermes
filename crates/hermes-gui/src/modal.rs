@@ -139,6 +139,8 @@ pub enum PopupKey {
     Network,
     /// The menu of a part of my own profile card.
     ProfilePart(crate::user_menu::ProfilePart),
+    /// The card of my accounts (#100).
+    Accounts,
 }
 
 /// The dimmed backdrop with `card` in the middle. `id` names the dialog. The backdrop darkens
@@ -396,6 +398,7 @@ impl Shell {
         out.extend(self.render_space_info(cx));
         out.extend(self.render_confirm(cx));
         out.extend(self.render_sign_out(cx));
+        out.extend(self.render_accounts_card(cx));
         out
     }
 

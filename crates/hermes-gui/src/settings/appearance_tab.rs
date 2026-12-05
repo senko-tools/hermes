@@ -265,6 +265,29 @@ impl Shell {
                 ),
             ],
         );
+        // Several accounts (#100): how each one's colour shows.
+        let accounts_group = group(
+            "Accounts",
+            vec![
+                flag!(
+                    self,
+                    cx,
+                    "Account colours",
+                    "With several accounts, a thin line in each account's colour marks its rows.",
+                    general.account_colours
+                ),
+                self.child_flag(
+                    config.general.account_colours,
+                    "Account colours",
+                    "Account dot on server icons",
+                    "A small dot on each server says which account it is for.",
+                    config.general.account_dot,
+                    "general.account_dot",
+                    |c: &mut ClientConfig, on: bool| c.general.account_dot = on,
+                    cx,
+                ),
+            ],
+        );
         page_body(
             "Appearance",
             None,
@@ -272,6 +295,7 @@ impl Shell {
                 theme_group,
                 text_group,
                 layout_group,
+                accounts_group,
                 self.motion_group(page, cx),
             ],
         )

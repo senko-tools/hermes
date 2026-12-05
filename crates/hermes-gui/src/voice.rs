@@ -287,8 +287,13 @@ impl Shell {
         if self.core.voice_channel() == Some((inst.clone(), channel)) {
             return;
         }
-        // Do not disturb means no ringing; the call still shows in the channel.
-        if self.core.presence() == hermes_client_core::proto::models::PresenceStatus::Dnd {
+        // Do not disturb means no ringing (the account's own status counts, #100); the call
+        // still shows in the channel.
+        // A muted account does not ring either.
+        if self.core.account_presence(&inst)
+            == hermes_client_core::proto::models::PresenceStatus::Dnd
+            || self.core.is_account_muted(&inst)
+        {
             return;
         }
         self.call = Some(Call {

@@ -10,8 +10,10 @@ impl Shell {
         use crate::menu_entries::{Action as MenuAction, Target};
         use hermes_client_core::gateway::ConnStatus;
         let mut rows: Vec<AnyElement> = Vec::new();
+        let several = self.several_accounts();
         for inst in self.core.instance_ids() {
             let status = self.core.status(&inst);
+            let paused = self.core.is_paused(&inst);
             let username = self
                 .config
                 .instances
@@ -19,15 +21,26 @@ impl Shell {
                 .find(|e| e.id == inst)
                 .map(|e| e.username.clone())
                 .unwrap_or_default();
-            let hint = match &status {
-                ConnStatus::Connected => format!("Signed in as @{username}"),
+            let state = match &status {
+                _ if paused => "Paused".to_owned(),
+                ConnStatus::Connected => match self.core.own_presence(&inst) {
+                    Some(own) => format!("{} (its own status)", presence_word(own)),
+                    None => presence_word(self.core.presence()).to_owned(),
+                },
                 ConnStatus::Connecting | ConnStatus::Reconnecting { .. } => {
                     "Connecting…".to_owned()
                 }
                 ConnStatus::Offline => "Offline".to_owned(),
                 ConnStatus::LoggedOut => "Signed out".to_owned(),
-                _ => "Not connected".to_owned(),
+                ConnStatus::Failed { reason } => format!("Not connected: {reason}"),
             };
+            let mut hint = format!(
+                "@{username} · {} · {state}",
+                self.core.server_address(&inst)
+            );
+            if self.core.is_account_muted(&inst) {
+                hint.push_str(" · notifications muted");
+            }
             let button = |label: &'static str, action: Option<MenuAction>, danger: bool| {
                 let inst = inst.clone();
                 crate::ui::button(
@@ -55,15 +68,16 @@ impl Shell {
                 _ if self.core.is_paused(&inst) => {
                     buttons.child(button("Resume", Some(MenuAction::ResumeAccount), false))
                 }
-                _ => buttons
-                    .child(button("Reconnect", Some(MenuAction::Reconnect), false))
-                    .child(button("Pause", Some(MenuAction::PauseAccount), false)),
+                _ => buttons.child(button("Pause", Some(MenuAction::PauseAccount), false)),
             };
             if status != ConnStatus::LoggedOut {
                 buttons = buttons.child(button("Sign out", Some(MenuAction::LogOut), false));
             }
             buttons = buttons.child(button("Remove", Some(MenuAction::RemoveInstance), true));
-            rows.push(setting_fit(&inst, &hint, buttons));
+            if status != ConnStatus::LoggedOut {
+                buttons = buttons.child(self.account_more_button(&inst, cx));
+            }
+            rows.push(self.account_row(&inst, &status, &hint, several, buttons));
         }
         if rows.is_empty() {
             rows.push(
@@ -94,6 +108,165 @@ impl Shell {
         )
     }
 
+    /// One account on this computer (#100): its colour, my picture and status there, my name,
+    /// and what it is (`hint`); its buttons on the right.
+    fn account_row(
+        &self,
+        inst: &InstanceId,
+        status: &hermes_client_core::gateway::ConnStatus,
+        hint: &str,
+        several: bool,
+        buttons: gpui_kit::Div,
+    ) -> AnyElement {
+        use hermes_client_core::gateway::ConnStatus;
+        let me = self.me_on(inst);
+        let shown = match status {
+            ConnStatus::Connected => {
+                crate::shell::presence_status(self.core.account_presence(inst))
+            }
+            _ => hermes_client_core::proto::models::Status::Offline,
+        };
+        let name = self.core.account_name(inst);
+        div()
+            .relative()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.))
+            .py(px(10.))
+            .when(several, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .w(px(4.))
+                        .h(px(32.))
+                        .rounded(px(2.))
+                        .bg(self.account_colour_always(inst)),
+                )
+            })
+            .child(self.avatar_with_status_on(inst, me.as_ref(), 32., shown, theme::sidebar()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(160.))
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(theme::body_size())
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(theme::secondary_size())
+                            .text_color(theme::text_tertiary())
+                            .child(hint.to_owned()),
+                    ),
+            )
+            .child(buttons)
+            .into_any_element()
+    }
+
+    /// The account's `⋯`: its colour, muting it, a status of its own, reconnecting.
+    fn account_more_button(&self, inst: &InstanceId, cx: &mut Context<Self>) -> AnyElement {
+        let inst = inst.clone();
+        let button = crate::ui::tip_button(
+            self,
+            SharedString::from(format!("account-more-{inst}")),
+            crate::assets::DRAG,
+            "More",
+            cx,
+        )
+        .child(self.popup_trigger())
+        .on_click(
+            cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                let lines = this.account_more_lines(&inst);
+                let trigger = this.popup_from(event.position()).trigger;
+                this.open_lines(
+                    crate::modal::PopupKey::Menu(crate::menu_entries::Target::Instance(
+                        inst.clone(),
+                    )),
+                    lines,
+                    event.position(),
+                    trigger,
+                    window,
+                    cx,
+                );
+            }),
+        );
+        self.hug_target(button.into_any_element())
+    }
+
+    fn account_more_lines(&self, inst: &InstanceId) -> Vec<crate::menu::Line> {
+        use crate::menu::Line;
+        use std::rc::Rc;
+        let current = self.config.account_colour(inst).unwrap_or(0);
+        let colours = (0..hermes_client_core::config::ACCOUNT_COLOURS)
+            .map(|n| {
+                let inst = inst.clone();
+                Line::Item {
+                    label: crate::accounts::palette_name(n).into(),
+                    checked: n == current,
+                    danger: false,
+                    dot: Some(crate::accounts::palette(n)),
+                    run: Rc::new(move |this, _, cx| {
+                        if let Err(err) = this.core.set_account_colour(&inst, n) {
+                            this.error(err.to_string(), cx);
+                        }
+                        this.apply_config(cx);
+                        cx.notify();
+                    }),
+                }
+            })
+            .collect();
+        let muted = self.core.is_account_muted(inst);
+        let mute_inst = inst.clone();
+        let reconnect_inst = inst.clone();
+        let mut lines = vec![
+            Line::Submenu {
+                label: "Colour".into(),
+                lines: colours,
+            },
+            Line::Submenu {
+                label: "Status for this account".into(),
+                lines: crate::user_menu::own_presence_lines(inst, self.core.own_presence(inst)),
+            },
+            Line::Item {
+                label: "Mute notifications".into(),
+                checked: muted,
+                danger: false,
+                dot: None,
+                run: Rc::new(move |this, window, cx| {
+                    let action = if muted {
+                        crate::menu_entries::Action::UnmuteAccount
+                    } else {
+                        crate::menu_entries::Action::MuteAccount
+                    };
+                    let target = crate::menu_entries::Target::Instance(mute_inst.clone());
+                    this.run_action(target, action, window, cx);
+                }),
+            },
+        ];
+        if !self.core.is_paused(inst) {
+            lines.push(Line::Separator);
+            lines.push(Line::Item {
+                label: "Reconnect".into(),
+                checked: false,
+                danger: false,
+                dot: None,
+                run: Rc::new(move |this, window, cx| {
+                    let target = crate::menu_entries::Target::Instance(reconnect_inst.clone());
+                    this.run_action(target, crate::menu_entries::Action::Reconnect, window, cx);
+                }),
+            });
+        }
+        lines
+    }
+
     pub(super) fn tab_account(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         let instances = self.core.instance_ids();
         if instances.is_empty() {
@@ -116,8 +289,14 @@ impl Shell {
                         .instances
                         .iter()
                         .find(|e| &e.id == inst)
-                        .map(|e| SharedString::from(format!("@{}", e.username)));
-                    (SharedString::from(inst.to_string()), username)
+                        .map(|e| {
+                            SharedString::from(format!(
+                                "@{} · {}",
+                                e.username,
+                                self.core.server_address(inst)
+                            ))
+                        });
+                    (SharedString::from(self.core.account_name(inst)), username)
                 })
                 .collect();
             let chosen = instances.iter().position(|i| Some(i) == selected.as_ref());
@@ -405,4 +584,15 @@ fn device_title(s: &SessionInfo) -> String {
         .clone()
         .or_else(|| s.device.hostname.clone())
         .unwrap_or_else(|| s.device_name.clone())
+}
+
+/// A status in words.
+fn presence_word(presence: hermes_client_core::proto::models::PresenceStatus) -> &'static str {
+    use hermes_client_core::proto::models::PresenceStatus as P;
+    match presence {
+        P::Online => "Online",
+        P::Idle => "Idle",
+        P::Dnd => "Do not disturb",
+        P::Invisible => "Invisible",
+    }
 }

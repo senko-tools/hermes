@@ -100,6 +100,8 @@ fn status_line(status: &ConnStatus) -> String {
 
 /// The hover groups of channel and category rows.
 const CHANNEL_ROW: &str = "channel-row";
+/// The hover group of rows that show their account on hover (#100).
+pub const ACCOUNT_ROW: &str = "account-row";
 const CATEGORY_ROW: &str = "category-row";
 
 /// A row without a hover look: the caller gives it one (gpui allows one per element).
@@ -645,24 +647,76 @@ fn initials(name: &str) -> String {
     name.chars().take(2).collect()
 }
 
+/// A server on the rail. Several of my accounts in the same server share one icon (#100).
+struct RailSpace {
+    /// The account it opens with: the one used there last.
+    inst: InstanceId,
+    /// Every account of mine in it, in config order; the first names its place on the rail.
+    accounts: Vec<InstanceId>,
+    id: Id,
+    name: String,
+    /// Unread over all of them.
+    badge: Badge,
+}
+
+impl RailSpace {
+    /// Its key in `sidebar.server_order`.
+    fn key(&self) -> String {
+        format!("{}/{}", self.accounts[0], self.id)
+    }
+}
+
 impl Shell {
-    /// Every space of every instance, in config order: `(instance, space, name, badge)`.
-    fn rail_spaces(&self) -> Vec<(InstanceId, Id, String, Badge)> {
-        let store = self.core.store();
-        let mut spaces = Vec::new();
-        for inst in self.core.instance_ids() {
-            let Some(s) = store.instance(&inst) else {
-                continue;
-            };
-            for (id, state) in &s.spaces {
-                let mut badge = Badge::default();
-                for c in view::channel_tree(s, *id) {
-                    badge.add(Badge {
-                        unread: c.unread,
-                        mentions: c.mentions,
+    /// Every server of every account, in the rail's order; one per server however many of my
+    /// accounts are in it.
+    fn rail_spaces(&self) -> Vec<RailSpace> {
+        let found: Vec<(InstanceId, Id, String, Badge)> = {
+            let store = self.core.store();
+            let mut found = Vec::new();
+            for inst in self.core.instance_ids() {
+                let Some(s) = store.instance(&inst) else {
+                    continue;
+                };
+                for (id, state) in &s.spaces {
+                    let mut badge = Badge::default();
+                    for c in view::channel_tree(s, *id) {
+                        badge.add(Badge {
+                            unread: c.unread,
+                            mentions: c.mentions,
+                        });
+                    }
+                    found.push((inst.clone(), *id, state.space.name.clone(), badge));
+                }
+            }
+            found
+        };
+        // One per server and id: ids are the server's own, so the same id there is the same
+        // server whichever account sees it.
+        let mut spaces: Vec<RailSpace> = Vec::new();
+        let mut at: std::collections::HashMap<(String, Id), usize> =
+            std::collections::HashMap::new();
+        for (inst, id, name, badge) in found {
+            let key = (self.core.server_address(&inst), id);
+            match at.get(&key) {
+                Some(&n) => {
+                    spaces[n].accounts.push(inst);
+                    spaces[n].badge.add(badge);
+                }
+                None => {
+                    at.insert(key, spaces.len());
+                    spaces.push(RailSpace {
+                        inst: inst.clone(),
+                        accounts: vec![inst],
+                        id,
+                        name,
+                        badge,
                     });
                 }
-                spaces.push((inst.clone(), *id, state.space.name.clone(), badge));
+            }
+        }
+        for space in &mut spaces {
+            if space.accounts.len() > 1 {
+                space.inst = self.account_for_space(&space.accounts[0], space.id);
             }
         }
         // Those without a place of their own keep the server's order, after the others.
@@ -674,21 +728,29 @@ impl Shell {
             .enumerate()
             .map(|(place, key)| (key.as_str(), place))
             .collect();
-        spaces.sort_by_cached_key(|(inst, id, ..)| {
-            let key = format!("{inst}/{id}");
-            order.get(key.as_str()).copied().unwrap_or(usize::MAX)
+        spaces.sort_by_cached_key(|space| {
+            space
+                .accounts
+                .iter()
+                .filter_map(|inst| order.get(format!("{inst}/{}", space.id).as_str()).copied())
+                .min()
+                .unwrap_or(usize::MAX)
         });
         spaces
     }
 
     /// Moves a server one place up or down the rail. The order is this device's own.
     pub fn move_server(&mut self, inst: &InstanceId, space: Id, up: bool, cx: &mut Context<Self>) {
-        let mut keys: Vec<String> = self
-            .rail_spaces()
-            .into_iter()
-            .map(|(inst, id, ..)| format!("{inst}/{id}"))
-            .collect();
-        let key = format!("{inst}/{space}");
+        let spaces = self.rail_spaces();
+        let Some(moved) = spaces
+            .iter()
+            .find(|s| s.id == space && s.accounts.contains(inst))
+            .map(RailSpace::key)
+        else {
+            return;
+        };
+        let mut keys: Vec<String> = spaces.iter().map(RailSpace::key).collect();
+        let key = moved;
         let Some(at) = keys.iter().position(|k| *k == key) else {
             return;
         };
@@ -697,6 +759,11 @@ impl Shell {
             keys.swap(at, other);
             self.set_config(|c| c.sidebar.server_order = keys, cx);
         }
+    }
+
+    /// Whether `space` is the selected server, with whichever of my accounts in it.
+    fn space_selected(&self, space: &RailSpace) -> bool {
+        matches!(&self.selected, Selected::Space(inst, id) if *id == space.id && space.accounts.contains(inst))
     }
 
     /// What the Friends icon's badge shows: mentions in DMs, and a dot for anything else unread.
@@ -781,7 +848,7 @@ impl Shell {
         } else {
             rail_spaces
                 .iter()
-                .position(|(inst, id, ..)| self.selected == Selected::Space(inst.clone(), *id))
+                .position(|space| self.space_selected(space))
                 .map(|n| (n + 1) as f32)
         };
         if let Some(slot) = slot {
@@ -792,10 +859,25 @@ impl Shell {
 
         let spaces: Vec<AnyElement> = rail_spaces
             .into_iter()
-            .map(|(inst, id, name, badge)| {
-                let selected = self.selected == Selected::Space(inst.clone(), id);
+            .map(|space| {
+                let selected = self.space_selected(&space);
+                let RailSpace {
+                    inst,
+                    accounts,
+                    id,
+                    name,
+                    badge,
+                } = space;
+                // The account in use in the server I have open there, else the one used last.
+                let inst = match &self.selected {
+                    Selected::Space(current, sid) if *sid == id && accounts.contains(current) => {
+                        current.clone()
+                    }
+                    _ => inst,
+                };
                 let target = Target::Space(inst.clone(), id);
-                let inst_key = inst.clone();
+                // Keyed by the first account, so switching accounts there replays nothing.
+                let inst_key = accounts[0].clone();
                 let (picture, marker) = self.space_picture(&inst, id);
                 let voice = self
                     .core
@@ -804,7 +886,20 @@ impl Shell {
                     .map(|s| view::voice_in_space(s, id))
                     .unwrap_or_default();
                 let previewed = self.previewing(&inst, id).is_some();
-                let element = rail_icon(format!("rail-space-{inst}-{id}"))
+                let tip = match accounts.len() {
+                    1 if self.several_accounts() => format!(
+                        "{}\n{}",
+                        rail_tooltip(&name, voice.count),
+                        self.core.account_label(&inst)
+                    ),
+                    1 => rail_tooltip(&name, voice.count),
+                    n => format!(
+                        "{}\nAs {} ({n} of your accounts are here)",
+                        rail_tooltip(&name, voice.count),
+                        self.core.account_name(&inst)
+                    ),
+                };
+                let element = rail_icon(format!("rail-space-{inst_key}-{id}"))
                     .relative()
                     .children(marker)
                     .text_color(if selected {
@@ -814,7 +909,7 @@ impl Shell {
                     })
                     .when(picture.is_none(), |d| d.child(initials(&name)))
                     .tooltip({
-                        let name = SharedString::from(rail_tooltip(&name, voice.count));
+                        let name = SharedString::from(tip);
                         move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(name.clone())
                                 .build(window, cx)
@@ -854,6 +949,11 @@ impl Shell {
                             selected,
                         )))
                     })
+                    // Which account(s) it is for (#100).
+                    .children(
+                        self.account_dot(&accounts, 12., theme::sidebar())
+                            .map(|dot| div().absolute().bottom_0().left(px(-2.)).child(dot)),
+                    )
                     // Viewed as someone else (#96).
                     .when(previewed, |d| {
                         d.child(
@@ -1105,30 +1205,88 @@ impl Shell {
             ];
         }
         let mut rows = self.instance_notices(cx);
-        rows.push(section_heading("DIRECT MESSAGES"));
+        let many = instances.len() > 1;
         let selected = self.open_page_channel();
         let tree_rows: Vec<Row> = {
             let store = self.core.store();
             let core = &self.core;
+            let speaking = |i: &str, u| core.is_speaking(i, u);
             let mut out = Vec::new();
-            for inst in &instances {
-                if let Some(s) = store.instance(inst) {
-                    let here = selected
-                        .as_ref()
-                        .filter(|(i, _)| i == inst)
-                        .map(|(_, c)| *c);
-                    tree::dm_rows(s, inst, here, &|i, u| core.is_speaking(i, u), &mut out);
+            if many {
+                // Several accounts: one list, newest first (#100).
+                let accounts: Vec<(&InstanceId, _)> = instances
+                    .iter()
+                    .filter_map(|inst| store.instance(inst).map(|s| (inst, s)))
+                    .collect();
+                tree::merged_dm_rows(&accounts, selected.as_ref(), &speaking, &mut out);
+            } else {
+                for inst in &instances {
+                    if let Some(s) = store.instance(inst) {
+                        let here = selected
+                            .as_ref()
+                            .filter(|(i, _)| i == inst)
+                            .map(|(_, c)| *c);
+                        tree::dm_rows(s, inst, here, &speaking, &mut out);
+                    }
                 }
             }
             out
         };
-        let many = instances.len() > 1;
+        rows.push(if many {
+            self.dm_heading_with_new(cx)
+        } else {
+            section_heading("DIRECT MESSAGES")
+        });
         rows.extend(
             tree_rows
                 .into_iter()
                 .map(|r| self.render_tree_row(r, many, cx)),
         );
         rows
+    }
+
+    /// "DIRECT MESSAGES" with a plus that starts a new one, on whichever account (#100).
+    fn dm_heading_with_new(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .pl(px(8.))
+            .pr(px(4.))
+            .py(px(2.))
+            .text_size(theme::caption_size())
+            .text_color(theme::text_tertiary())
+            .child(div().flex_1().child("DIRECT MESSAGES"))
+            .child(
+                crate::ui::tip_button(self, "dm-new", assets::PLUS, "New message", cx).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        let inst = this.default_account();
+                        if let Some(inst) = inst {
+                            this.open_new_dm(inst, window, cx);
+                        }
+                    }),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// The account something new starts on when nothing says which: the one of the open chat
+    /// or server, else the first one connected.
+    pub fn default_account(&self) -> Option<InstanceId> {
+        let here = match (&self.page, &self.selected) {
+            (Page::Chat(inst, _) | Page::Voice(inst, _), _) | (_, Selected::Space(inst, _)) => {
+                Some(inst.clone())
+            }
+            _ => None,
+        };
+        let ids = self.core.instance_ids();
+        here.filter(|i| ids.contains(i))
+            .or_else(|| {
+                ids.iter()
+                    .find(|i| self.core.status(i) == ConnStatus::Connected)
+                    .cloned()
+            })
+            .or_else(|| ids.first().cloned())
     }
 
     fn open_page_channel(&self) -> Option<(InstanceId, Id)> {
@@ -1420,8 +1578,15 @@ impl Shell {
                 let avatar = self.dm_avatar(&inst, peer);
                 let (open_inst, accept_inst) = (inst.clone(), inst);
                 let element = crate::ui::list_row(self, format!("request-{id}"), selected, 44., cx)
+                    .group(ACCOUNT_ROW)
+                    .children(self.account_bar(&open_inst))
                     .child(avatar)
                     .child(div().flex_1().min_w_0().truncate().child(name))
+                    .children(self.account_hover_mark(
+                        &open_inst,
+                        ACCOUNT_ROW,
+                        format!("request-account-{open_inst}-{id}"),
+                    ))
                     .child(
                         crate::ui::tip_button(
                             self,
@@ -1471,27 +1636,35 @@ impl Shell {
                     })
                 }) && !selected
                     && !(badge.unread || badge.mentions > 0);
-                let element = crate::ui::list_row(self, format!("dm-{id}"), selected, 44., cx)
-                    .when(badge.unread || badge.mentions > 0, |d| {
-                        d.text_color(theme::text())
-                    })
-                    .when(offline, |d| d.text_color(theme::text_tertiary()))
-                    .child(div().when(offline, |d| d.opacity(0.45)).child(avatar))
-                    .child(div().flex_1().min_w_0().truncate().child(name))
-                    // They are writing something: dots beside their name.
-                    .when(typing, |d| {
-                        d.child(crate::channel::typing_dots(
-                            SharedString::from(format!("dm-typing-{id}")),
-                            theme::text_secondary(),
+                let element =
+                    crate::ui::list_row(self, format!("dm-{inst}-{id}"), selected, 44., cx)
+                        .group(ACCOUNT_ROW)
+                        .children(self.account_bar(&inst))
+                        .when(badge.unread || badge.mentions > 0, |d| {
+                            d.text_color(theme::text())
+                        })
+                        .when(offline, |d| d.text_color(theme::text_tertiary()))
+                        .child(div().when(offline, |d| d.opacity(0.45)).child(avatar))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        // They are writing something: dots beside their name.
+                        .when(typing, |d| {
+                            d.child(crate::channel::typing_dots(
+                                SharedString::from(format!("dm-typing-{id}")),
+                                theme::text_secondary(),
+                            ))
+                        })
+                        .when(connected, |d| {
+                            d.child(icon(assets::PHONE, 16., theme::speaking()))
+                        })
+                        .children(self.account_hover_mark(
+                            &inst,
+                            ACCOUNT_ROW,
+                            format!("dm-account-{inst}-{id}"),
                         ))
-                    })
-                    .when(connected, |d| {
-                        d.child(icon(assets::PHONE, 16., theme::speaking()))
-                    })
-                    .children(self.badge(&format!("dm-{id}"), badge))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select(inst.clone(), id, window, cx);
-                    }));
+                        .children(self.badge(&format!("dm-{id}"), badge))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select(inst.clone(), id, window, cx);
+                        }));
                 self.with_menu(element, target, cx).into_any_element()
             }
         }
@@ -1869,32 +2042,37 @@ impl Shell {
 
     /// My name at the bottom: the status menu, the settings and the voice buttons.
     fn render_me(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let inst = match &self.selected {
-            Selected::Space(inst, _) => Some(inst.clone()),
-            Selected::Home => self.core.instance_ids().first().cloned(),
+        let me = if self.selected == Selected::Home && self.several_accounts() {
+            self.render_me_all(cx)
+        } else {
+            self.render_me_one(cx)
         };
-        let (name, handle, avatar) = {
-            let store = self.core.store();
-            let me = inst
-                .as_ref()
-                .and_then(|i| store.instance(i))
-                .and_then(|s| s.me.as_ref().map(|m| m.user.clone()));
-            let name = me
-                .as_ref()
-                .map_or_else(|| "Not signed in".to_owned(), |u| u.name().to_owned());
-            let handle = me.as_ref().map(User::handle);
-            let presence = crate::shell::presence_status(self.core.presence());
-            let avatar = self.avatar_with_status_on(
-                inst.as_deref().unwrap_or(""),
-                me.as_ref(),
-                theme::AVATAR_SMALL,
-                presence,
-                theme::footer(),
-            );
-            (name, handle, avatar)
-        };
-        let target = Target::Me(inst);
-        let open = target.clone();
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(2.))
+            .h(px(theme::FOOTER_HEIGHT))
+            .px(px(8.))
+            .relative()
+            .bg(theme::footer())
+            .border_t_1()
+            .border_color(theme::border())
+            .text_size(theme::body_size())
+            .child(self.popup_bar())
+            .child(me)
+            .child(self.render_connection_icon(cx))
+            .children(self.render_me_buttons(cx))
+    }
+
+    /// The user panel at Home with several accounts: all of me as one (#100). A small stack of
+    /// my pictures, the shared status; a click lists the accounts, the right click sets the
+    /// status for all of them.
+    fn render_me_all(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ids = self.core.instance_ids();
+        let presence = self.core.presence();
+        let status = crate::shell::presence_status(presence);
+        let subtitle = format!("{} accounts · {}", ids.len(), presence_label(presence));
         let me = div()
             .id("me")
             .flex()
@@ -1907,6 +2085,91 @@ impl Shell {
             .rounded(theme::radius_small())
             .cursor_pointer()
             .hover(|d| d.bg(theme::hover()))
+            .child(self.avatar_stack(&ids, 22., theme::footer()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child("You"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .min_w_0()
+                            .text_size(theme::caption_size())
+                            .text_color(theme::text_tertiary())
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .size(px(7.))
+                                    .rounded(px(3.5))
+                                    .bg(theme::status(status)),
+                            )
+                            .child(div().truncate().child(subtitle)),
+                    ),
+            )
+            .child(self.popup_trigger())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_accounts_card(crate::accounts::CardFor::All, window, cx);
+            }));
+        self.with_menu(me, Target::AllMe, cx).into_any_element()
+    }
+
+    /// The user panel with one account: the open server's, else the only one. In a server
+    /// several of my accounts are in, a click picks which of them to use there (#100).
+    fn render_me_one(&self, cx: &mut Context<Self>) -> AnyElement {
+        let inst = match &self.selected {
+            Selected::Space(inst, _) => Some(inst.clone()),
+            Selected::Home => self.default_account(),
+        };
+        let shared_space = match &self.selected {
+            Selected::Space(inst, space) if self.accounts_in_space(inst, *space).len() > 1 => {
+                Some(*space)
+            }
+            _ => None,
+        };
+        let (name, handle, avatar) = {
+            let me = inst.as_ref().and_then(|i| self.me_on(i));
+            let name = me
+                .as_ref()
+                .map_or_else(|| "Not signed in".to_owned(), |u| u.name().to_owned());
+            let handle = me.as_ref().map(User::handle);
+            let presence = crate::shell::presence_status(
+                inst.as_ref()
+                    .map_or(self.core.presence(), |i| self.core.account_presence(i)),
+            );
+            let avatar = self.avatar_with_status_on(
+                inst.as_deref().unwrap_or(""),
+                me.as_ref(),
+                theme::AVATAR_SMALL,
+                presence,
+                theme::footer(),
+            );
+            (name, handle, avatar)
+        };
+        let target = Target::Me(inst.clone());
+        let open = target.clone();
+        let me = div()
+            .id("me")
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.))
+            .h(px(40.))
+            .px(px(4.))
+            .rounded(theme::radius_small())
+            .cursor_pointer()
+            .hover(|d| d.bg(theme::hover()))
+            .children(
+                inst.as_ref()
+                    .filter(|_| shared_space.is_some())
+                    .and_then(|i| self.account_bar(i)),
+            )
             .child(avatar)
             .child(
                 div()
@@ -1923,11 +2186,23 @@ impl Shell {
                             .child(handle)
                     })),
             )
+            .when(shared_space.is_some(), |d| {
+                d.child(icon(assets::SWITCH, 16., theme::text_tertiary()))
+            })
             .child(self.popup_trigger())
             // A left click shows my profile card, as on anyone else (#16); signed out, it signs
-            // in (or adds an account). The right click keeps the menu.
+            // in (or adds an account); in a server several accounts are in, it picks one. The
+            // right click keeps the menu.
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                    if let Some(space) = shared_space {
+                        this.open_accounts_card(
+                            crate::accounts::CardFor::Server(space),
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
                     if let Some(card) = this.my_profile_target(&open) {
                         this.open_profile(&card, event.position(), cx);
                         return;
@@ -1946,23 +2221,7 @@ impl Shell {
                     }
                 }),
             );
-        let me = self.with_menu(me, target, cx);
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(2.))
-            .h(px(theme::FOOTER_HEIGHT))
-            .px(px(8.))
-            .relative()
-            .bg(theme::footer())
-            .border_t_1()
-            .border_color(theme::border())
-            .text_size(theme::body_size())
-            .child(self.popup_bar())
-            .child(me)
-            .child(self.render_connection_icon(cx))
-            .children(self.render_me_buttons(cx))
+        self.with_menu(me, target, cx).into_any_element()
     }
 
     /// My profile card's target for the user panel's `target`: on the open server, else
@@ -2057,6 +2316,17 @@ impl Shell {
                 }
                 cx.notify();
             }))
+    }
+}
+
+/// A status in words.
+fn presence_label(presence: hermes_client_core::proto::models::PresenceStatus) -> &'static str {
+    use hermes_client_core::proto::models::PresenceStatus as P;
+    match presence {
+        P::Online => "Online",
+        P::Idle => "Idle",
+        P::Dnd => "Do not disturb",
+        P::Invisible => "Invisible",
     }
 }
 

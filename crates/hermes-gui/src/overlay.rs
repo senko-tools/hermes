@@ -22,6 +22,7 @@ pub enum Overlay {
     Network,
     Unencrypted,
     SignOut,
+    Accounts,
     Menu,
     CommandBar,
     Confirm,
@@ -34,7 +35,7 @@ pub enum Overlay {
 
 impl Overlay {
     /// Every overlay, in the order Escape closes them: what sits on top first.
-    pub const ESCAPE_ORDER: [Overlay; 19] = [
+    pub const ESCAPE_ORDER: [Overlay; 20] = [
         Overlay::KeysDialog,
         Overlay::Crop,
         Overlay::MediaFull,
@@ -46,6 +47,7 @@ impl Overlay {
         Overlay::Network,
         Overlay::Unencrypted,
         Overlay::SignOut,
+        Overlay::Accounts,
         Overlay::Menu,
         Overlay::CommandBar,
         Overlay::Confirm,
@@ -79,6 +81,7 @@ impl Shell {
             Overlay::Network => self.network_open.is_some() && !gone("network-in"),
             Overlay::Unencrypted => self.unencrypted_popup.is_some(),
             Overlay::SignOut => self.sign_out.is_some() && !gone(crate::sign_out::POPUP),
+            Overlay::Accounts => self.accounts_card.is_some() && !gone(crate::accounts::POPUP),
             Overlay::Menu => self.menu.is_some() && !gone("menu"),
             Overlay::CommandBar => self.command_bar.is_some() && !gone("command-bar"),
             Overlay::Confirm => self.confirm.is_some() && !gone("confirm"),
@@ -121,6 +124,9 @@ impl Shell {
             Overlay::Unencrypted => self.unencrypted_popup = None,
             Overlay::SignOut => {
                 self.close_later(crate::sign_out::POPUP, |s| s.sign_out = None, cx);
+            }
+            Overlay::Accounts => {
+                self.close_later(crate::accounts::POPUP, |s| s.accounts_card = None, cx);
             }
             Overlay::Menu => self.close_later("menu", |s| s.menu = None, cx),
             Overlay::CommandBar => self.close_later("command-bar", |s| s.command_bar = None, cx),
@@ -167,6 +173,6 @@ mod tests {
         }
         // Adding a variant without placing it here fails to compile in `overlay_open`'s
         // match, and this length keeps the two together.
-        assert_eq!(order.len(), 19);
+        assert_eq!(order.len(), 20);
     }
 }

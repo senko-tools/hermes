@@ -312,6 +312,8 @@ pub struct Shell {
     pub unencrypted_popup: Option<(InstanceId, Id)>,
     /// "Sign out?" for this account, beside what offered it (`sign_out.rs`).
     pub sign_out: Option<(InstanceId, crate::modal::PopupFrom)>,
+    /// The card of my accounts, beside what opened it (`accounts.rs`, #100).
+    pub accounts_card: Option<(crate::accounts::CardFor, crate::modal::PopupFrom)>,
     /// How far the rail's servers are scrolled.
     pub rail_scroll: gpui_kit::ScrollHandle,
     /// The rail slot last selected: the pill springs on from there.
@@ -557,6 +559,7 @@ impl Shell {
             keys_dialog: None,
             unencrypted_popup: None,
             sign_out: None,
+            accounts_card: None,
             rail_scroll: gpui_kit::ScrollHandle::new(),
             rail_pill_slot: std::cell::Cell::new(0.),
             row_tints: Default::default(),

@@ -1485,7 +1485,10 @@ async fn a_second_account_on_one_server_stays_beside_the_first() {
     let config = alice.config();
     assert_eq!(config.instance(&inst).unwrap().username, "alice");
     assert_eq!(config.instance(&alt).unwrap().username, "bob");
-    assert_eq!(config.accounts_on_server_of(&inst), [inst.clone(), alt.clone()]);
+    assert_eq!(
+        config.accounts_on_server_of(&inst),
+        [inst.clone(), alt.clone()]
+    );
     assert_ne!(
         config.account_colour(&inst),
         config.account_colour(&alt),

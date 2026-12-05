@@ -7,6 +7,7 @@
 // No console window next to the GUI in release builds on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod accounts;
 mod actions;
 mod add_instance;
 mod assets;

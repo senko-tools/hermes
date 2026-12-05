@@ -358,7 +358,17 @@ impl Shell {
                 };
                 picture_lines(inst, banner, set)
             }
-            ProfilePart::Presence => presence_lines(self.core.presence()),
+            ProfilePart::Presence => {
+                let mut lines = presence_lines(self.core.presence());
+                if self.several_accounts() {
+                    lines.push(Line::Separator);
+                    lines.push(Line::Submenu {
+                        label: "Only for this account".into(),
+                        lines: own_presence_lines(&inst, self.core.own_presence(&inst)),
+                    });
+                }
+                lines
+            }
         };
         self.open_lines(
             crate::modal::PopupKey::ProfilePart(part),
@@ -1291,6 +1301,50 @@ fn picture_lines(inst: InstanceId, banner: bool, set: bool) -> Vec<Line> {
                     move |r| async move { r.update_me(&req).await },
                     cx,
                 );
+            }),
+        });
+    }
+    lines
+}
+
+/// A status for `inst` alone (#100), the one it has ticked, and the way back to the shared one.
+pub(crate) fn own_presence_lines(inst: &InstanceId, own: Option<PresenceStatus>) -> Vec<Line> {
+    let mut lines: Vec<Line> = [
+        (PresenceStatus::Online, Status::Online, "Online"),
+        (PresenceStatus::Idle, Status::Idle, "Idle"),
+        (PresenceStatus::Dnd, Status::Dnd, "Do Not Disturb"),
+        (PresenceStatus::Invisible, Status::Offline, "Invisible"),
+    ]
+    .into_iter()
+    .map(|(status, dot, label)| {
+        let inst = inst.clone();
+        Line::Item {
+            label: label.into(),
+            checked: own == Some(status),
+            danger: false,
+            dot: Some(theme::status(dot)),
+            run: Rc::new(move |this, _, cx| {
+                if let Err(err) = this.core.set_own_presence(&inst, Some(status)) {
+                    this.error(err.to_string(), cx);
+                }
+                cx.notify();
+            }),
+        }
+    })
+    .collect();
+    if own.is_some() {
+        let inst = inst.clone();
+        lines.push(Line::Separator);
+        lines.push(Line::Item {
+            label: "Use the shared status".into(),
+            checked: false,
+            danger: false,
+            dot: None,
+            run: Rc::new(move |this, _, cx| {
+                if let Err(err) = this.core.set_own_presence(&inst, None) {
+                    this.error(err.to_string(), cx);
+                }
+                cx.notify();
             }),
         });
     }

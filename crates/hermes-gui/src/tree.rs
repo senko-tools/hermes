@@ -282,6 +282,73 @@ pub fn dm_rows(
     }
 }
 
+/// When a DM last saw a message (or was made): snowflakes from every server share one epoch, so
+/// this orders DMs of different accounts as well.
+fn last_activity(s: &InstanceStore, id: Id) -> Id {
+    s.dms
+        .get(&id)
+        .map_or(id, |c| c.last_message_id.unwrap_or(c.id))
+}
+
+/// The DMs of every account as one list (#100): requests first, then the conversations, each
+/// newest first across accounts. No "New message" rows: the heading has one for all.
+pub fn merged_dm_rows(
+    accounts: &[(&InstanceId, &InstanceStore)],
+    selected: Option<&(InstanceId, Id)>,
+    speaking: &dyn Fn(&str, Id) -> bool,
+    rows: &mut Vec<Row>,
+) {
+    let peer =
+        |s: &InstanceStore, id: Id| s.dms.get(&id).and_then(|c| s.dm_partner(c)).map(|u| u.id);
+    let is_selected =
+        |inst: &InstanceId, id: Id| selected.is_some_and(|(i, c)| i == inst && *c == id);
+    let mut requests = Vec::new();
+    let mut dms = Vec::new();
+    for &(inst, s) in accounts {
+        for r in view::dm_requests(s) {
+            requests.push((last_activity(s, r.id), inst, s, r));
+        }
+        for dm in view::dm_list(s) {
+            dms.push((last_activity(s, dm.id), inst, s, dm));
+        }
+    }
+    requests.sort_by_key(|r| std::cmp::Reverse(r.0));
+    dms.sort_by_key(|d| std::cmp::Reverse(d.0));
+    if let Some((_, first, ..)) = requests.first() {
+        rows.push(Row::Requests {
+            inst: (*first).clone(),
+            count: requests.len(),
+        });
+    }
+    for (_, inst, s, r) in requests {
+        rows.push(Row::Request {
+            inst: inst.clone(),
+            id: r.id,
+            peer: peer(s, r.id),
+            name: r.name,
+            group: r.kind == ChannelKind::GroupDm,
+            selected: is_selected(inst, r.id),
+        });
+    }
+    for (_, inst, s, dm) in dms {
+        let id = dm.id;
+        rows.push(Row::Dm {
+            inst: inst.clone(),
+            id,
+            peer: peer(s, id),
+            name: dm.name,
+            group: dm.kind == ChannelKind::GroupDm,
+            badge: Badge {
+                unread: dm.unread,
+                mentions: dm.mentions,
+            },
+            selected: is_selected(inst, id),
+            connected: my_channel(s) == Some(id),
+        });
+        voice_users(s, inst, id, None, false, speaking, rows);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,6 +481,41 @@ mod tests {
                 "dm Trio group=true selected=true Badge { unread: false, mentions: 0 }",
             ],
         );
+    }
+
+    /// #100: the DMs of two accounts are one list, newest first, with nothing to add a DM.
+    #[test]
+    fn direct_messages_of_several_accounts_interleave_newest_first() {
+        let a = fixtures::store();
+        let mut b = fixtures::store();
+        // Trio on the second account just got a message: it goes to the top.
+        b.dms.get_mut(&Id(21)).unwrap().last_message_id = Some(Id(u64::MAX >> 2));
+        let (ia, ib) = ("a".to_owned(), "b".to_owned());
+        let mut rows = Vec::new();
+        merged_dm_rows(
+            &[(&ia, &a), (&ib, &b)],
+            Some(&(ib.clone(), Id(21))),
+            &|_, _| false,
+            &mut rows,
+        );
+        assert_rows(
+            &describe(&rows),
+            &[
+                // Its new message is unread.
+                "dm Trio group=true selected=true Badge { unread: true, mentions: 0 }",
+                "dm carol group=false selected=false Badge { unread: true, mentions: 0 }",
+                "dm carol group=false selected=false Badge { unread: true, mentions: 0 }",
+                "dm Trio group=true selected=false Badge { unread: false, mentions: 0 }",
+            ],
+        );
+        let accounts: Vec<&str> = rows
+            .iter()
+            .map(|r| match r {
+                Row::Dm { inst, .. } => inst.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(accounts, ["b", "a", "b", "a"]);
     }
 
     /// `assert_eq!` that prints both lists one row per line.
