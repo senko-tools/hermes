@@ -138,6 +138,10 @@ daily copies of the files that hard-link what has not changed, so they take litt
 
 ## Settings worth knowing
 
+- `network.bind` is `"::"` by default: every address, IPv4 and IPv6, on one socket (also where the system's
+  `bindv6only` says otherwise). Where IPv6 is off it listens on `0.0.0.0` instead and says so in the log. It also
+  takes a list, such as `["192.0.2.10", "2001:db8::10"]`; next to `"0.0.0.0"` in a list, `"::"` takes IPv6 only.
+  Voice (QUIC) listens on the same addresses.
 - `network.trusted_proxies` takes addresses or ranges, such as `10.0.0.0/8`.
 - `[privacy]`: `message_retention_days`, `deleted_message_retention_days` and `audit_retention_days` delete for good
   what is older (0 keeps it). They run once an hour.
@@ -170,7 +174,7 @@ read them. Reports carry what the reporter chooses to share.
 |---|---|
 | The app says it cannot reach the server | Check that TCP 7700 is open in every firewall (the server's own and the provider's), and that `public_host` is right: `hermes-server check-config`. |
 | Text works but voice does not connect | UDP 7700 is blocked. Open **UDP** 7700 in every firewall; with a reverse proxy, UDP must go straight to Hermes. Some school or office networks block UDP entirely. |
-| Voice works for some people but not others | The domain has an IPv6 address (AAAA record) that the server does not listen on: text falls back to IPv4, apps before 1.4.0 do not for voice. Listen on IPv6 too (`network.bind = "::"`; on a game server panel see the README's IPv6 steps), or remove the AAAA record. |
+| Voice works for some people but not others | The domain has an IPv6 address (AAAA record) that the server does not listen on: text falls back to IPv4, apps before 1.4.0 do not for voice. Listen on IPv6 too (`network.bind = "::"`, now the default; on a game server panel see the README's IPv6 steps), or remove the AAAA record. Current apps try IPv6 and IPv4 side by side, so one that does not get through costs a quarter of a second. |
 | "The certificate changed" warning | The server's own certificate was replaced (for example the data folder was deleted). If you did that, choose *Trust the new certificate*; otherwise do not continue. |
 | The setup link expired | `hermes-server invite create` prints a new one while nobody has registered yet. |
 | Let's Encrypt failed during install | Port 80 must be reachable from the internet and the domain must point at this server. Re-run the installer; it falls back to a self-signed certificate meanwhile. |

@@ -44,6 +44,8 @@ How to write it:
 - Voice channels have no chat: no Mark as read, Pins, history or message notifications
 - Two-factor codes work only once, and setting up two-factor login on two devices at once activates only the code you checked
 - Messages this device cannot read yet keep their width while their made-up characters change, and Settings, Chat, "Animate unreadable messages" can stop the changes (they are made up once each time the channel opens)
+- Connecting tries IPv6 and IPv4 side by side (Happy Eyeballs), for chat and voice alike: a network where one of them does not get through costs a quarter of a second instead of several, and the one that worked goes first next time; the connection icon's hover says which one is in use
+- Servers listen on IPv4 and IPv6 by default (`network.bind = "::"`, falling back to IPv4 where IPv6 is off), and `network.bind` also takes a list of addresses
 - Your name at the bottom left: when you are signed out, a click opens sign-in; its menu has Sign out, Sign in as someone else and Add an account, and only offers what works (no statuses or Copy username while signed out)
 
 ### Fixed
