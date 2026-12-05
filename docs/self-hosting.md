@@ -90,6 +90,8 @@ Account problems are fixed on the server (with the install script, prefix these 
 | `hermes-server user list` | lists every account |
 | `hermes-server user reset-password alice` | prints a new password for `alice` and signs her out everywhere |
 | `hermes-server user set-admin alice true` | makes `alice` an instance admin (`false` takes it away) |
+| `hermes-server user set-owner alice` | makes `alice` an instance owner, after a warning and typing her name (`--yes-i-understand` skips that, for scripts) |
+| `hermes-server user unset-owner alice` | makes an owner an ordinary account again (admin rights stay) |
 | `hermes-server user disable alice` / `enable alice` | blocks or unblocks an account |
 | `hermes-server user set-tagless alice#1234 true` | lets the account go without a `#1234` tag (`false` gives it one again) |
 | `hermes-server invite create` | a new invite link (also a new owner link if nobody has registered yet) |
@@ -97,6 +99,25 @@ Account problems are fixed on the server (with the install script, prefix these 
 | `hermes-server version` | the installed version |
 
 These commands are safe while the server runs; it notices the changes within 10 seconds.
+
+### Instance owners
+
+An instance owner is an admin who can also delete accounts (Settings, Administration). Nobody can disable,
+demote or delete an owner from the app, not even another owner, so a stolen session cannot take an instance
+over: owners are made and unmade only with `set-owner` and `unset-owner` above. The first account becomes the
+owner; on servers that existed before owners did, the oldest admin became the owner when it upgraded. There can be
+several owners.
+
+### Deleted accounts
+
+Someone who deletes their account (or whose account an owner deletes) is signed out everywhere and shows to
+others as "Deactivated account" for `[accounts] deletion_grace_days` (14 by default). Their name stays
+taken, and their servers, roles, friends and device keys are kept but hidden. Signing in during that time
+asks whether to restore the account; restoring brings everything back. After the grace period the hourly
+maintenance deletes it for good, as `0` days does at once. An owner can also delete an account at once.
+`[accounts] delete_messages_on_removal = true` makes accounts deleted by an owner lose their messages too;
+people deleting their own account choose that themselves. `hermes-server user list` marks accounts waiting
+to be deleted with `deleting`.
 
 ## Backups and upgrades
 

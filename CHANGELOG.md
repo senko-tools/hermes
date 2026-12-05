@@ -30,6 +30,8 @@ How to write it:
   - A Privacy switch decides whether your server sees this computer's name
 - When the microphone or speakers cannot be opened, one notice says why (blocked by Windows privacy settings, in use by another app, unplugged), and the mute or deafen button turns grey and crossed out with the reason on hover; Hermes keeps trying quietly and says when it works again
 - Owners and people with Manage Server can start a new key for an encrypted channel when nobody online holds its keys (channel menu, the server's Encryption tab, or the failed message)
+- A deleted account can be restored by signing in again within 14 days (servers can change how long); until then it shows as a deactivated account
+- Instance owners: made only on the server's command line, they cannot be disabled, demoted or deleted from the app, and they can delete accounts in Settings, Administration
 
 ### Changed
 - Tab also reaches the settings' page list and links like "Check for updates", with a focus ring; Enter or Space opens them
