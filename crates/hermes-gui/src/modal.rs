@@ -395,6 +395,7 @@ impl Shell {
         out.extend(self.render_time_codes(cx));
         out.extend(self.render_space_info(cx));
         out.extend(self.render_confirm(cx));
+        out.extend(self.render_sign_out(cx));
         out
     }
 

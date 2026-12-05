@@ -310,6 +310,8 @@ pub struct Shell {
     pub keys_dialog: Option<crate::encryption::KeysDialog>,
     /// The popup over an unencrypted chat that was just opened.
     pub unencrypted_popup: Option<(InstanceId, Id)>,
+    /// "Sign out?" for this account, beside what offered it (`sign_out.rs`).
+    pub sign_out: Option<(InstanceId, crate::modal::PopupFrom)>,
     /// How far the rail's servers are scrolled.
     pub rail_scroll: gpui_kit::ScrollHandle,
     /// The rail slot last selected: the pill springs on from there.
@@ -554,6 +556,7 @@ impl Shell {
             viewer: None,
             keys_dialog: None,
             unencrypted_popup: None,
+            sign_out: None,
             rail_scroll: gpui_kit::ScrollHandle::new(),
             rail_pill_slot: std::cell::Cell::new(0.),
             row_tints: Default::default(),

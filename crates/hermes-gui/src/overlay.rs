@@ -21,6 +21,7 @@ pub enum Overlay {
     SharePicker,
     Network,
     Unencrypted,
+    SignOut,
     Menu,
     CommandBar,
     Confirm,
@@ -33,7 +34,7 @@ pub enum Overlay {
 
 impl Overlay {
     /// Every overlay, in the order Escape closes them: what sits on top first.
-    pub const ESCAPE_ORDER: [Overlay; 18] = [
+    pub const ESCAPE_ORDER: [Overlay; 19] = [
         Overlay::KeysDialog,
         Overlay::Crop,
         Overlay::MediaFull,
@@ -44,6 +45,7 @@ impl Overlay {
         Overlay::SharePicker,
         Overlay::Network,
         Overlay::Unencrypted,
+        Overlay::SignOut,
         Overlay::Menu,
         Overlay::CommandBar,
         Overlay::Confirm,
@@ -76,6 +78,7 @@ impl Shell {
             Overlay::SharePicker => self.share_menu.is_some(),
             Overlay::Network => self.network_open.is_some() && !gone("network-in"),
             Overlay::Unencrypted => self.unencrypted_popup.is_some(),
+            Overlay::SignOut => self.sign_out.is_some() && !gone(crate::sign_out::POPUP),
             Overlay::Menu => self.menu.is_some() && !gone("menu"),
             Overlay::CommandBar => self.command_bar.is_some() && !gone("command-bar"),
             Overlay::Confirm => self.confirm.is_some() && !gone("confirm"),
@@ -116,6 +119,9 @@ impl Shell {
             }
             Overlay::Network => self.close_later("network-in", |s| s.network_open = None, cx),
             Overlay::Unencrypted => self.unencrypted_popup = None,
+            Overlay::SignOut => {
+                self.close_later(crate::sign_out::POPUP, |s| s.sign_out = None, cx);
+            }
             Overlay::Menu => self.close_later("menu", |s| s.menu = None, cx),
             Overlay::CommandBar => self.close_later("command-bar", |s| s.command_bar = None, cx),
             Overlay::Confirm => self.close_later("confirm", |s| s.confirm = None, cx),

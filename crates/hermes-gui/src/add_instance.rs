@@ -12,6 +12,7 @@ use gpui_kit::{
     AnimationExt as _, AnyElement, Context, Entity, SharedString, Subscription, Window, div,
 };
 use hermes_client_core::address::{AddTarget, HostPort, InviteLink};
+use hermes_client_core::gateway::ConnStatus;
 use hermes_client_core::proto::api::RegistrationMode;
 use hermes_client_core::proto::id::Id;
 use hermes_client_core::proto::models::Invite;
@@ -214,32 +215,11 @@ impl Shell {
 
     /// Signs in again to an instance that is logged out: probes it right away.
     pub fn sign_in(&mut self, inst: &InstanceId, window: &mut Window, cx: &mut Context<Self>) {
-        self.sign_in_at(inst, true, window, cx);
-    }
-
-    /// The sign-in dialog for `inst`'s address with no name filled in: for signing in as
-    /// someone else (the account on that address is replaced).
-    pub fn sign_in_as_other(
-        &mut self,
-        inst: &InstanceId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.sign_in_at(inst, false, window, cx);
-    }
-
-    fn sign_in_at(
-        &mut self,
-        inst: &InstanceId,
-        same_name: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         let Some(entry) = self.core.config().instance(inst).cloned() else {
             return;
         };
         self.open_add_instance(entry.url.display(), window, cx);
-        if same_name && let Some(dialog) = &mut self.add_instance {
+        if let Some(dialog) = &mut self.add_instance {
             dialog.username_hint = Some(entry.username);
         }
         self.submit_address(cx);
@@ -593,6 +573,30 @@ impl Shell {
                             .text_size(theme::caption_size())
                             .text_color(theme::text_tertiary())
                             .child("This address only accepts new accounts with an invite link.")
+                            .into_any_element(),
+                    );
+                }
+                // One account per address: another name replaces the one signed in here.
+                let host = account.host.display();
+                let signed_in_as = self
+                    .config
+                    .instances
+                    .iter()
+                    .find(|e| e.id == host)
+                    .filter(|_| self.core.status(&host) != ConnStatus::LoggedOut)
+                    .map(|e| e.username.clone());
+                let typed = dialog_state.username.read(cx).value().trim().to_owned();
+                if let Some(current) = signed_in_as
+                    && !typed.eq_ignore_ascii_case(&current)
+                {
+                    body.push(
+                        div()
+                            .text_size(theme::caption_size())
+                            .text_color(theme::warning())
+                            .child(format!(
+                                "You're signed in here as @{current}. Signing in as someone \
+                                 else replaces that account."
+                            ))
                             .into_any_element(),
                     );
                 }

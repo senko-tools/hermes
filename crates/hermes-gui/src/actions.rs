@@ -23,6 +23,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Signing out asks in a small card beside what offered it; read before the menu goes.
+        if action == Action::LogOut
+            && let Some(inst) = target.inst().cloned()
+        {
+            self.ask_sign_out(inst, window, cx);
+            self.close_later("menu", |s| s.menu = None, cx);
+            return;
+        }
         self.close_later("menu", |s| s.menu = None, cx);
         if action.is_destructive() {
             self.cancel_closing("confirm");
@@ -79,17 +87,6 @@ impl Shell {
             (Target::Me(Some(inst)), Action::SignIn) => self.sign_in(&inst, window, cx),
             (Target::Me(_), Action::AddAccount) => {
                 self.open_add_instance(String::new(), window, cx);
-            }
-            (Target::Me(Some(inst)), Action::SwitchAccount) => {
-                let after = inst.clone();
-                self.run(
-                    cx,
-                    async move { core.logout(&inst).await },
-                    move |this, result, window, cx| match result {
-                        Ok(()) => this.sign_in_as_other(&after, window, cx),
-                        Err(err) => this.error(err.to_string(), cx),
-                    },
-                );
             }
             (Target::Instance(inst) | Target::Me(Some(inst)), Action::LogOut) => {
                 self.run_status(cx, async move {

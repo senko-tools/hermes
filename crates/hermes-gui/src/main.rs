@@ -49,6 +49,7 @@ mod settings;
 mod share_picker;
 mod shell;
 mod sidebar;
+mod sign_out;
 mod single_instance;
 mod smooth_scroll;
 mod space_info;
