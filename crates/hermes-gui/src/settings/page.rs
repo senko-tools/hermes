@@ -664,7 +664,8 @@ impl Shell {
                 (name.clone(), failed.map_or(Ok(preview.theme), Err))
             })
             .collect();
-        theme::set_active(loaded.theme, &self.config.font);
+        let text = cx.text_system().clone();
+        theme::set_active(loaded.theme, &self.config.font, &text);
         theme::apply_to_kit(cx);
         if let Some(warning) = loaded.warnings.into_iter().next() {
             self.warn(warning, cx);

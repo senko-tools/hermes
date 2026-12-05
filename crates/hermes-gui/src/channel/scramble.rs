@@ -1,7 +1,10 @@
 //! Stand-ins for messages this device cannot read yet: a made-up name and made-up text in the
 //! characters encrypted text is written in. Nothing about them comes from the message but its
 //! id, which only picks the lengths, so they say nothing about who wrote what. Each character
-//! changes on its own every few seconds (never all at once, and not at all with reduced motion).
+//! changes on its own every few seconds (never all at once). With reduced motion they keep their
+//! first look; with `buffer.animate_stand_ins` off the caller passes one fixed moment, so they
+//! keep the look of that moment. They are drawn in a monospace font, so a change never moves the
+//! characters after it (`theme::stand_in_font`).
 
 use std::time::Duration;
 
@@ -91,6 +94,8 @@ mod tests {
             assert!(same(&t0, &t1) < t0.len(), "{t0} / {t1}");
             // Reduced motion: nothing changes.
             assert_eq!(text(id, 0, true), text(id, 60_000, true));
+            // Not animated: one fixed moment always gives the same text.
+            assert_eq!(text(id, 12_345, false), text(id, 12_345, false));
         }
     }
 

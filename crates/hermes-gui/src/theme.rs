@@ -788,6 +788,8 @@ struct Active {
     text: f32,
     family: SharedString,
     mono: SharedString,
+    /// What stand-ins for unreadable messages are drawn in: always monospace (#99).
+    stand_in: SharedString,
 }
 
 thread_local! {
@@ -797,27 +799,56 @@ thread_local! {
         text: 16.0,
         family: FONT.into(),
         mono: FONT.into(),
+        stand_in: FONT.into(),
     });
 }
 
-/// Makes `theme`, the fonts and the UI scale the ones everything draws with.
-pub fn set_active(theme: Theme, font: &hermes_client_core::config::Font) {
+/// Makes `theme`, the fonts and the UI scale the ones everything draws with. A family that is
+/// not installed falls back to the bundled [`FONT`] (the system would pick a proportional one).
+pub fn set_active(
+    theme: Theme,
+    font: &hermes_client_core::config::Font,
+    text: &gpui_kit::TextSystem,
+) {
+    let installed = text.all_font_names();
     let family = |name: &str| -> SharedString {
-        if name.trim().is_empty() {
+        let name = name.trim();
+        if name.is_empty() {
+            FONT.into()
+        } else if !installed.iter().any(|n| n == name) {
+            tracing::info!("font {name:?} is not installed; using {FONT:?}");
             FONT.into()
         } else {
-            name.trim().to_owned().into()
+            name.to_owned().into()
         }
+    };
+    let (family, mono) = (family(&font.family), family(&font.mono_family));
+    let stand_in = if is_monospace(text, &mono) {
+        mono.clone()
+    } else {
+        FONT.into()
     };
     ACTIVE.with(|active| {
         *active.borrow_mut() = Active {
             theme,
             scale: font.ui_scale.clamp(MIN_SCALE, MAX_SCALE) as f32,
             text: f32::from(font.size.clamp(8, 32)) + FONT_SIZE_OFFSET,
-            family: family(&font.family),
-            mono: family(&font.mono_family),
+            family,
+            mono,
+            stand_in,
         };
     });
+}
+
+/// Whether every character of `family` is as wide as the next: a narrow and a wide letter have
+/// the same advance.
+fn is_monospace(text: &gpui_kit::TextSystem, family: &SharedString) -> bool {
+    let id = text.resolve_font(&gpui_kit::font(family.clone()));
+    let size = gpui_kit::px(16.);
+    match (text.advance(id, size, 'i'), text.advance(id, size, 'W')) {
+        (Ok(narrow), Ok(wide)) => (narrow.width - wide.width).abs() < gpui_kit::px(0.01),
+        _ => false,
+    }
 }
 
 fn with<T>(f: impl FnOnce(&Active) -> T) -> T {
@@ -840,6 +871,12 @@ pub fn font() -> SharedString {
 
 pub fn mono_font() -> SharedString {
     with(|a| a.mono.clone())
+}
+
+/// The monospace font stand-ins for unreadable messages are drawn in, so a changing character
+/// never moves the ones after it (#99).
+pub fn stand_in_font() -> SharedString {
+    with(|a| a.stand_in.clone())
 }
 
 /// `font.heading_extra`.

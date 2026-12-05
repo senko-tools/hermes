@@ -211,6 +211,9 @@ pub struct Shell {
     pub reactions_seen: std::cell::RefCell<crate::channel::ReactionsSeen>,
     /// A stand-in for an unreadable message was drawn since the last tick: its characters change.
     pub scramble_drawn: std::cell::Cell<bool>,
+    /// While `buffer.animate_stand_ins` is off: the moment the stand-ins are drawn as, taken when
+    /// they are first drawn after the channel opened or the setting went off (#99).
+    pub stand_in_frozen_at: std::cell::Cell<Option<u64>>,
     /// Instances whose connection banner showed: `None` while it does, then when the
     /// connection came back (the banner says so for a moment).
     pub reconnect_banner: std::cell::RefCell<HashMap<InstanceId, Option<Instant>>>,
@@ -496,6 +499,7 @@ impl Shell {
             closing_serial: 0,
             reactions_seen: Default::default(),
             scramble_drawn: Default::default(),
+            stand_in_frozen_at: Default::default(),
             reconnect_banner: Default::default(),
             notice_height: Default::default(),
             sidebar_order: Default::default(),
@@ -814,7 +818,11 @@ impl Shell {
         self.every(
             crate::channel::SCRAMBLE_TICK,
             |this, cx| {
-                if this.scramble_drawn.take() && this.focused && !cx.reduce_motion() {
+                if this.scramble_drawn.take()
+                    && this.focused
+                    && this.config.buffer.animate_stand_ins
+                    && !cx.reduce_motion()
+                {
                     cx.notify();
                 }
             },

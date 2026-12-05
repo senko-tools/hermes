@@ -1924,15 +1924,25 @@ impl Shell {
                     })),
             )
             .child(self.popup_trigger())
-            // A left click shows my profile card, as on anyone else (#16); the right click
-            // keeps the status menu.
+            // A left click shows my profile card, as on anyone else (#16); signed out, it signs
+            // in (or adds an account). The right click keeps the menu.
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                    match this.my_profile_target(&open) {
-                        Some(card) => this.open_profile(&card, event.position(), cx),
-                        None => {
-                            this.open_menu_from_click(open.clone(), event.position(), window, cx)
+                    if let Some(card) = this.my_profile_target(&open) {
+                        this.open_profile(&card, event.position(), cx);
+                        return;
+                    }
+                    match &open {
+                        Target::Me(None) => this.open_add_instance(String::new(), window, cx),
+                        Target::Me(Some(inst))
+                            if matches!(
+                                this.core.status(inst),
+                                ConnStatus::LoggedOut | ConnStatus::Failed { .. }
+                            ) =>
+                        {
+                            this.sign_in(inst, window, cx)
                         }
+                        _ => this.open_menu_from_click(open.clone(), event.position(), window, cx),
                     }
                 }),
             );

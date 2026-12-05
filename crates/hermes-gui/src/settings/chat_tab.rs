@@ -97,6 +97,14 @@ impl Shell {
                 flag!(
                     self,
                     cx,
+                    "Animate unreadable messages",
+                    "Messages this device cannot read yet show as made-up text whose \
+                    characters keep changing. Off: it is made up once and stays.",
+                    buffer.animate_stand_ins
+                ),
+                flag!(
+                    self,
+                    cx,
                     "Link previews",
                     "Show the title and picture of linked pages. This computer fetches \
                     them itself, so the site sees your address (the Hermes server never \

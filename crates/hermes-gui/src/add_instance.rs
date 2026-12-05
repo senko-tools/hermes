@@ -214,11 +214,32 @@ impl Shell {
 
     /// Signs in again to an instance that is logged out: probes it right away.
     pub fn sign_in(&mut self, inst: &InstanceId, window: &mut Window, cx: &mut Context<Self>) {
+        self.sign_in_at(inst, true, window, cx);
+    }
+
+    /// The sign-in dialog for `inst`'s address with no name filled in: for signing in as
+    /// someone else (the account on that address is replaced).
+    pub fn sign_in_as_other(
+        &mut self,
+        inst: &InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sign_in_at(inst, false, window, cx);
+    }
+
+    fn sign_in_at(
+        &mut self,
+        inst: &InstanceId,
+        same_name: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(entry) = self.core.config().instance(inst).cloned() else {
             return;
         };
         self.open_add_instance(entry.url.display(), window, cx);
-        if let Some(dialog) = &mut self.add_instance {
+        if same_name && let Some(dialog) = &mut self.add_instance {
             dialog.username_hint = Some(entry.username);
         }
         self.submit_address(cx);

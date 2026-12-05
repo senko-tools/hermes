@@ -6,6 +6,23 @@ use super::scramble;
 use super::*;
 
 impl Shell {
+    /// The moment stand-ins for unreadable messages are drawn as: now while they animate, else
+    /// the moment they were first drawn after the channel opened or the setting went off (#99).
+    fn stand_in_now(&self) -> u64 {
+        let now = now_ms().max(0) as u64;
+        if self.config.buffer.animate_stand_ins {
+            self.stand_in_frozen_at.set(None);
+            return now;
+        }
+        match self.stand_in_frozen_at.get() {
+            Some(at) => at,
+            None => {
+                self.stand_in_frozen_at.set(Some(now));
+                now
+            }
+        }
+    }
+
     /// Before a message row is drawn: starts loading its pictures that are not loaded yet.
     pub(super) fn prepare_message(&mut self, key: &ChannelKey, id: Id, cx: &mut Context<Self>) {
         if self.config.buffer.link_previews {
@@ -173,7 +190,7 @@ impl Shell {
         let compact = self.config.buffer.compact;
         // Not readable on this device (yet): a stand-in that says nothing about who wrote what.
         let hidden = msg.lock == MessageLock::NotForThisDevice;
-        let (now, still) = (now_ms().max(0) as u64, cx.reduce_motion());
+        let (now, still) = (self.stand_in_now(), cx.reduce_motion());
         if hidden {
             self.scramble_drawn.set(true);
         }
@@ -210,7 +227,7 @@ impl Shell {
                         div()
                             .text_color(theme::text_secondary())
                             .font_weight(FontWeight::MEDIUM)
-                            .when(reply_hidden, |d| d.font_family(theme::mono_font()))
+                            .when(reply_hidden, |d| d.font_family(theme::stand_in_font()))
                             .child(reply_author),
                     )
                     .child({
@@ -255,7 +272,7 @@ impl Shell {
                 div()
                     .text_size(theme::body_size())
                     .font_weight(FontWeight::MEDIUM)
-                    .font_family(theme::mono_font())
+                    .font_family(theme::stand_in_font())
                     .text_color(theme::text_secondary())
                     .child(scramble::name(id.0, now, still))
                     .into_any_element()
@@ -367,7 +384,7 @@ impl Shell {
         if hidden {
             texts.push(
                 div()
-                    .font_family(theme::mono_font())
+                    .font_family(theme::stand_in_font())
                     .text_color(theme::text_tertiary())
                     .child(scramble::text(id.0, now, still))
                     .into_any_element(),

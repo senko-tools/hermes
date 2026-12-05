@@ -122,6 +122,8 @@ impl Shell {
         if let Some(left) = self.open_channel().filter(|open| *open != key) {
             self.remember_draft(&left, cx);
         }
+        // Still stand-ins are made up again for the channel that opens (#99).
+        self.stand_in_frozen_at.set(None);
         // Pictures that failed get another chance.
         self.images
             .thumbs
