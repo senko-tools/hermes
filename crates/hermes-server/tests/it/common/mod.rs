@@ -168,7 +168,13 @@ pub async fn start_with(
         let shutdown = shutdown.clone();
         async move { shutdown.notified().await }
     };
-    let task = tokio::spawn(server::run(state.clone(), tcp, Tls::Off, quic, signal));
+    let task = tokio::spawn(server::run(
+        state.clone(),
+        vec![tcp],
+        Tls::Off,
+        quic.into_iter().collect(),
+        signal,
+    ));
     TestServer {
         base: format!("{root}/api/v1"),
         root,

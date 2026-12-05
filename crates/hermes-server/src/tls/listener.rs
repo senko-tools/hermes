@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::ServerConfig;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
@@ -30,8 +30,11 @@ pub struct TlsListener {
 
 impl TlsListener {
     /// Must be called inside a tokio runtime.
-    pub fn new(tcp: TcpListener, config: Arc<ServerConfig>) -> io::Result<Self> {
-        let local_addr = tcp.local_addr()?;
+    pub fn new<L>(tcp: L, config: Arc<ServerConfig>) -> io::Result<Self>
+    where
+        L: axum::serve::Listener<Io = TcpStream, Addr = SocketAddr>,
+    {
+        let local_addr = axum::serve::Listener::local_addr(&tcp)?;
         let (tx, accepted) = mpsc::channel(QUEUE_LEN);
         let accept_task = tokio::spawn(accept_loop(tcp, TlsAcceptor::from(config), tx));
         Ok(Self {
@@ -48,7 +51,10 @@ impl Drop for TlsListener {
     }
 }
 
-async fn accept_loop(mut tcp: TcpListener, acceptor: TlsAcceptor, tx: mpsc::Sender<Accepted>) {
+async fn accept_loop<L>(mut tcp: L, acceptor: TlsAcceptor, tx: mpsc::Sender<Accepted>)
+where
+    L: axum::serve::Listener<Io = TcpStream, Addr = SocketAddr>,
+{
     loop {
         // axum's impl retries accept errors (e.g. too many open files) with a short sleep.
         let (stream, addr) = axum::serve::Listener::accept(&mut tcp).await;
@@ -107,7 +113,7 @@ mod tests {
         let Tls::Rustls { config, .. } = tls else {
             panic!("expected TLS");
         };
-        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut listener = TlsListener::new(tcp, config.clone()).unwrap();
         let addr = Listener::local_addr(&listener).unwrap();
         tokio::spawn(async move {

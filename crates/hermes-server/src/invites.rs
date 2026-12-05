@@ -69,7 +69,7 @@ pub fn address(config: &Config) -> String {
 fn link_host(config: &Config) -> String {
     let host = config.instance.public_host.trim();
     let host = if host.is_empty() {
-        let bind = config.network.bind;
+        let bind = config.network.bind.first();
         if bind.is_unspecified() {
             "localhost".to_owned()
         } else {

@@ -23,19 +23,23 @@ const QUIC_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// shutdown (a database write each).
 const CALLS_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Serves on `tcp` (and voice on `quic`, see [`voice::endpoint::bind`]) until `signal`
+/// Serves on every listener in `tcp` (and voice on each of `quic`, see
+/// [`voice::endpoint::bind`]) until `signal`
 /// completes, then stops accepting connections, closes every gateway connection with 4100 and
 /// every QUIC connection, waits up to [`DRAIN_TIMEOUT`] for open requests, ends the running
 /// voice rooms (posting their DM call messages) and closes the database. Logs
-/// `Hermes is ready on <bind>:<port>` once serving.
+/// `Hermes is ready on <address>, ...` once serving.
 pub async fn run(
     state: Arc<AppState>,
-    tcp: TcpListener,
+    tcp: Vec<TcpListener>,
     tls: Tls,
-    quic: Option<quinn::Endpoint>,
+    quic: Vec<quinn::Endpoint>,
     signal: impl Future<Output = ()> + Send,
 ) -> io::Result<()> {
-    let port = tcp.local_addr()?.port();
+    let listening: Vec<String> = tcp
+        .iter()
+        .map(|l| l.local_addr().map(|a| a.to_string()))
+        .collect::<io::Result<_>>()?;
     let app = api::router(state.clone());
     let cleanup = tokio::spawn(files::cleanup_task(state.clone()));
     let maintenance = tokio::spawn(crate::maintenance::task(state.clone()));
@@ -49,9 +53,10 @@ pub async fn run(
         };
         tokio::spawn(voice::calls::task(state.clone(), rx, stop))
     });
-    let voice_task = quic
-        .clone()
-        .map(|endpoint| tokio::spawn(voice::endpoint::serve(state.clone(), endpoint)));
+    let voice_tasks: Vec<_> = quic
+        .iter()
+        .map(|endpoint| tokio::spawn(voice::endpoint::serve(state.clone(), endpoint.clone())))
+        .collect();
     let reload = tls.reloader().cloned().map(|r| tokio::spawn(r.watch()));
     let (stop, stopped) = oneshot::channel::<()>();
     let graceful = {
@@ -67,14 +72,14 @@ pub async fn run(
         trusted_proxies: state.config.network.trusted_proxies.as_slice().into(),
     };
     let mut server = tokio::spawn(async move { api::serve(tcp, &tls, app, caps, graceful).await });
-    tracing::info!("Hermes is ready on {}:{port}", state.config.network.bind);
+    tracing::info!("Hermes is ready on {}", listening.join(", "));
 
     let result = tokio::select! {
         result = &mut server => joined(result),
         () = signal => {
             tracing::info!("shutting down");
             let _ = stop.send(());
-            if let Some(quic) = &quic {
+            for quic in &quic {
                 quic.close(0u32.into(), b"server restarting");
             }
             match tokio::time::timeout(DRAIN_TIMEOUT, &mut server).await {
@@ -95,11 +100,17 @@ pub async fn run(
     refresh.abort();
     last_online.abort();
     limits_report.abort();
-    if let Some(quic) = &quic {
+    for quic in &quic {
         quic.close(0u32.into(), b"server restarting");
-        let _ = tokio::time::timeout(QUIC_CLOSE_TIMEOUT, quic.wait_idle()).await;
     }
-    if let Some(task) = voice_task {
+    // All are closing at once, so waiting for them in turn takes no longer.
+    let idle = async {
+        for quic in &quic {
+            quic.wait_idle().await;
+        }
+    };
+    let _ = tokio::time::timeout(QUIC_CLOSE_TIMEOUT, idle).await;
+    for task in voice_tasks {
         task.abort();
     }
     // Leave every room now rather than whenever each connection's task gets to it, so the calls

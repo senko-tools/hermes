@@ -14,7 +14,7 @@ public_host = ""                    # REQUIRED for correct invite links: domain 
 public_port = 0                     # 0 = same as network.port (set this if behind NAT/port-mapping)
 
 [network]
-bind = "0.0.0.0"                    # use "::" to accept IPv4 + IPv6 (dual stack); recommended when the domain has an AAAA record
+bind = "::"                         # all addresses, IPv4 and IPv6 (falls back to "0.0.0.0" where IPv6 is off); a list works too: ["0.0.0.0", "::"]
 port = 7700                         # TCP (HTTPS/WSS) and UDP (QUIC voice) both use this port
 trusted_proxies = []                # IPs whose X-Forwarded-For is trusted (when tls.mode = "off" behind a proxy)
 

@@ -192,7 +192,6 @@ async fn serve(config: Config) -> ExitCode {
     let Some(tls) = load_tls(&config) else {
         return ExitCode::FAILURE;
     };
-    let addr = SocketAddr::new(config.network.bind, config.network.port);
     let Some(mut state) = open_state(config).await else {
         return ExitCode::FAILURE;
     };
@@ -201,32 +200,36 @@ async fn serve(config: Config) -> ExitCode {
         tracing::error!("could not create the setup invite: {err}");
         return ExitCode::FAILURE;
     }
-    let tcp = match tokio::net::TcpListener::bind(addr).await {
-        Ok(tcp) => tcp,
+    let listeners = match crate::bind::listen(&state.config) {
+        Ok(listeners) => listeners,
         Err(err) => {
-            tracing::error!("could not listen on {addr}: {err}");
+            tracing::error!("{err}");
             return ExitCode::FAILURE;
         }
     };
-    let quic = if state.config.voice.enabled {
-        match crate::voice::endpoint::bind(&state.config, addr) {
-            Ok((endpoint, cert_sha256)) => {
-                tracing::info!("voice (QUIC) listens on udp {addr}, certificate {cert_sha256}");
-                state.voice.set_endpoint(crate::voice::EndpointInfo {
-                    cert_sha256,
-                    port: state.config.public_port(),
-                });
-                Some(endpoint)
-            }
-            Err(err) => {
-                tracing::error!("{err}");
-                return ExitCode::FAILURE;
+    let (addrs, tcp): (Vec<SocketAddr>, Vec<_>) = listeners.into_iter().unzip();
+    let mut quic = Vec::new();
+    if state.config.voice.enabled {
+        // Voice listens where HTTPS does, including a fallback from `::` to `0.0.0.0`.
+        for &addr in &addrs {
+            match crate::voice::endpoint::bind(&state.config, addr) {
+                Ok((endpoint, cert_sha256)) => {
+                    tracing::info!("voice (QUIC) listens on udp {addr}, certificate {cert_sha256}");
+                    state.voice.set_endpoint(crate::voice::EndpointInfo {
+                        cert_sha256,
+                        port: state.config.public_port(),
+                    });
+                    quic.push(endpoint);
+                }
+                Err(err) => {
+                    tracing::error!("{err}");
+                    return ExitCode::FAILURE;
+                }
             }
         }
     } else {
         tracing::info!("voice is disabled (voice.enabled = false)");
-        None
-    };
+    }
     crate::console::start(&state.config.log);
     match server::run(Arc::new(state), tcp, tls, quic, server::shutdown_signal()).await {
         Ok(()) => ExitCode::SUCCESS,

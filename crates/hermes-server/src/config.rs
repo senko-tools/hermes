@@ -11,7 +11,7 @@
 //! still apply.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 use figment::Figment;
@@ -71,10 +71,66 @@ impl Default for InstanceConfig {
     }
 }
 
+/// `network.bind`: one address, or several.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Bind {
+    One(IpAddr),
+    Several(Vec<IpAddr>),
+}
+
+impl Bind {
+    /// Every address, without repeats; `::` when the list is empty.
+    pub fn addrs(&self) -> Vec<IpAddr> {
+        let mut out: Vec<IpAddr> = Vec::new();
+        let given = match self {
+            Bind::One(ip) => std::slice::from_ref(ip),
+            Bind::Several(ips) => ips.as_slice(),
+        };
+        for ip in given {
+            if !out.contains(ip) {
+                out.push(*ip);
+            }
+        }
+        if out.is_empty() {
+            out.push(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+        }
+        out
+    }
+
+    /// The first address: what links and the health check use.
+    pub fn first(&self) -> IpAddr {
+        self.addrs()[0]
+    }
+}
+
+impl From<IpAddr> for Bind {
+    fn from(ip: IpAddr) -> Self {
+        Bind::One(ip)
+    }
+}
+
+impl std::str::FromStr for Bind {
+    type Err = std::net::AddrParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.parse().map(Bind::One)
+    }
+}
+
+impl fmt::Display for Bind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let addrs: Vec<String> = self.addrs().iter().map(IpAddr::to_string).collect();
+        f.write_str(&addrs.join(", "))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NetworkConfig {
-    pub bind: IpAddr,
+    /// Where to listen: one address or a list (`"::"`, `["0.0.0.0", "::"]`). `"::"` takes IPv4
+    /// too (see [`crate::bind`]).
+    pub bind: Bind,
     /// TCP (HTTPS/WSS) and UDP (QUIC voice) both use this port.
     pub port: u16,
     pub trusted_proxies: Vec<ProxyRange>,
@@ -159,7 +215,7 @@ impl From<ProxyRange> for String {
 impl Default for NetworkConfig {
     fn default() -> Self {
         Self {
-            bind: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            bind: Bind::One(IpAddr::V6(Ipv6Addr::UNSPECIFIED)),
             port: 7700,
             trusted_proxies: Vec::new(),
         }
@@ -825,7 +881,7 @@ mod tests {
     fn defaults_match_plan() {
         let c = Config::default();
         assert_eq!(c.instance.name, "Hermes");
-        assert_eq!(c.network.bind.to_string(), "0.0.0.0");
+        assert_eq!(c.network.bind.to_string(), "::");
         assert_eq!(c.network.port, 7700);
         assert_eq!(c.tls.mode, TlsMode::SelfSigned);
         assert_eq!(c.storage.data_dir, PathBuf::from("./data"));
@@ -999,6 +1055,22 @@ mod tests {
             jail.set_env("HERMES__NETWROK__PORT", 7800);
             let errors = load_err();
             assert!(errors[0].contains("netwrok"), "{errors:?}");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn bind_takes_one_address_or_a_list() {
+        jail(|jail| {
+            jail.create_file(FILE, "[network]\nbind = [\"0.0.0.0\", \"::\", \"0.0.0.0\"]")?;
+            let bind = load_ok().config.network.bind;
+            assert_eq!(bind.addrs().len(), 2, "repeats are dropped");
+            assert_eq!(bind.to_string(), "0.0.0.0, ::");
+            assert_eq!(bind.first().to_string(), "0.0.0.0");
+            jail.create_file(FILE, "[network]\nbind = \"127.0.0.1\"")?;
+            assert_eq!(load_ok().config.network.bind.to_string(), "127.0.0.1");
+            jail.create_file(FILE, "[network]\nbind = []")?;
+            assert_eq!(load_ok().config.network.bind.to_string(), "::");
             Ok(())
         });
     }

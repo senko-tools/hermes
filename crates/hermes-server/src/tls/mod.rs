@@ -282,9 +282,10 @@ pub fn self_signed_sans(config: &Config) -> Vec<String> {
     if !host.is_empty() {
         sans.push(host.to_owned());
     }
-    let bind = config.network.bind;
-    if !bind.is_unspecified() && !sans.contains(&bind.to_string()) {
-        sans.push(bind.to_string());
+    for bind in config.network.bind.addrs() {
+        if !bind.is_unspecified() && !sans.contains(&bind.to_string()) {
+            sans.push(bind.to_string());
+        }
     }
     if sans.is_empty() {
         sans.push("localhost".to_owned());

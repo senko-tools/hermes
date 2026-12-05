@@ -161,8 +161,18 @@ pub fn bind(config: &Config, addr: SocketAddr) -> Result<(quinn::Endpoint, Strin
         QuicServerConfig::try_from(crypto).map_err(|e| EndpointError::Quic(e.to_string()))?;
     let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     server.transport_config(Arc::new(transport_config()));
-    let endpoint =
-        quinn::Endpoint::server(server, addr).map_err(|err| EndpointError::Bind(addr, err))?;
+    // Through `crate::bind`, so `::` takes IPv4 too on every system (#88).
+    let v6_only = crate::bind::v6_only(&config.network.bind.addrs());
+    let socket = crate::bind::udp(addr, v6_only).map_err(|err| EndpointError::Bind(addr, err))?;
+    let runtime = quinn::default_runtime()
+        .ok_or_else(|| EndpointError::Bind(addr, std::io::Error::other("no tokio runtime")))?;
+    let endpoint = quinn::Endpoint::new(
+        quinn::EndpointConfig::default(),
+        Some(server),
+        socket,
+        runtime,
+    )
+    .map_err(|err| EndpointError::Bind(addr, err))?;
     Ok((endpoint, fingerprint))
 }
 

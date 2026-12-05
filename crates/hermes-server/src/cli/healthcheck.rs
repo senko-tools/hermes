@@ -1,7 +1,7 @@
 //! `hermes-server healthcheck`: `GET /healthz` on the local server, for Docker's `HEALTHCHECK`
 //! (the distroless image has no curl).
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,12 +21,11 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// Responses are tiny; anything longer is not our `/healthz`.
 const MAX_RESPONSE: u64 = 16 * 1024;
 
-/// Where the check connects: the loopback address of the bind address's family when the server
-/// listens on all addresses, otherwise the bind address itself.
+/// Where the check connects: 127.0.0.1 when the server listens on all addresses (`::` takes
+/// IPv4 too, and falls back to `0.0.0.0` where IPv6 is off), otherwise the first bind address.
 pub fn target(config: &Config) -> SocketAddr {
-    let ip = match config.network.bind {
-        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+    let ip = match config.network.bind.first() {
+        ip if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
         ip => ip,
     };
     SocketAddr::new(ip, config.network.port)
@@ -154,6 +153,8 @@ mod tests {
         config.network.bind = "0.0.0.0".parse().unwrap();
         assert_eq!(target(&config), "127.0.0.1:7701".parse().unwrap());
         config.network.bind = "::".parse().unwrap();
+        assert_eq!(target(&config), "127.0.0.1:7701".parse().unwrap());
+        config.network.bind = "::1".parse().unwrap();
         assert_eq!(target(&config), "[::1]:7701".parse().unwrap());
         config.network.bind = "10.0.0.5".parse().unwrap();
         assert_eq!(target(&config), "10.0.0.5:7701".parse().unwrap());

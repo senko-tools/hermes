@@ -360,12 +360,13 @@ async fn not_found() -> Error {
 /// Serves `app` on `tcp`, terminating TLS unless `tls` is [`Tls::Off`], until `shutdown`
 /// completes and all connections have finished. Handlers can extract `ConnectInfo<PeerAddr>`.
 pub async fn serve(
-    tcp: TcpListener,
+    tcp: Vec<TcpListener>,
     tls: &Tls,
     app: Router,
     caps: Caps,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
+    let tcp = crate::bind::Listeners::new(tcp)?;
     let service = app.into_make_service_with_connect_info::<PeerAddr>();
     match tls {
         Tls::Off => {
@@ -409,8 +410,8 @@ impl FromRequestParts<Arc<AppState>> for ClientAddr {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeerAddr(pub SocketAddr);
 
-impl Connected<IncomingStream<'_, Capped<TcpListener>>> for PeerAddr {
-    fn connect_info(stream: IncomingStream<'_, Capped<TcpListener>>) -> Self {
+impl Connected<IncomingStream<'_, Capped<crate::bind::Listeners>>> for PeerAddr {
+    fn connect_info(stream: IncomingStream<'_, Capped<crate::bind::Listeners>>) -> Self {
         PeerAddr(*stream.remote_addr())
     }
 }

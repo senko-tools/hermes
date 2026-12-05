@@ -93,9 +93,9 @@ pub async fn spawn(name: &str, voice: bool, configure: impl FnOnce(&mut Config))
     };
     tokio::spawn(crate::server::run(
         state.clone(),
-        tcp,
+        vec![tcp],
         tls,
-        quic.map(|(endpoint, _)| endpoint),
+        quic.map(|(endpoint, _)| endpoint).into_iter().collect(),
         signal,
     ));
     TestServer {
