@@ -803,6 +803,7 @@ impl Shell {
                     .instance(&inst)
                     .map(|s| view::voice_in_space(s, id))
                     .unwrap_or_default();
+                let previewed = self.previewing(&inst, id).is_some();
                 let element = rail_icon(format!("rail-space-{inst}-{id}"))
                     .relative()
                     .children(marker)
@@ -852,6 +853,24 @@ impl Shell {
                             voice,
                             selected,
                         )))
+                    })
+                    // Viewed as someone else (#96).
+                    .when(previewed, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(px(-2.))
+                                .size(px(VOICE_CHIP))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .border_2()
+                                .border_color(theme::sidebar())
+                                .bg(theme::raised())
+                                .child(icon(assets::EYE, 11., theme::accent())),
+                        )
                     })
                     .into_any_element()
             })
@@ -1811,6 +1830,9 @@ impl Shell {
     /// A channel was dropped at `place` of another: reorders the channels. The list changes
     /// at once; the server's answer only confirms it (or puts it back).
     pub fn drop_item(&mut self, dragged: Item, target: Item, place: Place, cx: &mut Context<Self>) {
+        if self.refused_while_previewing(&dragged.inst, dragged.space, cx) {
+            return;
+        }
         let moves = {
             let store = self.core.store();
             store

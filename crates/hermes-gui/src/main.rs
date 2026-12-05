@@ -64,6 +64,7 @@ mod unencrypted;
 mod update_notes;
 mod updater_window;
 mod user_menu;
+mod view_as;
 mod voice;
 mod watchdog;
 mod webp_anim;

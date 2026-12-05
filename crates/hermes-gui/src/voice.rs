@@ -190,6 +190,9 @@ impl Shell {
     /// starts a call. While a join runs, further requests do nothing; while leaving runs, the
     /// join waits for it (it used to be dropped: "joining back did nothing").
     pub fn join_voice(&mut self, inst: InstanceId, channel: Id, cx: &mut Context<Self>) {
+        if self.refused_in_channel(&inst, channel, cx) {
+            return;
+        }
         let key = (inst.clone(), channel);
         if self.leaving_voice {
             self.join_after_leave = Some(key);

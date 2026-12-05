@@ -17,7 +17,7 @@ use hermes_client_core::proto::models::{
     AuditAction, AuditEntry, Ban, ChannelKind, Invite, Member, Override, Role,
 };
 use hermes_client_core::proto::permissions::{CATALOG, PermissionGroup, Permissions};
-use hermes_client_core::store::InstanceStore;
+use hermes_client_core::store::{InstanceStore, ViewAs};
 use hermes_client_core::{CoreError, InstanceId, now_ms, time, view};
 
 use crate::assets::{self, icon};
@@ -495,6 +495,14 @@ impl Shell {
         cx.notify();
     }
 
+    /// Refuses a change while the open server is previewed as someone else (#96).
+    fn settings_refused(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((inst, space)) = self.open_space_page.clone() else {
+            return false;
+        };
+        self.refused_while_previewing(&inst, space, cx)
+    }
+
     fn open_page(&mut self) -> Option<&mut SpacePage> {
         let key = self.open_space_page.clone()?;
         self.space_pages.get_mut(&key)
@@ -664,6 +672,9 @@ impl Shell {
     }
 
     fn save_overview(&mut self, key: (InstanceId, Id), cx: &mut Context<Self>) {
+        if self.settings_refused(cx) {
+            return;
+        }
         let Some(page) = self.space_pages.get(&key) else {
             return;
         };
@@ -763,6 +774,9 @@ impl Shell {
     }
 
     fn create_role(&mut self, cx: &mut Context<Self>) {
+        if self.settings_refused(cx) {
+            return;
+        }
         let Some((inst, space)) = self.open_space_page.clone() else {
             return;
         };
@@ -809,6 +823,9 @@ impl Shell {
     }
 
     fn save_role(&mut self, cx: &mut Context<Self>) {
+        if self.settings_refused(cx) {
+            return;
+        }
         let Some(key) = self.open_space_page.clone() else {
             return;
         };
@@ -842,6 +859,9 @@ impl Shell {
     }
 
     fn move_role(&mut self, role: Id, delta: isize, cx: &mut Context<Self>) {
+        if self.settings_refused(cx) {
+            return;
+        }
         let Some((inst, space)) = self.open_space_page.clone() else {
             return;
         };
@@ -871,6 +891,7 @@ impl Shell {
         moves: Vec<RolePosition>,
         cx: &mut Context<Self>,
     ) {
+        // Its callers refuse while previewing (`settings_refused`).
         if moves.is_empty() {
             return;
         }
@@ -884,6 +905,9 @@ impl Shell {
 
     /// A role was dropped on another.
     pub fn drop_role(&mut self, dragged: Item, target: Item, cx: &mut Context<Self>) {
+        if self.settings_refused(cx) {
+            return;
+        }
         let moves = {
             let store = self.core.store();
             store.instance(&dragged.inst).and_then(|s| {
@@ -962,6 +986,9 @@ impl Shell {
     }
 
     fn set_override(&mut self, flag: Permissions, tri: Tri, cx: &mut Context<Self>) {
+        if self.settings_refused(cx) {
+            return;
+        }
         let Some(key) = self.open_space_page.clone() else {
             return;
         };
@@ -1006,6 +1033,9 @@ impl Shell {
     }
 
     fn move_channel_step(&mut self, channel: Id, delta: i32, cx: &mut Context<Self>) {
+        if self.settings_refused(cx) {
+            return;
+        }
         let Some((inst, space)) = self.open_space_page.clone() else {
             return;
         };
@@ -1030,6 +1060,9 @@ impl Shell {
     // ---- members ------------------------------------------------------------------------------
 
     fn set_member_role(&mut self, user: Id, role: Id, on: bool, cx: &mut Context<Self>) {
+        if self.settings_refused(cx) {
+            return;
+        }
         let Some((inst, space)) = self.open_space_page.clone() else {
             return;
         };
@@ -1066,6 +1099,9 @@ impl Shell {
         ok: &str,
         cx: &mut Context<Self>,
     ) {
+        if self.settings_refused(cx) {
+            return;
+        }
         let Some((inst, space)) = self.open_space_page.clone() else {
             return;
         };
@@ -1108,6 +1144,17 @@ impl Shell {
                 if let Some(page) = self.open_page() {
                     page.member = Some(user);
                 }
+            }
+            (Target::Role(inst, space, role), Action::ViewServerAs) => {
+                // `@everyone` alone is an empty list: it is always counted.
+                let roles = if role == space { vec![] } else { vec![role] };
+                self.start_view_as(inst, space, ViewAs::Roles(roles), window, cx);
+            }
+            (Target::Member(inst, Some(space), user), Action::ViewServerAs) => {
+                self.start_view_as(inst, space, ViewAs::Member(user), window, cx);
+            }
+            (Target::Space(inst, space), Action::StopViewingAs) => {
+                self.stop_view_as(inst, space, cx);
             }
             (Target::Role(inst, space, role), Action::EditRole) => {
                 self.open_space_settings(inst, space, Tab::Roles, window, cx);

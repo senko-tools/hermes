@@ -1529,6 +1529,7 @@ impl Shell {
     pub fn render_notices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut notices = Vec::new();
         notices.extend(self.call_notice(cx));
+        notices.extend(self.view_as_notice(cx));
         if let Page::Chat(inst, _) = &self.page {
             notices.extend(self.connection_notice(inst, cx));
         }

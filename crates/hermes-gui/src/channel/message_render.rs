@@ -737,6 +737,9 @@ impl Shell {
         if let Some(view) = self.chats.get_mut(&(inst.clone(), channel)) {
             view.palette = None;
         }
+        if self.refused_in_channel(&inst, channel, cx) {
+            return;
+        }
         // A new emoji on a message that has as many as the server takes: said here, not sent.
         if add {
             let max = self.limits(&inst).max_reactions as usize;

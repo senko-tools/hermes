@@ -159,6 +159,12 @@ pub enum Purpose {
     TwoFactorConfirm(InstanceId),
     TwoFactorDisable(InstanceId),
     DeleteAccount(InstanceId),
+    /// Shows a server as several roles together (#96): the roles of the checkboxes, in order.
+    ViewAsRoles {
+        inst: InstanceId,
+        space: Id,
+        roles: Vec<Id>,
+    },
     /// An instance owner deletes someone's account (#89).
     AdminDeleteUser {
         inst: InstanceId,
@@ -963,6 +969,48 @@ impl Shell {
         self.finish(fields);
     }
 
+    /// Picks the roles to view a server as; `@everyone` is always counted.
+    pub fn open_form_view_as_roles(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let roles: Vec<(Id, String)> = {
+            let store = self.core.store();
+            store
+                .instance(&inst)
+                .and_then(|s| s.spaces.get(&space))
+                .map(|st| {
+                    st.roles
+                        .iter()
+                        .filter(|r| !r.is_everyone())
+                        .map(|r| (r.id, r.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let form = Form::new(
+            Purpose::ViewAsRoles {
+                inst,
+                space,
+                roles: roles.iter().map(|(id, _)| *id).collect(),
+            },
+            "View server as",
+            "View",
+        )
+        .text(
+            "See the server as someone with these roles (and @everyone) sees it. Only this \
+             window changes, and nothing can be changed until you stop.",
+        );
+        let mut fields = Self::fields(form, window, cx);
+        for (_, name) in &roles {
+            fields = fields.check(name, "", false);
+        }
+        self.finish(fields);
+    }
+
     /// `messages_go`: the server's config deletes the account's messages too.
     pub fn open_form_admin_delete_user(
         &mut self,
@@ -1034,7 +1082,9 @@ impl Shell {
         match result {
             Ok(text) => {
                 self.close_later("form", |s| s.form = None, cx);
-                self.info(text, cx);
+                if !text.is_empty() {
+                    self.info(text, cx);
+                }
             }
             Err(err) => {
                 if let Some(form) = &mut self.form {
@@ -1048,14 +1098,14 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn submit_form(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn submit_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.form.take() else { return };
         if form.busy {
             self.cancel_closing("form");
             self.form = Some(form);
             return;
         }
-        let result = self.start_submit(&form, cx);
+        let result = self.start_submit(&form, window, cx);
         self.cancel_closing("form");
         self.form = Some(form);
         let form = self.form.as_mut().expect("just put back");
@@ -1067,7 +1117,12 @@ impl Shell {
     }
 
     /// Starts the request of a submitted form, or says what to fix first.
-    fn start_submit(&mut self, form: &Form, cx: &mut Context<Self>) -> Result<(), String> {
+    fn start_submit(
+        &mut self,
+        form: &Form,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let core = self.core.clone();
         match form.purpose.clone() {
             Purpose::JoinServer => {
@@ -1430,6 +1485,23 @@ impl Shell {
                     core.rest(&inst)?.two_factor_disable(password, code).await?;
                     Ok("Two-factor login is off".to_owned())
                 });
+            }
+            Purpose::ViewAsRoles { inst, space, roles } => {
+                let chosen: Vec<Id> = roles
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| form.checked(*i))
+                    .map(|(_, id)| *id)
+                    .collect();
+                self.start_view_as(
+                    inst,
+                    space,
+                    hermes_client_core::store::ViewAs::Roles(chosen),
+                    window,
+                    cx,
+                );
+                // Closes the form: what changed shows in the notice.
+                self.form_call(cx, async { Ok(String::new()) });
             }
             Purpose::AdminDeleteUser { inst, user, handle } => {
                 let typed = form.value(0, cx);

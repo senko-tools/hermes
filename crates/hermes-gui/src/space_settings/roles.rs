@@ -73,11 +73,33 @@ impl Shell {
                 |this, _, cx| this.create_role(cx),
                 cx,
             )
-            .into_any_element()
+        });
+        // Several roles at once (#96); one role or member is in its menu.
+        let view_as = s.can_view_as(space).then(|| {
+            let inst = page.inst.clone();
+            crate::ui::button(
+                self,
+                "role-view-as",
+                "View server as…",
+                ButtonKind::Secondary,
+                true,
+                move |this, window, cx| {
+                    this.open_form_view_as_roles(inst.clone(), space, window, cx);
+                },
+                cx,
+            )
+        });
+        let actions = (create.is_some() || view_as.is_some()).then(|| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .children(view_as)
+                .children(create)
+                .into_any_element()
         });
         page_body_with(
             "Roles",
-            create,
+            actions,
             Some(
                 "Roles give members permissions: each of their roles' and @everyone's. Higher \
                  roles can manage lower ones; drag a role to change the order.",

@@ -49,6 +49,23 @@ impl Shell {
             .filter(|_| !view.unread_jump_done && !view.divider_seen.get());
         let selected_count = view.selected.len();
         let can_send = s.is_some_and(|s| view::can(s, channel, Permissions::SEND_MESSAGES));
+        // A previewed server (#96): who it is shown as, and whether they could open this.
+        let previewing = s.and_then(|s| view::previewing(s, s.space_of(channel)?));
+        if let Some(who) = &previewing
+            && !s.is_some_and(|s| view::can(s, channel, Permissions::VIEW_CHANNEL))
+        {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .text_color(theme::text_tertiary())
+                .child(icon(assets::LOCK, 20., theme::text_tertiary()))
+                .child(format!("{who} can't see this channel."))
+                .into_any_element();
+        }
         let reply_name = view.reply_to.map(|id| {
             s.and_then(|s| {
                 s.window(channel)?
@@ -257,6 +274,22 @@ impl Shell {
 
         let bottom = if selected_count > 0 {
             self.render_selection_bar(&key, selected_count, cx)
+        } else if let Some(who) = &previewing {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(20.))
+                .py(px(16.))
+                .text_size(theme::secondary_size())
+                .text_color(theme::text_tertiary())
+                .child(icon(assets::LOCK, 14., theme::text_tertiary()))
+                .child(if can_send {
+                    format!("{who} could send messages here. Stop the preview to send yours.")
+                } else {
+                    format!("{who} cannot send messages in this channel.")
+                })
+                .into_any_element()
         } else if !can_send {
             div()
                 .flex()
