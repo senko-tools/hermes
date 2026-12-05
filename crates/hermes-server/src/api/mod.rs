@@ -14,7 +14,7 @@ mod dms;
 mod friends;
 pub(crate) mod instance;
 mod invites;
-mod members;
+pub(crate) mod members;
 mod messages;
 pub mod pages;
 mod perms;
@@ -156,7 +156,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/users/{id}", get(users::get))
         .route("/search", get(search::search))
         .route("/admin/users", get(admin::list_users))
-        .route("/admin/users/{id}", patch(admin::update_user))
+        .route(
+            "/admin/users/{id}",
+            patch(admin::update_user).delete(admin::delete_user),
+        )
         .route("/spaces", post(spaces::create))
         .route("/spaces/{id}", patch(spaces::update).delete(spaces::delete))
         .route("/spaces/{id}/transfer", post(spaces::transfer))

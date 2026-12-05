@@ -134,6 +134,7 @@ pub async fn run(state: &AppState, now: i64) -> Result<(), sqlx::Error> {
     .execute(&state.db.write)
     .await?;
     retention(state, now).await?;
+    crate::accounts::purge_due(state, now).await?;
     let sessions = expired_sessions(state, now).await?;
     if !sessions.is_empty() {
         tracing::info!("ending {} unused sessions", sessions.len());

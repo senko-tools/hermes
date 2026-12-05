@@ -41,6 +41,7 @@ pub struct Config {
     pub registration: RegistrationConfig,
     pub limits: LimitsConfig,
     pub privacy: PrivacyConfig,
+    pub accounts: AccountsConfig,
     pub voice: VoiceConfig,
     pub log: LogConfig,
 }
@@ -336,6 +337,25 @@ impl Default for PrivacyConfig {
             message_retention_days: 0,
             deleted_message_retention_days: 0,
             audit_retention_days: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AccountsConfig {
+    /// For how many days a deleted account can still be restored by signing in; 0 = deleted at
+    /// once.
+    pub deletion_grace_days: u32,
+    /// Whether an account deleted by an instance owner loses its messages too.
+    pub delete_messages_on_removal: bool,
+}
+
+impl Default for AccountsConfig {
+    fn default() -> Self {
+        AccountsConfig {
+            deletion_grace_days: 14,
+            delete_messages_on_removal: false,
         }
     }
 }

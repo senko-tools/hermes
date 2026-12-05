@@ -34,6 +34,30 @@ pub enum UserCommand {
         #[arg(action = clap::ArgAction::Set)]
         tagless: bool,
     },
+    /// Make an account an instance owner. Asks you to type the username to confirm.
+    SetOwner {
+        username: String,
+        /// Skip the typed confirmation, for scripts.
+        #[arg(long)]
+        yes_i_understand: bool,
+    },
+    /// Make an instance owner an ordinary account again (admin rights stay).
+    UnsetOwner { username: String },
+}
+
+/// What `set-owner` prints before it asks. Plain text: it is read over SSH in any terminal.
+const OWNER_WARNING: &str = "\
+WARNING: an instance owner can do anything in the app:
+  - delete any account
+  - change every instance setting
+  - read the admin log
+  - take over any server
+Nobody can disable, demote or delete an owner from the app, not even another owner.
+Only someone with access to this server's command line can undo this.";
+
+/// Whether `answer` (a typed line) confirms the account `handle`.
+fn confirms(answer: &str, handle: &str) -> bool {
+    answer.trim().trim_start_matches('@').to_lowercase() == handle
 }
 
 /// A random password of 16 letters and digits (no look-alikes such as 0/O and 1/l).
@@ -97,26 +121,63 @@ async fn execute(db: &Db, command: UserCommand) -> Result<(), String> {
         UserCommand::List => {
             let users = db::users::list(&db.read).await.map_err(dberr)?;
             println!("{:<20} {:<24} {:<10} created", "ID", "username", "flags");
-            for (id, username, display, disabled, admin, created_at) in users {
+            for u in users {
                 let mut flags = Vec::new();
-                if admin {
+                if u.instance_owner {
+                    flags.push("owner");
+                }
+                if u.instance_admin {
                     flags.push("admin");
                 }
-                if disabled {
+                if u.disabled {
                     flags.push("disabled");
                 }
-                let name = match display {
-                    Some(d) => format!("{username} ({d})"),
-                    None => username,
+                if u.pending_deletion {
+                    flags.push("deleting");
+                }
+                let name = match u.display_name {
+                    Some(d) => format!("{} ({d})", u.username),
+                    None => u.username,
                 };
                 println!(
                     "{:<20} {:<24} {:<10} {}",
-                    id.to_string(),
+                    u.id.to_string(),
                     name,
                     flags.join(","),
-                    crate::time::format_date(created_at)
+                    crate::time::format_date(u.created_at)
                 );
             }
+        }
+        UserCommand::SetOwner {
+            username,
+            yes_i_understand,
+        } => {
+            let (id, handle, ..) = find(db, &username).await?;
+            if !yes_i_understand {
+                println!("{OWNER_WARNING}");
+                print!("\nType the username ({handle}) to make it an owner: ");
+                std::io::Write::flush(&mut std::io::stdout()).map_err(|e| e.to_string())?;
+                let mut answer = String::new();
+                std::io::stdin()
+                    .read_line(&mut answer)
+                    .map_err(|e| format!("Could not read the answer: {e}"))?;
+                if !confirms(&answer, &handle) {
+                    return Err("Cancelled: nothing changed.".to_owned());
+                }
+            }
+            let mut conn = db.write.acquire().await.map_err(dberr)?;
+            db::users::set_owner(&mut conn, id, true)
+                .await
+                .map_err(dberr)?;
+            println!("{handle} is now an instance owner.");
+        }
+        UserCommand::UnsetOwner { username } => {
+            let (id, handle, ..) = find(db, &username).await?;
+            let mut conn = db.write.acquire().await.map_err(dberr)?;
+            db::users::set_owner(&mut conn, id, false)
+                .await
+                .map_err(dberr)?;
+            println!("{handle} is no longer an instance owner.");
         }
         UserCommand::Disable2fa { username } => {
             let (id, handle, ..) = find(db, &username).await?;
@@ -225,6 +286,15 @@ async fn execute(db: &Db, command: UserCommand) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_confirmation_needs_the_exact_name() {
+        assert!(confirms("alice\n", "alice"));
+        assert!(confirms("  @Alice \r\n", "alice"));
+        assert!(!confirms("yes\n", "alice"));
+        assert!(!confirms("\n", "alice"));
+        assert!(!confirms("alice#0001", "alice"));
+    }
 
     #[test]
     fn passwords_are_long_and_unambiguous() {

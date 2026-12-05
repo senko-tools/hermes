@@ -8,6 +8,7 @@ mod channel_keys;
 mod channels;
 mod cli;
 mod consistency;
+mod deletion;
 mod devices_query;
 mod dms;
 mod e2ee;

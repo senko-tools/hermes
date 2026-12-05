@@ -202,10 +202,25 @@ pub struct CachedRelationship {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedUser {
+    /// For an account waiting to be deleted, what others see ([`deactivated`]), not the real
+    /// profile, which stays in the database until the account is restored or purged.
     pub user: User,
     pub instance_admin: bool,
+    /// Owners count as admins too (see [`Cache::is_instance_admin`]).
+    pub instance_owner: bool,
     pub disabled: bool,
+    /// Deleted and waiting out the grace period (Unix milliseconds of the request). Such an
+    /// account keeps its rows but is left out of spaces, friends and blocks in the cache.
+    pub deletion_requested_at: Option<i64>,
     pub privacy: PrivacySettings,
+}
+
+/// What an account waiting to be deleted shows as: its name stays reserved, its profile goes.
+pub fn deactivated(user: &mut User) {
+    user.display_name = Some("Deactivated account".to_owned());
+    user.avatar = None;
+    user.banner = None;
+    user.status_text = None;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,8 +279,14 @@ impl CachedUser {
     pub fn current_user(&self) -> CurrentUser {
         CurrentUser {
             user: self.user.clone(),
-            instance_admin: self.instance_admin,
+            instance_admin: self.instance_admin || self.instance_owner,
+            instance_owner: self.instance_owner,
         }
+    }
+
+    /// Neither disabled nor waiting to be deleted.
+    pub fn active(&self) -> bool {
+        !self.disabled && self.deletion_requested_at.is_none()
     }
 }
 
@@ -293,18 +314,38 @@ impl SpaceState {
 impl Cache {
     /// Builds the cache from loaded rows. Rows that point at missing parents are skipped
     /// (foreign keys make that impossible in a healthy database).
-    pub fn from_snapshot(s: Snapshot) -> Self {
+    pub fn from_snapshot(mut s: Snapshot) -> Self {
+        // Accounts waiting to be deleted keep their rows, but are in no space and have no
+        // friends or blocks until they are restored.
+        let pending: HashSet<Id> = s
+            .users
+            .iter()
+            .filter(|r| r.deletion_requested_at.is_some())
+            .map(|r| r.user.id)
+            .collect();
+        if !pending.is_empty() {
+            s.relationships
+                .retain(|r| !pending.contains(&r.user_low) && !pending.contains(&r.user_high));
+            s.blocks
+                .retain(|(a, b)| !pending.contains(a) && !pending.contains(b));
+            s.members.retain(|m| !pending.contains(&m.user_id));
+        }
         let mut cache = Cache {
             users: s
                 .users
                 .into_iter()
                 .map(|r| {
-                    let user = CachedUser {
+                    let mut user = CachedUser {
                         user: r.user,
                         instance_admin: r.instance_admin,
+                        instance_owner: r.instance_owner,
                         disabled: r.disabled,
+                        deletion_requested_at: r.deletion_requested_at,
                         privacy: r.privacy,
                     };
+                    if user.deletion_requested_at.is_some() {
+                        deactivated(&mut user.user);
+                    }
                     (user.user.id, user)
                 })
                 .collect(),
@@ -528,16 +569,20 @@ impl Cache {
     }
 
     pub fn is_instance_admin(&self, user_id: Id) -> bool {
-        self.users.get(&user_id).is_some_and(|u| u.instance_admin)
+        self.users
+            .get(&user_id)
+            .is_some_and(|u| u.instance_admin || u.instance_owner)
     }
 
-    /// The instance's oldest admin.
-    pub fn first_admin(&self) -> Option<Id> {
+    pub fn is_instance_owner(&self, user_id: Id) -> bool {
+        self.users.get(&user_id).is_some_and(|u| u.instance_owner)
+    }
+
+    /// Whether `user_id` was deleted and waits out the grace period.
+    pub fn pending_deletion(&self, user_id: Id) -> bool {
         self.users
-            .iter()
-            .filter(|(_, u)| u.instance_admin)
-            .map(|(id, _)| *id)
-            .min()
+            .get(&user_id)
+            .is_some_and(|u| u.deletion_requested_at.is_some())
     }
 
     pub fn member(&self, space_id: Id, user_id: Id) -> Option<Member> {

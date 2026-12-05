@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, username, display_name, disabled AS \"disabled: bool\",\n                  instance_admin AS \"instance_admin: bool\", created_at\n           FROM users ORDER BY id",
+  "query": "SELECT id, username, display_name, disabled AS \"disabled: bool\",\n                  instance_admin AS \"instance_admin: bool\",\n                  instance_owner AS \"instance_owner: bool\",\n                  deletion_requested_at IS NOT NULL AS \"pending: bool\", created_at\n           FROM users ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,25 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "instance_owner: bool",
         "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "instance_owner"
+          }
+        }
+      },
+      {
+        "name": "pending: bool",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -79,8 +96,10 @@
       true,
       false,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "a62679845f4d8f3e382e3c4529a6e88c4ebd85deeec718fcc4b1b4a0a68be241"
+  "hash": "925ad506532a03595dea500f875148c45f1c879ee2527324d318fc1c31834e88"
 }

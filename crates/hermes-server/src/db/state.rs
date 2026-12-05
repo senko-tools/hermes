@@ -14,7 +14,10 @@ use super::int;
 pub struct UserRow {
     pub user: User,
     pub instance_admin: bool,
+    pub instance_owner: bool,
     pub disabled: bool,
+    /// Deleted, waiting out the grace period (Unix milliseconds of the request).
+    pub deletion_requested_at: Option<i64>,
     pub privacy: PrivacySettings,
 }
 
@@ -102,6 +105,7 @@ async fn users(pool: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
     sqlx::query!(
         r#"SELECT u.id, u.username, u.display_name, u.status_text,
                   u.instance_admin AS "instance_admin: bool", u.disabled AS "disabled: bool",
+                  u.instance_owner AS "instance_owner: bool", u.deletion_requested_at,
                   u.dm_from, u.message_requests AS "message_requests: bool",
                   u.show_last_online AS "show_last_online: bool",
                   u.avatar_id, a.filename AS "avatar_filename?",
@@ -125,7 +129,9 @@ async fn users(pool: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
                 banner: attachment(r.banner_id, r.banner_filename),
             },
             instance_admin: r.instance_admin,
+            instance_owner: r.instance_owner,
             disabled: r.disabled,
+            deletion_requested_at: r.deletion_requested_at,
             privacy: PrivacySettings {
                 dm_from: super::users::parse_dm_from(&r.dm_from),
                 message_requests: r.message_requests,

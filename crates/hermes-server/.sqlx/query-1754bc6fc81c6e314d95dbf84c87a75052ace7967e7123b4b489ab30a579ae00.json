@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, disabled AS \"disabled: bool\", instance_admin AS \"instance_admin: bool\",\n                  username\n           FROM users ORDER BY id",
+  "query": "SELECT id, disabled AS \"disabled: bool\", instance_admin AS \"instance_admin: bool\",\n                  instance_owner AS \"instance_owner: bool\", username\n           FROM users ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,19 @@
         }
       },
       {
-        "name": "username",
+        "name": "instance_owner: bool",
         "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "instance_owner"
+          }
+        }
+      },
+      {
+        "name": "username",
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -55,8 +66,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "d4fce31bd23cd24621b2237c0cbdd9bafe21e2b9b9d7574570e043b94e960528"
+  "hash": "1754bc6fc81c6e314d95dbf84c87a75052ace7967e7123b4b489ab30a579ae00"
 }

@@ -105,6 +105,23 @@ pub async fn set_flags(
     Ok(())
 }
 
+/// Makes or unmakes an instance owner (the user commands only; never through the API).
+pub async fn set_owner(
+    conn: &mut SqliteConnection,
+    user_id: Id,
+    owner: bool,
+) -> Result<(), sqlx::Error> {
+    let id = user_id.to_i64();
+    sqlx::query!(
+        "UPDATE users SET instance_owner = ? WHERE id = ?",
+        owner,
+        id
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 pub async fn set_privacy(
     conn: &mut SqliteConnection,
     user_id: Id,
@@ -187,20 +204,34 @@ pub async fn delete_notification_setting(
     Ok(())
 }
 
-/// `(id, disabled, instance_admin, handle)` of every user, for the admin refresh and the CLI.
-pub async fn flags(
-    e: impl sqlx::SqliteExecutor<'_>,
-) -> Result<Vec<(Id, bool, bool, String)>, sqlx::Error> {
+/// What the user commands can change about an account, as the admin refresh reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flags {
+    pub id: Id,
+    pub disabled: bool,
+    pub instance_admin: bool,
+    pub instance_owner: bool,
+    pub handle: String,
+}
+
+/// [`Flags`] of every user, for the admin refresh.
+pub async fn flags(e: impl sqlx::SqliteExecutor<'_>) -> Result<Vec<Flags>, sqlx::Error> {
     let rows = sqlx::query!(
         r#"SELECT id, disabled AS "disabled: bool", instance_admin AS "instance_admin: bool",
-                  username
+                  instance_owner AS "instance_owner: bool", username
            FROM users ORDER BY id"#
     )
     .fetch_all(e)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|r| (Id::from_i64(r.id), r.disabled, r.instance_admin, r.username))
+        .map(|r| Flags {
+            id: Id::from_i64(r.id),
+            disabled: r.disabled,
+            instance_admin: r.instance_admin,
+            instance_owner: r.instance_owner,
+            handle: r.username,
+        })
         .collect())
 }
 
@@ -220,28 +251,42 @@ pub async fn by_username(
     Ok(row.map(|r| (Id::from_i64(r.id), r.username, r.disabled, r.instance_admin)))
 }
 
-/// `(id, username, display_name, disabled, instance_admin, created_at)` of every user.
-pub async fn list(
-    e: impl sqlx::SqliteExecutor<'_>,
-) -> Result<Vec<(Id, String, Option<String>, bool, bool, i64)>, sqlx::Error> {
+/// An account as `hermes-server user list` shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub id: Id,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub disabled: bool,
+    pub instance_admin: bool,
+    pub instance_owner: bool,
+    /// Deleted and waiting out the grace period.
+    pub pending_deletion: bool,
+    pub created_at: i64,
+}
+
+/// Every user, oldest first.
+pub async fn list(e: impl sqlx::SqliteExecutor<'_>) -> Result<Vec<Listed>, sqlx::Error> {
     let rows = sqlx::query!(
         r#"SELECT id, username, display_name, disabled AS "disabled: bool",
-                  instance_admin AS "instance_admin: bool", created_at
+                  instance_admin AS "instance_admin: bool",
+                  instance_owner AS "instance_owner: bool",
+                  deletion_requested_at IS NOT NULL AS "pending: bool", created_at
            FROM users ORDER BY id"#
     )
     .fetch_all(e)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|r| {
-            (
-                Id::from_i64(r.id),
-                r.username,
-                r.display_name,
-                r.disabled,
-                r.instance_admin,
-                r.created_at,
-            )
+        .map(|r| Listed {
+            id: Id::from_i64(r.id),
+            username: r.username,
+            display_name: r.display_name,
+            disabled: r.disabled,
+            instance_admin: r.instance_admin,
+            instance_owner: r.instance_owner,
+            pending_deletion: r.pending,
+            created_at: r.created_at,
         })
         .collect())
 }

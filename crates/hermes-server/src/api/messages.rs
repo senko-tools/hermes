@@ -334,6 +334,15 @@ pub async fn send(
         {
             return Err(Error::dms_not_accepted());
         }
+        if t.kind == ChannelKind::Dm
+            && cache.channels.get(&channel_id).is_some_and(|c| {
+                c.recipient_ids
+                    .iter()
+                    .any(|id| *id != auth.user_id && cache.pending_deletion(*id))
+            })
+        {
+            return Err(super::dms::deactivated());
+        }
         let resolved = messages::resolve_mentions(&cache, channel_id, auth.user_id, t.perms, raw);
         let slowmode = Some(t.slowmode_secs)
             .filter(|&secs| secs > 0 && !t.perms.contains(Permissions::BYPASS_SLOWMODE));

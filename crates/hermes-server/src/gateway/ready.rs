@@ -102,6 +102,7 @@ pub fn build(state: &AppState, user_id: Id, session_id: String, rows: Rows) -> O
             name: config.instance.name.clone(),
             limits: config.instance_limits(),
             features: crate::api::instance::features(),
+            deletion_grace_days: config.accounts.deletion_grace_days,
         },
     })
 }

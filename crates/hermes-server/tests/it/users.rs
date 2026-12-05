@@ -679,7 +679,11 @@ async fn two_factor_confirms_only_the_secret_it_checked() {
 
 #[tokio::test]
 async fn deleting_an_account_leaves_no_name_behind() {
-    let server = start("users-delete", RegistrationMode::Open).await;
+    // Without a grace period, as before #87; tests/it/deletion.rs has the grace period.
+    let server = common::start_with("users-delete", RegistrationMode::Open, |state| {
+        state.config.accounts.deletion_grace_days = 0;
+    })
+    .await;
     let (owner, _, space_id) = server.owner().await;
     let (alice, _) = server.member(&owner, &space_id, "alice").await;
     let general = server.channel_id(&space_id, "general");

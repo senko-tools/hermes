@@ -108,7 +108,7 @@ pub async fn change_username(
         ));
     }
     let _writes = state.writes.lock().await;
-    let (mut user, instance_admin, tag) = {
+    let (mut user, current, tag) = {
         let cache = state.cache();
         let old = cache
             .users
@@ -128,7 +128,7 @@ pub async fn change_username(
                     .ok_or_else(|| Error::new(ErrorCode::Conflict, "This username is taken"))?,
             ),
         };
-        (old.user.clone(), old.instance_admin, tag)
+        (old.user.clone(), old.current_user(), tag)
     };
     user.username = name;
     user.discriminator = tag;
@@ -136,10 +136,7 @@ pub async fn change_username(
     set_handle(&mut tx, auth.user_id, &user.handle()).await?;
     tx.commit().await?;
     publish_user_update(&state, &user);
-    Ok(Json(CurrentUser {
-        user,
-        instance_admin,
-    }))
+    Ok(Json(CurrentUser { user, ..current }))
 }
 
 /// Stores a new handle. The cache was checked first, but registering does not hold the writes
@@ -241,7 +238,7 @@ pub async fn update_me(
     }
     Ok(Json(CurrentUser {
         user,
-        instance_admin: old.instance_admin,
+        ..old.current_user()
     }))
 }
 

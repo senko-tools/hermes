@@ -16,7 +16,7 @@ use crate::state::AppState;
 /// How often the database is compared with the cache.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Copies `disabled` / `instance_admin` from the database into the cache, forgets cached REST
+/// Copies `disabled` / `instance_admin` / `instance_owner` from the database into the cache, forgets cached REST
 /// sessions and closes gateway connections whose REST session was deleted (a password reset or a disabled account).
 /// Returns how many users changed and how many connections were closed.
 pub async fn refresh(state: &AppState) -> Result<(usize, usize), sqlx::Error> {
@@ -29,13 +29,24 @@ pub async fn refresh(state: &AppState) -> Result<(usize, usize), sqlx::Error> {
     let mut renamed = Vec::new();
     {
         let mut cache = state.cache_mut();
-        for (id, disabled, instance_admin, handle) in flags {
+        for db::users::Flags {
+            id,
+            disabled,
+            instance_admin,
+            instance_owner,
+            handle,
+        } in flags
+        {
             let Some(user) = cache.users.get_mut(&id) else {
                 continue;
             };
-            if user.disabled != disabled || user.instance_admin != instance_admin {
+            if user.disabled != disabled
+                || user.instance_admin != instance_admin
+                || user.instance_owner != instance_owner
+            {
                 user.disabled = disabled;
                 user.instance_admin = instance_admin;
+                user.instance_owner = instance_owner;
                 changed += 1;
             }
             if user.user.handle() != handle {

@@ -1,6 +1,5 @@
 //! What someone does with their own account: two-factor login, blocking, export and deletion.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -10,15 +9,14 @@ use hermes_proto::api::{
     DeleteAccountRequest, TwoFactorCode, TwoFactorDisable, TwoFactorPassword, TwoFactorSecret,
     TwoFactorStatus,
 };
-use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use serde_json::{Value, json};
 use sqlx::Row as _;
 
 use super::{ApiResult, Error, Json, Path};
+use crate::accounts;
 use crate::auth::{self, Auth, totp};
 use crate::db;
-use crate::gateway::bus::Audience;
 use crate::ratelimit::Action;
 use crate::state::AppState;
 use crate::time::now_ms;
@@ -241,8 +239,8 @@ pub async fn export(State(state): State<Arc<AppState>>, auth: Auth) -> ApiResult
     })))
 }
 
-/// Removes what identifies the person. Messages stay under a nameless account unless asked to
-/// go too, as other people's conversations would otherwise lose their sense.
+/// Deletes my account: at once, or after `accounts.deletion_grace_days` during which signing in
+/// can restore it ([`crate::accounts`]).
 pub async fn delete(
     State(state): State<Arc<AppState>>,
     auth: Auth,
@@ -251,121 +249,28 @@ pub async fn delete(
     state.throttle(auth.user_id, Action::Password)?;
     confirm_password(&state, auth.user_id, req.password).await?;
     let _writes = state.writes.lock().await;
-    let spaces: Vec<Id> = {
-        let cache = state.cache();
-        if cache
-            .spaces
-            .values()
-            .any(|s| s.space.owner_id == auth.user_id)
-        {
-            return Err(Error::bad_request(
-                "Give away or delete the servers you own first",
-            ));
-        }
-        cache
-            .spaces
-            .values()
-            .filter(|s| s.members.contains_key(&auth.user_id))
-            .map(|s| s.space.id)
-            .collect()
-    };
-    let sessions: Vec<Id> = db::auth::list_sessions(&state.db.read, auth.user_id)
-        .await?
-        .iter()
-        .map(|s| s.id)
-        .collect();
-    super::devices::revoke_sessions(&state, &sessions).await?;
-
-    let id = auth.user_id.to_i64();
-    let name = format!("deleted-{}", auth.user_id);
-    let mut tx = state.db.write.begin().await?;
-    for sql in [
-        "DELETE FROM space_members WHERE user_id = ?",
-        "DELETE FROM sessions WHERE user_id = ?",
-        "DELETE FROM relationships WHERE user_low = ?1 OR user_high = ?1",
-        "DELETE FROM user_blocks WHERE user_id = ?1 OR blocked_id = ?1",
-        "DELETE FROM notification_settings WHERE user_id = ?",
-    ] {
-        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
-    }
-    sqlx::query(
-        "UPDATE users SET username = ?, display_name = NULL, status_text = NULL, avatar_id = NULL,
-           banner_id = NULL, password_hash = '!', disabled = 1, totp_secret = NULL,
-           totp_pending = NULL, last_online_at = NULL
-         WHERE id = ?",
-    )
-    .bind(&name)
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
-    let mut by_channel: HashMap<Id, Vec<Id>> = HashMap::new();
-    if req.delete_messages {
-        let rows = sqlx::query(
-            "UPDATE messages SET content = '', e2ee = NULL, deleted = 1, pinned = 0
-             WHERE author_id = ? AND deleted = 0 RETURNING id, channel_id",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut all = Vec::with_capacity(rows.len());
-        for row in rows {
-            let message = Id::from_i64(row.try_get("id")?);
-            all.push(message);
-            by_channel
-                .entry(Id::from_i64(row.try_get("channel_id")?))
-                .or_default()
-                .push(message);
-        }
-        db::messages::clear_deleted_extras_of(&mut tx, &all).await?;
-    }
-    let touched: Vec<Id> = by_channel.keys().copied().collect();
-    let last = db::messages::refresh_last_message_ids(&mut tx, &touched).await?;
-    tx.commit().await?;
-
-    let user = {
-        let mut cache = state.cache_mut();
-        for space in &spaces {
-            cache.remove_member(*space, auth.user_id);
-        }
-        if let Some(others) = cache.relationships.remove(&auth.user_id) {
-            for other in others.keys() {
-                if let Some(list) = cache.relationships.get_mut(other) {
-                    list.remove(&auth.user_id);
-                }
-            }
-        }
-        cache.blocks.remove(&auth.user_id);
-        for list in cache.blocks.values_mut() {
-            list.remove(&auth.user_id);
-        }
-        cache.users.get_mut(&auth.user_id).map(|cached| {
-            cached.disabled = true;
-            cached.user.username = name;
-            cached.user.discriminator = None;
-            cached.user.display_name = None;
-            cached.user.avatar = None;
-            cached.user.banner = None;
-            cached.user.clone()
-        })
-    };
-    state.revoke_sessions(&sessions);
-    for space in spaces {
-        super::members::publish_removal(&state, space, auth.user_id);
-    }
-    for (channel_id, mut ids) in by_channel {
-        ids.sort();
-        state.publish(
-            ServerEvent::MessageDeleteBulk { ids, channel_id },
-            Audience::Channel(channel_id),
-        );
-    }
-    crate::messages::publish_last_messages(&state, &last);
-    if let Some(user) = user {
-        let audience = state.cache().profile_audience(auth.user_id);
-        state.publish(
-            ServerEvent::UserUpdate(user),
-            Audience::Users(audience.into_iter().collect()),
-        );
+    refuse_space_owner(
+        &state,
+        auth.user_id,
+        "Give away or delete the servers you own first",
+    )?;
+    if state.config.accounts.deletion_grace_days == 0 {
+        accounts::purge(&state, auth.user_id, req.delete_messages).await?;
+    } else {
+        accounts::deactivate(&state, auth.user_id, req.delete_messages, now_ms()).await?;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// An account that owns servers cannot be deleted: they would be left without an owner.
+pub(super) fn refuse_space_owner(state: &AppState, user_id: Id, message: &str) -> ApiResult<()> {
+    if state
+        .cache()
+        .spaces
+        .values()
+        .any(|s| s.space.owner_id == user_id)
+    {
+        return Err(Error::bad_request(message));
+    }
+    Ok(())
 }

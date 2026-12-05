@@ -22,6 +22,7 @@ pub async fn get(State(state): State<Arc<AppState>>) -> Json<InstanceResponse> {
             enabled: config.voice.enabled,
         },
         features: features(),
+        deletion_grace_days: config.accounts.deletion_grace_days,
     })
 }
 

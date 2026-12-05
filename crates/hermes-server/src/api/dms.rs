@@ -43,6 +43,9 @@ pub async fn list(State(state): State<Arc<AppState>>, auth: Auth) -> ApiResult<J
 
 /// `dm_policy`: with `shared_space`, the caller must share a space with `other` or be their friend.
 fn check_policy(state: &AppState, cache: &Cache, user_id: Id, other: Id) -> ApiResult<()> {
+    if cache.pending_deletion(other) {
+        return Err(deactivated());
+    }
     match state.config.privacy.dm_policy {
         DmPolicy::Anyone => Ok(()),
         DmPolicy::SharedSpace
@@ -54,6 +57,11 @@ fn check_policy(state: &AppState, cache: &Cache, user_id: Id, other: Id) -> ApiR
             "You can only message users who share a space with you",
         )),
     }
+}
+
+/// Accounts waiting to be deleted get no messages.
+pub(super) fn deactivated() -> Error {
+    Error::forbidden("This account is deactivated")
 }
 
 /// How a new DM from `sender` reaches `other` under `other`'s privacy settings: directly

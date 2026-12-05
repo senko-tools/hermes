@@ -188,7 +188,9 @@ pub async fn register(
             banner: None,
         },
         instance_admin: first_user,
+        instance_owner: first_user,
         disabled: false,
+        deletion_requested_at: None,
         privacy: PrivacySettings::default(),
     };
     let current = user.current_user();
@@ -324,6 +326,25 @@ async fn login_checked(
             "Wrong name or password. If several people have your name, add its # number.",
         ));
     };
+    // Asked before the code, so the code is only used once: by the sign-in that restores it.
+    let pending = state
+        .cache()
+        .users
+        .get(&credentials.user_id)
+        .and_then(|u| u.deletion_requested_at);
+    if let Some(requested_at) = pending
+        && !req.restore
+    {
+        let deletes_at =
+            crate::accounts::deletes_at(requested_at, state.config.accounts.deletion_grace_days);
+        return Err(Error(ApiError {
+            deletes_at: Some(deletes_at),
+            ..ApiError::new(
+                ErrorCode::AccountPendingDeletion,
+                "This account is scheduled for deletion. The desktop app can restore it when you sign in.",
+            )
+        }));
+    }
     if let Some(secret) = &credentials.totp_secret {
         let now = u64::try_from(now_ms() / 1000).unwrap_or(0);
         match req.totp.as_deref() {
@@ -354,6 +375,28 @@ async fn login_checked(
             ErrorCode::AccountDisabled,
             "This account is disabled",
         ));
+    }
+    if pending.is_some() {
+        let _writes = state.writes.lock().await;
+        // Checked again under the lock: another sign-in may have restored it, or the purge run.
+        if state.cache().pending_deletion(credentials.user_id) {
+            crate::accounts::restore(state, credentials.user_id).await?;
+            tracing::info!(
+                target: AUTH,
+                "{} restored their account",
+                logging::who(state, credentials.user_id)
+            );
+        } else if state
+            .cache()
+            .users
+            .get(&credentials.user_id)
+            .is_none_or(|u| u.disabled)
+        {
+            return Err(Error::new(
+                ErrorCode::InvalidCredentials,
+                "This account no longer exists",
+            ));
+        }
     }
     let user = state
         .cache()

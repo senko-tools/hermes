@@ -180,6 +180,7 @@ pub struct NewUser<'a> {
     pub id: Id,
     pub username: &'a str,
     pub password_hash: &'a str,
+    /// The first account: an instance admin and owner.
     pub instance_admin: bool,
     pub created_at: i64,
 }
@@ -190,11 +191,12 @@ pub async fn insert_user(
 ) -> Result<(), sqlx::Error> {
     let id = user.id.to_i64();
     sqlx::query!(
-        "INSERT INTO users (id, username, password_hash, instance_admin, created_at)
-         VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO users (id, username, password_hash, instance_admin, instance_owner, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
         id,
         user.username,
         user.password_hash,
+        user.instance_admin,
         user.instance_admin,
         user.created_at
     )

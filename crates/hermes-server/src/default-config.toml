@@ -71,6 +71,10 @@ message_retention_days = 0          # messages older than this are deleted for g
 deleted_message_retention_days = 0  # what is left of deleted messages goes after this long; 0 = kept
 audit_retention_days = 0            # audit log entries older than this go; 0 = kept
 
+[accounts]
+deletion_grace_days = 14            # a deleted account can be restored by signing in for this long; 0 = at once
+delete_messages_on_removal = false  # an account deleted by an instance owner loses its messages too
+
 [voice]
 enabled = true
 default_bitrate = 64000             # bits/s, per new voice channel

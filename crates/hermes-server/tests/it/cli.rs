@@ -488,6 +488,52 @@ fn user_commands_change_accounts() {
         [(1, 0)]
     );
 
+    // A wrong name typed at the warning changes nothing.
+    let mut child = server(dir.path())
+        .args(["user", "set-owner", "alice"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write as _;
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"bob\n").unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).contains("WARNING"), "{}", stdout(&output));
+    assert!(stderr(&output).contains("Cancelled"), "{}", stderr(&output));
+    assert_eq!(
+        sql("SELECT instance_owner, 0 FROM users WHERE id = 42"),
+        [(0, 0)]
+    );
+    let output = server(dir.path())
+        .args(["user", "set-owner", "alice", "--yes-i-understand"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        sql("SELECT instance_owner, 0 FROM users WHERE id = 42"),
+        [(1, 0)]
+    );
+    let output = server(dir.path()).args(["user", "list"]).output().unwrap();
+    assert!(
+        stdout(&output).contains("owner,admin"),
+        "{}",
+        stdout(&output)
+    );
+    let output = server(dir.path())
+        .args(["user", "unset-owner", "alice"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        sql("SELECT instance_owner, 0 FROM users WHERE id = 42"),
+        [(0, 0)]
+    );
+
     let output = server(dir.path())
         .args(["user", "disable", "alice"])
         .output()

@@ -33,7 +33,7 @@ fn find_by_handle(cache: &Cache, handle: &str) -> Option<Id> {
     let mut same_name = cache
         .users
         .values()
-        .filter(|u| !u.disabled && u.user.username == name);
+        .filter(|u| u.active() && u.user.username == name);
     match tag {
         Some(tag) => same_name
             .find(|u| u.user.discriminator.as_deref() == Some(tag))

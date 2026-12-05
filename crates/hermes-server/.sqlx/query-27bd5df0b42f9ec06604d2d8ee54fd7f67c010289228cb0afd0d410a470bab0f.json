@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE users SET instance_owner = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "27bd5df0b42f9ec06604d2d8ee54fd7f67c010289228cb0afd0d410a470bab0f"
+}

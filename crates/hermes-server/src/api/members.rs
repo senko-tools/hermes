@@ -228,7 +228,7 @@ pub async fn remove(
 }
 
 /// `member_remove` to the remaining members, `space_delete` to the removed user.
-pub(super) fn publish_removal(state: &AppState, space_id: Id, user_id: Id) {
+pub(crate) fn publish_removal(state: &AppState, space_id: Id, user_id: Id) {
     state.publish(
         ServerEvent::MemberRemove { space_id, user_id },
         Audience::space(space_id),

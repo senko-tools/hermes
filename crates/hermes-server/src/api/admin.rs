@@ -1,5 +1,6 @@
 //! `/admin/users` (PLAN.md section 10): instance admins list users, disable them and give or
-//! take admin rights.
+//! take admin rights; instance owners also delete accounts (#89). Owners are made only with the
+//! server's command line, and nobody can disable, demote or delete one through the API.
 
 use std::sync::Arc;
 
@@ -7,7 +8,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use hermes_proto::ErrorCode;
 use hermes_proto::api::{
-    AdminLogEntry, AdminSettings, AdminUser, AdminUserDetail, AdminUserPatch, Pagination,
+    AdminDeleteUserRequest, AdminLogEntry, AdminSettings, AdminUser, AdminUserDetail,
+    AdminUserPatch, Pagination,
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
@@ -94,6 +96,7 @@ pub async fn settings(
     require_admin(&state, auth.user_id)?;
     Ok(Json(AdminSettings {
         registration_mode: state.registration_mode(),
+        delete_messages_on_removal: state.config.accounts.delete_messages_on_removal,
     }))
 }
 
@@ -111,7 +114,10 @@ pub async fn update_settings(
     db::moderation::write_log(&mut *tx, &entry).await?;
     tx.commit().await?;
     state.set_registration_mode(req.registration_mode);
-    Ok(Json(req))
+    Ok(Json(AdminSettings {
+        delete_messages_on_removal: state.config.accounts.delete_messages_on_removal,
+        ..req
+    }))
 }
 
 pub async fn reports(
@@ -154,10 +160,74 @@ pub async fn list_users(
             .map(|u| AdminUser {
                 user: u.user.clone(),
                 disabled: u.disabled,
-                instance_admin: u.instance_admin,
+                instance_admin: u.instance_admin || u.instance_owner,
+                instance_owner: u.instance_owner,
+                deletes_at: u.deletion_requested_at.map(|at| {
+                    crate::accounts::deletes_at(at, state.config.accounts.deletion_grace_days)
+                }),
             })
             .collect(),
     ))
+}
+
+fn owner_protected() -> Error {
+    Error::forbidden(
+        "Instance owners cannot be disabled, demoted or deleted here; only the server's operator can change an owner",
+    )
+}
+
+/// Deletes an account (instance owners only): after the grace period, or with `now` at once.
+/// Its messages go too when `accounts.delete_messages_on_removal` is set.
+pub async fn delete_user(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path(user_id): Path<Id>,
+    Query(req): Query<AdminDeleteUserRequest>,
+) -> ApiResult<StatusCode> {
+    if !state.cache().is_instance_owner(auth.user_id) {
+        return Err(Error::forbidden("Only instance owners can delete accounts"));
+    }
+    if user_id == auth.user_id {
+        return Err(Error::bad_request(
+            "Delete your own account from your account settings",
+        ));
+    }
+    let _writes = state.writes.lock().await;
+    let (owner, pending, purged) = {
+        let cache = state.cache();
+        let user = cache
+            .users
+            .get(&user_id)
+            .ok_or_else(|| Error::not_found("user"))?;
+        (
+            user.instance_owner,
+            user.deletion_requested_at.is_some(),
+            user.user.username.starts_with("deleted-") && user.disabled,
+        )
+    };
+    if owner {
+        return Err(owner_protected());
+    }
+    if purged {
+        return Err(Error::bad_request("This account is already deleted"));
+    }
+    super::account::refuse_space_owner(
+        &state,
+        user_id,
+        "This account owns servers; they must be given away or deleted first",
+    )?;
+    let delete_messages = state.config.accounts.delete_messages_on_removal;
+    let now = req.now || state.config.accounts.deletion_grace_days == 0;
+    if now {
+        crate::accounts::purge(&state, user_id, delete_messages).await?;
+    } else if !pending {
+        crate::accounts::deactivate(&state, user_id, delete_messages, now_ms()).await?;
+    }
+    let details = format!("now: {now}, messages: {delete_messages}");
+    let entry = log_entry(&state, auth.user_id, Some(user_id), "user_delete", &details);
+    db::moderation::write_log(&state.db.write, &entry).await?;
+    tracing::info!(%user_id, now, delete_messages, by = %auth.user_id, "owner deleted an account");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Disabling signs the user out everywhere. Admins cannot disable or demote themselves, so an
@@ -182,13 +252,8 @@ pub async fn update_user(
             "You cannot disable yourself or remove your own admin rights",
         ));
     }
-    if user_id != auth.user_id
-        && (req.disabled == Some(true) || req.instance_admin == Some(false))
-        && state.cache().first_admin() == Some(user_id)
-    {
-        return Err(Error::forbidden(
-            "The instance's first admin cannot be disabled or demoted by anyone else",
-        ));
+    if (req.disabled == Some(true) || req.instance_admin == Some(false)) && current.instance_owner {
+        return Err(owner_protected());
     }
     let disabled = req.disabled.unwrap_or(current.disabled);
     let instance_admin = req.instance_admin.unwrap_or(current.instance_admin);

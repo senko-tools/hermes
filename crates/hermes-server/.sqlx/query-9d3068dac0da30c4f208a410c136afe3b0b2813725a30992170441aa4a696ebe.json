@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT u.id, u.username, u.display_name, u.status_text,\n                  u.instance_admin AS \"instance_admin: bool\", u.disabled AS \"disabled: bool\",\n                  u.dm_from, u.message_requests AS \"message_requests: bool\",\n                  u.show_last_online AS \"show_last_online: bool\",\n                  u.avatar_id, a.filename AS \"avatar_filename?\",\n                  u.banner_id, b.filename AS \"banner_filename?\"\n           FROM users u LEFT JOIN attachments a ON a.id = u.avatar_id\n                        LEFT JOIN attachments b ON b.id = u.banner_id",
+  "query": "SELECT u.id, u.username, u.display_name, u.status_text,\n                  u.instance_admin AS \"instance_admin: bool\", u.disabled AS \"disabled: bool\",\n                  u.instance_owner AS \"instance_owner: bool\", u.deletion_requested_at,\n                  u.dm_from, u.message_requests AS \"message_requests: bool\",\n                  u.show_last_online AS \"show_last_online: bool\",\n                  u.avatar_id, a.filename AS \"avatar_filename?\",\n                  u.banner_id, b.filename AS \"banner_filename?\"\n           FROM users u LEFT JOIN attachments a ON a.id = u.avatar_id\n                        LEFT JOIN attachments b ON b.id = u.banner_id",
   "describe": {
     "columns": [
       {
@@ -70,8 +70,30 @@
         }
       },
       {
-        "name": "dm_from",
+        "name": "instance_owner: bool",
         "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "instance_owner"
+          }
+        }
+      },
+      {
+        "name": "deletion_requested_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "deletion_requested_at"
+          }
+        }
+      },
+      {
+        "name": "dm_from",
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +104,7 @@
       },
       {
         "name": "message_requests: bool",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +115,7 @@
       },
       {
         "name": "show_last_online: bool",
-        "ordinal": 8,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +126,7 @@
       },
       {
         "name": "avatar_id",
-        "ordinal": 9,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +137,7 @@
       },
       {
         "name": "avatar_filename?",
-        "ordinal": 10,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +148,7 @@
       },
       {
         "name": "banner_id",
-        "ordinal": 11,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +159,7 @@
       },
       {
         "name": "banner_filename?",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -158,6 +180,8 @@
       false,
       false,
       false,
+      true,
+      false,
       false,
       false,
       true,
@@ -166,5 +190,5 @@
       true
     ]
   },
-  "hash": "0ba6ba07cf1b2c5bbbb1a174df115bf4d1c1a607ca98ec76312a97fb68012726"
+  "hash": "9d3068dac0da30c4f208a410c136afe3b0b2813725a30992170441aa4a696ebe"
 }
