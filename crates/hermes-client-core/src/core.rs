@@ -1033,7 +1033,24 @@ impl Core {
                 restore,
             })
             .await?;
+        self.end_replaced(host, &res.user.user.username).await;
         self.signed_in(host, &res.user.user.username, &res.token)
+    }
+
+    /// Before a new sign-in on `host` takes its place: ends the session already signed in there
+    /// on the server, and when it is another account, signs it out here too (its saved token
+    /// goes), so nothing of it is left behind.
+    async fn end_replaced(&self, host: &HostPort, username: &str) {
+        let id = host.display();
+        let Some(old) = self.handle(&id) else {
+            return;
+        };
+        if let Err(err) = old.rest.logout().await {
+            tracing::info!("{id}: could not end the session being replaced: {err}");
+        }
+        if old.username != username {
+            self.disconnect(&id, &old);
+        }
     }
 
     pub async fn register(
@@ -1054,6 +1071,7 @@ impl Core {
                 device: self.device_details(),
             })
             .await?;
+        self.end_replaced(host, &res.user.user.username).await;
         self.signed_in(host, &res.user.user.username, &res.token)
     }
 

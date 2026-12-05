@@ -69,8 +69,6 @@ pub enum Action {
     RemoveInstance,
     /// Signs in again on an account that is signed out.
     SignIn,
-    /// Signs out, then opens the sign-in dialog for the same address.
-    SwitchAccount,
     AddAccount,
     // Space
     SpaceSettings,
@@ -201,7 +199,6 @@ impl Action {
             Action::LogOut => "Sign out",
             Action::RemoveInstance => "Remove account",
             Action::SignIn => "Sign in…",
-            Action::SwitchAccount => "Sign in as someone else…",
             Action::AddAccount => "Add an account…",
             Action::SpaceSettings => "Server settings",
             Action::SpaceInfo => "Server info",
@@ -877,13 +874,18 @@ pub fn entries_with(
                 out.push(None);
                 push(&mut out, [Action::CopyUsername]);
                 out.push(None);
-                push(&mut out, [Action::LogOut, Action::SwitchAccount]);
-            } else if inst.is_some()
-                && matches!(status, ConnStatus::LoggedOut | ConnStatus::Failed { .. })
-            {
-                push(&mut out, [Action::SignIn]);
+                push(&mut out, [Action::AddAccount]);
+                // Last, on its own: it asks first (`sign_out.rs`).
+                out.push(None);
+                push(&mut out, [Action::LogOut]);
+            } else {
+                if inst.is_some()
+                    && matches!(status, ConnStatus::LoggedOut | ConnStatus::Failed { .. })
+                {
+                    push(&mut out, [Action::SignIn]);
+                }
+                push(&mut out, [Action::AddAccount]);
             }
-            push(&mut out, [Action::AddAccount]);
         }
     }
     // A previewed server is only looked at: nothing is done in it with my own permissions (#96).
@@ -1424,12 +1426,7 @@ mod tests {
         let signed_in = actions(&entries(&me, &ConnStatus::Connected, Some(&s)));
         assert_eq!(
             signed_in[4..],
-            [
-                Action::CopyUsername,
-                Action::LogOut,
-                Action::SwitchAccount,
-                Action::AddAccount
-            ]
+            [Action::CopyUsername, Action::AddAccount, Action::LogOut]
         );
         let empty = InstanceStore::default();
         // Signed out: no statuses, nothing to copy.

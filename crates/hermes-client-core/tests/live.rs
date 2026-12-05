@@ -1450,3 +1450,54 @@ async fn files_come_off_encrypted_messages_and_an_empty_one_goes() {
         .unwrap();
     assert!(raw.deleted);
 }
+
+#[tokio::test]
+async fn signing_in_as_someone_else_ends_the_replaced_session() {
+    let server = start("replace").await;
+    let (alice, mut events) = core();
+    let inst = sign_up(
+        &server,
+        &alice,
+        &mut events,
+        "alice",
+        Some(&server.setup_code),
+    )
+    .await;
+    let (space, _) = general(&alice, &inst);
+    let invite = alice
+        .rest(&inst)
+        .unwrap()
+        .create_invite(space, &CreateInviteRequest::default())
+        .await
+        .unwrap();
+    let (bob, mut bob_events) = core();
+    sign_up(&server, &bob, &mut bob_events, "bob", Some(&invite.code)).await;
+
+    // The same app signs in as Bob on the same address: Alice's session there ends.
+    let again = alice
+        .login(&server.host, "bob", "correct horse")
+        .await
+        .unwrap();
+    assert_eq!(again, inst);
+    wait_status(&mut events, &inst, ConnStatus::Connected).await;
+    assert_eq!(alice.config().instance(&inst).unwrap().username, "bob");
+
+    let check = hermes_client_core::rest::Rest::new(
+        &server.host,
+        hermes_client_core::tls::Trust::Pinned(server.fingerprint),
+    )
+    .unwrap();
+    let auth = check
+        .login(&hermes_client_core::proto::api::LoginRequest {
+            username: "alice".into(),
+            password: "correct horse".into(),
+            device_name: "Check".into(),
+            device: Default::default(),
+            totp: None,
+            restore: false,
+        })
+        .await
+        .unwrap();
+    let sessions = check.with_token(&auth.token).sessions().await.unwrap();
+    assert_eq!(sessions.len(), 1, "only the check's own session is left");
+}
