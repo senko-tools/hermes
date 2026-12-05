@@ -37,6 +37,11 @@ easy to find. For hosting a server, see [self-hosting.md](self-hosting.md) and t
 - **Unread:** `Alt+Shift+Down` / `Alt+Shift+Up` go to the next or previous unread channel.
   `Escape` marks the open channel as read. *Mark unread from here* (in a message's menu) moves
   the read mark back.
+- **Checking permissions:** with *Manage roles*, *View server as…* (in a role's or member's menu,
+  or above the list in Server settings, Roles, for several roles at once) shows the server as they
+  see it: channels they can't see disappear, and what they couldn't do is locked. Only that server
+  changes, an eye shows on its icon, and nothing can be changed until you press *Stop*. You never
+  see more than you can see yourself.
 
 ## Messages
 

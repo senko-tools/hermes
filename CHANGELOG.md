@@ -32,6 +32,7 @@ How to write it:
 - Owners and people with Manage Server can start a new key for an encrypted channel when nobody online holds its keys (channel menu, the server's Encryption tab, or the failed message)
 - A deleted account can be restored by signing in again within 14 days (servers can change how long); until then it shows as a deactivated account
 - Instance owners: made only on the server's command line, they cannot be disabled, demoted or deleted from the app, and they can delete accounts in Settings, Administration
+- View server as a role or member: people with Manage roles can check what someone sees (a role's or member's menu, or Server settings, Roles for several roles); a notice with Stop stays while it is on, and nothing can be changed meanwhile
 
 ### Changed
 - Tab also reaches the settings' page list and links like "Check for updates", with a focus ring; Enter or Space opens them
