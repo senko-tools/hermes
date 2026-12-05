@@ -88,8 +88,10 @@ The *Mentions* page (in the command bar) lists every message that mentions you.
 
 ## Your profile and status
 
-- Click your name at the bottom left for status (Online, Idle, Do not disturb, Invisible) and
-  your profile. The profile card is edited in place: avatar, banner, display name and bio.
+- Click your name at the bottom left for your profile; right-click it for status (Online, Idle,
+  Do not disturb, Invisible), Sign out, Sign in as someone else and Add an account. While you are
+  signed out, a click opens sign-in. The profile card is edited in place: avatar, banner, display
+  name and bio.
 - *Settings → Account* has your password, two-factor authentication, the devices you are
   signed in on, and *Your data* (export, delete account). *Privacy & safety* has who may DM you
   and blocked people.
@@ -99,6 +101,10 @@ The *Mentions* page (in the command bar) lists every message that mentions you.
 DMs and channels marked encrypted are end-to-end encrypted: the server stores only ciphertext.
 New devices and new members get keys as described in [e2ee.md](e2ee.md). Server owners choose
 per server whether new members can read earlier messages (*Server settings → Encryption*).
+
+Messages this device cannot read yet show as made-up text whose characters slowly change. To
+keep them still, turn off *Settings → Chat → Animate unreadable messages* (reduced motion in
+Windows keeps them still too).
 
 ## Settings worth knowing
 

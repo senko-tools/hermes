@@ -43,11 +43,14 @@ How to write it:
 - Test builds of Hermes keep their own settings and sign-ins ("Hermes Dev"), so they run beside the installed app without taking over its window; their first start copies your settings
 - Voice channels have no chat: no Mark as read, Pins, history or message notifications
 - Two-factor codes work only once, and setting up two-factor login on two devices at once activates only the code you checked
+- Messages this device cannot read yet keep their width while their made-up characters change, and Settings, Chat, "Animate unreadable messages" can stop the changes (they are made up once each time the channel opens)
+- Your name at the bottom left: when you are signed out, a click opens sign-in; its menu has Sign out, Sign in as someone else and Add an account, and only offers what works (no statuses or Copy username while signed out)
 
 ### Fixed
 - Text and buttons in the built-in themes meet the WCAG AA contrast guideline: darker red buttons in Dark, a deeper gold accent, green and amber in Light, a lighter error red in Neko
 - Members who may not start a channel key no longer get an error while answering another device's key request
 - Copying selected messages with Markdown off copies the text as shown, not formatted
+- A font in Settings that is not installed on this computer falls back to Hermes' own JetBrainsMono Nerd Font instead of one Windows picks, so code blocks stay monospaced
 
 ## 1.4.4
 
