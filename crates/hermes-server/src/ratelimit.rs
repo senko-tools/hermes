@@ -55,6 +55,10 @@ pub enum Action {
     Invite,
     /// Reporting a message.
     Report,
+    /// Reading or writing the key backup.
+    KeyBackup,
+    /// Asking my other devices for my keys.
+    KeyLink,
 }
 
 impl Action {
@@ -67,7 +71,8 @@ impl Action {
             Action::Search => 4,
             Action::Upload => 5,
             Action::Friend | Action::CreateDm | Action::Invite => 6,
-            Action::Ring | Action::Report => 12,
+            Action::Ring | Action::Report | Action::KeyLink => 12,
+            Action::KeyBackup => 6,
             Action::Password => 24,
             Action::Export => 120,
         }

@@ -35,6 +35,9 @@ pub mod features {
     /// Instance owners (`AdminUser::instance_owner`) and `DELETE /admin/users/{id}`.
     pub const INSTANCE_OWNER: &str = "instance_owner";
 
+    /// Recovery keys and device links (`/users/@me/key-backup`, `/users/@me/key-links`).
+    pub const KEY_RECOVERY: &str = "key_recovery";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
@@ -42,6 +45,7 @@ pub mod features {
         SEARCH_RANK,
         ACCOUNT_RESTORE,
         INSTANCE_OWNER,
+        KEY_RECOVERY,
     ];
 }
 

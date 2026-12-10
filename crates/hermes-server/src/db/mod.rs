@@ -21,6 +21,7 @@ pub mod dms;
 pub mod friends;
 pub mod gateway;
 pub mod invites;
+pub mod key_backups;
 pub mod members;
 pub mod messages;
 pub mod moderation;

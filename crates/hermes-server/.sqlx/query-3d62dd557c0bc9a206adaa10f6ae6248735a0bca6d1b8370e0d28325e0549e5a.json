@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO key_backups (user_id, version, data, updated_at) VALUES (?, 1, ?, ?)\n         ON CONFLICT(user_id) DO UPDATE SET version = version + 1, data = excluded.data,\n             updated_at = excluded.updated_at\n         RETURNING version",
+  "describe": {
+    "columns": [
+      {
+        "name": "version",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3d62dd557c0bc9a206adaa10f6ae6248735a0bca6d1b8370e0d28325e0549e5a"
+}

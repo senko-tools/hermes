@@ -48,7 +48,7 @@ login_attempts_per_minute = 5       # per IP
 actions_per_minute = 120            # per person and kind of action; rarer kinds get a fraction
 max_connections = 4096
 max_connections_per_ip = 128        # 0 = no limit; trusted proxies have none
-session_idle_days = 180             # a session unused this long ends; 0 = never
+session_idle_days = 60              # a session unused this long ends (and its device stops getting messages); 0 = never
 max_sessions_per_user = 64          # the most recently used are kept; 0 = no limit
 max_mentions_per_message = 20       # also works on encrypted messages; 0 = no limit
 gateway_ops_per_minute = 120

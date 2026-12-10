@@ -17,6 +17,7 @@ mod events;
 mod friends;
 mod gateway;
 mod invites;
+mod key_recovery;
 mod lifecycle;
 mod limits;
 mod members;

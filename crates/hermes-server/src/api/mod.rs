@@ -14,6 +14,7 @@ mod dms;
 mod friends;
 pub(crate) mod instance;
 mod invites;
+pub mod key_recovery;
 pub(crate) mod members;
 mod messages;
 pub mod pages;
@@ -91,6 +92,23 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/users/@me/username", post(users::change_username))
         .route("/users/@me/devices", put(devices::register))
         .route("/users/devices", post(devices::query))
+        .route(
+            "/users/@me/key-backup",
+            get(key_recovery::get_backup)
+                .put(key_recovery::put_backup)
+                .delete(key_recovery::delete_backup)
+                .layer(DefaultBodyLimit::max(key_recovery::BODY_LIMIT)),
+        )
+        .route(
+            "/users/@me/key-links",
+            get(key_recovery::list_links).post(key_recovery::start_link),
+        )
+        .route(
+            "/users/@me/key-links/{id}",
+            patch(key_recovery::step_link)
+                .delete(key_recovery::end_link)
+                .layer(DefaultBodyLimit::max(key_recovery::BODY_LIMIT)),
+        )
         .route("/users/@me/key-requests", get(channel_keys::requests))
         .route(
             "/channels/{id}/keys",

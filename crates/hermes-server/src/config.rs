@@ -349,7 +349,7 @@ impl Default for LimitsConfig {
             actions_per_minute: 120,
             max_connections: 4096,
             max_connections_per_ip: 128,
-            session_idle_days: 180,
+            session_idle_days: 60,
             max_sessions_per_user: 64,
             max_mentions_per_message: 20,
             gateway_ops_per_minute: 120,

@@ -183,6 +183,75 @@ pub struct KeyRequest {
     pub device: String,
 }
 
+/// The longest key backup a server keeps, as base64 (docs/e2ee.md, "Recovery key").
+pub const MAX_KEY_BACKUP_CHARS: usize = 1024 * 1024;
+
+/// `GET /users/@me/key-backup`: this account's keys, sealed with its recovery key, which the
+/// server never sees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyBackup {
+    /// Counts up with every upload.
+    pub version: u32,
+    /// The sealed keys, base64.
+    pub data: String,
+    /// Unix ms.
+    pub updated_at: i64,
+}
+
+/// `PUT /users/@me/key-backup`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutKeyBackup {
+    pub data: String,
+}
+
+/// The longest sealed keys a device link carries, as base64.
+pub const MAX_KEY_LINK_CHARS: usize = MAX_KEY_BACKUP_CHARS;
+/// How long a device link waits, in ms.
+pub const KEY_LINK_TTL_MS: i64 = 5 * 60 * 1000;
+
+/// A new device asking my other devices for my keys (docs/e2ee.md, "Linking a device"). The
+/// server relays it between one account's own sessions; each step is set once, in order:
+/// `commit` (new device), `answer` (a device that has the keys), `reveal` (new device), `data`
+/// (the answering device, after the person compared the number both show).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyLink {
+    pub id: Id,
+    /// The asking device.
+    pub device: String,
+    /// SHA-256 of the asking device's one-time public key, base64: it is chosen before it sees
+    /// the answer, so nobody in between can pick keys that make the numbers match.
+    pub commit: String,
+    /// The answering device and its one-time public key.
+    #[serde(default)]
+    pub answer_device: Option<String>,
+    #[serde(default)]
+    pub answer: Option<String>,
+    /// The asking device's one-time public key.
+    #[serde(default)]
+    pub reveal: Option<String>,
+    /// The keys, sealed for the two one-time keys.
+    #[serde(default)]
+    pub data: Option<String>,
+    /// Unix ms.
+    pub created_at: i64,
+}
+
+/// `POST /users/@me/key-links`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartKeyLink {
+    pub device: String,
+    pub commit: String,
+}
+
+/// `PATCH /users/@me/key-links/{id}`: the next step of a link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum KeyLinkStep {
+    Answer { device: String, key: String },
+    Reveal { key: String },
+    Data { data: String },
+}
+
 /// A voice participant's sender key, sealed for the devices of one other participant. Relayed by
 /// the server as a string, as JSON, in `voice_key`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

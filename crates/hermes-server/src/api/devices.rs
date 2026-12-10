@@ -56,7 +56,7 @@ pub async fn register(
         >= MAX_DEVICES as i64
     {
         return Err(Error::bad_request(
-            "This account has too many devices: sign some out",
+            "This account has too many devices: sign out the ones you no longer use in Settings, Account, Signed-in devices",
         ));
     }
     let mut conn = state.db.write.acquire().await?;

@@ -59,6 +59,8 @@ pub struct AppState {
     pub gateway: Gateway,
     /// Voice rooms, join tokens and the QUIC endpoint's address.
     pub voice: crate::voice::Voice,
+    /// Device links waiting between one account's devices (`api::key_recovery`).
+    pub key_links: crate::api::key_recovery::KeyLinks,
     /// Fingerprint of the self-signed HTTPS certificate, for invite links. Set by the caller of
     /// [`load`](Self::load) once TLS is set up.
     pub fingerprint: Option<Fingerprint>,
@@ -99,6 +101,7 @@ impl AppState {
                 ..Default::default()
             }),
             voice,
+            key_links: Default::default(),
             fingerprint: None,
         })
     }
