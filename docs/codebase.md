@@ -26,8 +26,10 @@ A one-page map. The desktop client's own guide is `desktop-client.md`; encryptio
   `Shell::track_hover` and one spring, so hover fades in and out. Any other element that lights up
   under the pointer uses `ui::HoverFill` (`.hover_fill(shell, colour, cx)`, before its children),
   never `.hover(|d| d.bg(..))`; text and icons that change colour use `ui::tint` with
-  `track_hover` (`ui::fill_key` names a fill's hover), never a colour `.hover`/`group_hover`. Two
-  tests refuse both. `ui::back_link` is the "‹ Back" line. Popups draw their card with
+  `track_hover` (`ui::fill_key` names a fill's hover), and what only shows under the pointer (a
+  pencil, a shade) uses `ui::fade_on`; never a colour or opacity `.hover`/`group_hover`. Two tests
+  refuse them. The keyboard focus ring is a layer that fades too (`Shell::focus_shown`, set each
+  frame). `ui::back_link` is the "‹ Back" line. Popups draw their card with
   `modal::popup_card`.
 - **What appears in place plays out too:** `Shell::outgoing(key, now)` keeps the last value a moment
   after it goes, and `ui::in_out` plays its animation backwards while it is leaving (badges, typing

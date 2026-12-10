@@ -127,21 +127,48 @@ impl Shell {
     }
 }
 
+/// The keyboard focus ring of the control `key`, fading in and out on the hover spring. It
+/// copies `el`'s corners, so they are set first; `outset`: how far out it sits (1 over a
+/// control's own clear border). Nothing moves: it is a layer, not a border of `el`.
+fn focus_ring(
+    mut el: gpui_kit::Stateful<gpui_kit::Div>,
+    key: &SharedString,
+    on: bool,
+    outset: f32,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let radii = el.style().corner_radii.clone();
+    if el.style().position.is_none() {
+        el = el.relative();
+    }
+    let mut ring = div()
+        .absolute()
+        .top(px(-outset))
+        .left(px(-outset))
+        .right(px(-outset))
+        .bottom(px(-outset))
+        .border_1()
+        .border_color(theme::focus_ring());
+    ring.style().corner_radii = radii;
+    el.child(fade_on(ring, format!("{key}-ring"), on))
+}
+
 /// Lets Tab reach `el` (#31): it shows the focus ring while focused from the keyboard, and
 /// Enter or Space click it (gpui does that for focused elements). Only for controls away from
 /// the message box: a click focuses them too, which would take the focus from it.
 fn tab_stop(
-    el: gpui_kit::Stateful<gpui_kit::Div>,
+    mut el: gpui_kit::Stateful<gpui_kit::Div>,
     shell: &Shell,
     key: &SharedString,
     cx: &Context<Shell>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let focus = shell.control_focus_handle(key, cx);
-    el.track_focus(&focus).focus_visible(|s| {
-        s.border_1()
-            .border_color(theme::focus_ring())
-            .rounded(theme::row_radius())
-    })
+    let el = if el.style().corner_radii.top_left.is_none() {
+        el.rounded(theme::row_radius())
+    } else {
+        el
+    };
+    let on = shell.focus_shown.as_ref() == Some(key);
+    focus_ring(el.track_focus(&focus), key, on, 0.)
 }
 
 /// Makes `el` a control: its pointer, hover, focus ring and what a click or Space/Enter does.
@@ -162,10 +189,8 @@ fn pressable(
         return el.opacity(0.5).cursor_not_allowed();
     }
     let focus = shell.control_focus_handle(key, cx);
-    let el = el
-        .cursor_pointer()
-        .track_focus(&focus)
-        .focus_visible(|s| s.border_color(theme::focus_ring()));
+    let on = shell.focus_shown.as_ref() == Some(key);
+    let el = focus_ring(el.cursor_pointer().track_focus(&focus), key, on, 1.);
     match action {
         Some(action) => {
             let on_key = action.clone();

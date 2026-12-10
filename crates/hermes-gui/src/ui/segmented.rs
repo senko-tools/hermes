@@ -133,7 +133,8 @@ fn segmented_in(
             let hover_listener: HoverListener =
                 Rc::new(shell.track_hover(SharedString::from(format!("{key}-hover")), cx));
             let focus = enabled.then(|| shell.control_focus_handle(&key, cx));
-            (key, option, hover, action, hover_listener, focus)
+            let ring = shell.focus_shown.as_ref() == Some(&key);
+            (key, option, hover, action, hover_listener, (focus, ring))
         })
         .collect();
     let options = Rc::new(options);
@@ -174,7 +175,7 @@ fn segmented_in(
                         None
                     };
                     d.children(options.iter().enumerate().map(
-                        |(n, (key, option, hover, action, hover_listener, focus))| {
+                        |(n, (key, option, hover, action, hover_listener, (focus, ring)))| {
                             let fill = match (thumb, spans.get(n)) {
                                 (Some(thumb), Some(span)) => coverage(*span, thumb),
                                 _ if !measured && chosen == Some(n) => 1.,
@@ -224,21 +225,24 @@ fn segmented_in(
                                 (Some(action), Some(focus)) => {
                                     let click = action.clone();
                                     let key_act = action.clone();
-                                    el.cursor_pointer()
-                                        .track_focus(focus)
-                                        .focus_visible(|s| s.border_color(theme::focus_ring()))
-                                        .on_click(move |_, window, cx| click(window, cx))
-                                        .on_key_down(
-                                            move |event: &gpui_kit::KeyDownEvent, window, cx| {
-                                                if matches!(
-                                                    event.keystroke.key.as_str(),
-                                                    "space" | "enter"
-                                                ) {
-                                                    cx.stop_propagation();
-                                                    key_act(window, cx);
-                                                }
-                                            },
-                                        )
+                                    super::focus_ring(
+                                        el.cursor_pointer().track_focus(focus),
+                                        key,
+                                        *ring,
+                                        1.,
+                                    )
+                                    .on_click(move |_, window, cx| click(window, cx))
+                                    .on_key_down(
+                                        move |event: &gpui_kit::KeyDownEvent, window, cx| {
+                                            if matches!(
+                                                event.keystroke.key.as_str(),
+                                                "space" | "enter"
+                                            ) {
+                                                cx.stop_propagation();
+                                                key_act(window, cx);
+                                            }
+                                        },
+                                    )
                                 }
                                 _ if !option.enabled => el.opacity(0.5).cursor_not_allowed(),
                                 _ => el,

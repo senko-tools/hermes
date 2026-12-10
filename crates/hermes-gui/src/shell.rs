@@ -202,6 +202,8 @@ pub struct Shell {
     pub segment_spans: crate::ui::Spans,
     /// Keyboard focus of our own controls, by control id.
     pub control_focus: std::cell::RefCell<HashMap<gpui_kit::SharedString, gpui_kit::FocusHandle>>,
+    /// The control that shows its focus ring this frame: focused, from the keyboard.
+    pub focus_shown: Option<gpui_kit::SharedString>,
     /// The copy button used a moment ago: it says "Copied".
     pub copied: Option<String>,
     /// Code blocks' own scrolling and "Show all" (#65).
@@ -506,6 +508,7 @@ impl Shell {
             outgoing: Default::default(),
             segment_spans: Default::default(),
             control_focus: Default::default(),
+            focus_shown: None,
             copied: None,
             code_blocks: Default::default(),
             closing_serials: HashMap::new(),
@@ -1950,6 +1953,15 @@ impl Render for Shell {
         self.popup_triggers.borrow_mut().clear();
         self.popup_bars.borrow_mut().clear();
         self.forget_vanished_hovers();
+        self.focus_shown = if window.last_input_was_keyboard() {
+            self.control_focus
+                .borrow()
+                .iter()
+                .find(|(_, focus)| focus.is_focused(window))
+                .map(|(key, _)| key.clone())
+        } else {
+            None
+        };
         let title = self.page_title();
         if title != self.title {
             window.set_window_title(&title);
