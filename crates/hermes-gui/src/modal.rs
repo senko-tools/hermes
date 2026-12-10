@@ -516,7 +516,8 @@ impl Shell {
             ),
             (Target::Channel(..), Action::RestartChannelKey) => {
                 "Everyone in the channel can write again. Messages written with the old key stay \
-                 unreadable on devices that never had it; devices that hold it still read them."
+                 unreadable on devices that never had it; devices that hold it still read them. \
+                 After a server restore, this device drops keys newer than the server's."
                     .into()
             }
             (Target::Channel(_, channel), _) => format!(

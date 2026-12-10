@@ -1531,3 +1531,148 @@ async fn a_second_account_on_one_server_stays_beside_the_first() {
         "Alice's new session and the check's: the replaced one ended"
     );
 }
+
+/// Until `core`'s links on `inst` match `f`; returns them.
+async fn wait_links(
+    core: &Core,
+    inst: &str,
+    what: &str,
+    f: impl Fn(&[hermes_client_core::key_recovery::KeyLinkView]) -> bool,
+) -> Vec<hermes_client_core::key_recovery::KeyLinkView> {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let links = core.key_links(inst);
+        if f(&links) {
+            return links;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Signs `username` in on a new device.
+async fn new_device(server: &TestServer, username: &str) -> (Core, CoreEvents, InstanceId) {
+    let (device, mut events) = core();
+    device
+        .trust_fingerprint(&server.host, server.fingerprint)
+        .unwrap();
+    let inst = device
+        .login(&server.host, username, "correct horse")
+        .await
+        .unwrap();
+    wait_status(&mut events, &inst, ConnStatus::Connected).await;
+    (device, events, inst)
+}
+
+fn reads(core: &Core, inst: &str, channel: Id, text: &str) -> bool {
+    core.store()
+        .instance(inst)
+        .and_then(|s| s.window(channel))
+        .is_some_and(|w| w.messages.iter().any(|m| m.content == text))
+}
+
+#[tokio::test]
+async fn a_linked_device_reads_the_past_once_the_numbers_match() {
+    use hermes_client_core::key_recovery::LinkStage;
+    let server = start("e2ee-link").await;
+    let (alice, _a_events, a, bob, _b_events, b, dm) = dm_pair(&server).await;
+    bob.load_history(&b, dm, hermes_client_core::store::HistoryAnchor::Latest)
+        .await
+        .unwrap();
+    alice
+        .send_message(&a, dm, draft("from before the laptop"))
+        .unwrap();
+    wait_for_window(&bob, &b, dm, "from before the laptop").await;
+
+    let (laptop, _l_events, l) = new_device(&server, "bob").await;
+    laptop
+        .load_history(&l, dm, hermes_client_core::store::HistoryAnchor::Latest)
+        .await
+        .unwrap();
+    assert!(!reads(&laptop, &l, dm, "from before the laptop"));
+
+    // The laptop asks; Bob's first device hears it and answers.
+    let id = laptop.ask_for_keys(&l).await.unwrap();
+    wait_links(&bob, &b, "bob hears the request", |links| {
+        links.iter().any(|v| v.id == id && !v.asking)
+    })
+    .await;
+    bob.answer_key_link(&b, id).await.unwrap();
+    let number = |links: &[hermes_client_core::key_recovery::KeyLinkView]| {
+        links
+            .iter()
+            .find(|v| v.id == id)
+            .and_then(|v| match &v.stage {
+                LinkStage::Compare { number } => Some(number.clone()),
+                _ => None,
+            })
+    };
+    let on_laptop = wait_links(&laptop, &l, "the laptop shows a number", |l| {
+        number(l).is_some()
+    })
+    .await;
+    let on_phone = wait_links(&bob, &b, "bob's device shows a number", |l| {
+        number(l).is_some()
+    })
+    .await;
+    assert_eq!(
+        number(&on_laptop),
+        number(&on_phone),
+        "both show the same number"
+    );
+
+    bob.confirm_key_link(&b, id).await.unwrap();
+    wait_links(&laptop, &l, "the keys arrive", |links| {
+        links
+            .iter()
+            .any(|v| v.id == id && v.stage == LinkStage::Done)
+    })
+    .await;
+    wait_for_window(&laptop, &l, dm, "from before the laptop").await;
+}
+
+#[tokio::test]
+async fn a_recovery_key_brings_the_keys_back_and_a_wrong_one_does_not() {
+    let server = start("e2ee-recovery").await;
+    let (alice, _a_events, a, bob, _b_events, b, dm) = dm_pair(&server).await;
+    alice
+        .send_message(&a, dm, draft("kept by the recovery key"))
+        .unwrap();
+    wait_for_window(&bob, &b, dm, "kept by the recovery key").await;
+
+    let text = Core::new_recovery_key();
+    bob.turn_on_recovery_key(&b, &text).await.unwrap();
+    assert!(bob.recovery_key_on(&b));
+    assert!(bob.backed_up_at(&b).is_some());
+
+    // Every device of Bob's is gone; a new one has only the key he wrote down.
+    drop(bob);
+    let (tablet, _t_events, t) = new_device(&server, "bob").await;
+    let wrong = Core::new_recovery_key();
+    assert!(tablet.restore_with_recovery_key(&t, &wrong).await.is_err());
+    assert!(
+        tablet
+            .restore_with_recovery_key(&t, "nonsense")
+            .await
+            .is_err()
+    );
+    let new = tablet
+        .restore_with_recovery_key(&t, &text.to_lowercase())
+        .await
+        .unwrap();
+    assert!(new > 0);
+    assert!(tablet.recovery_key_on(&t));
+    wait_for_window(&tablet, &t, dm, "kept by the recovery key").await;
+
+    tablet.turn_off_recovery_key(&t).await.unwrap();
+    assert!(!tablet.recovery_key_on(&t));
+    assert!(
+        tablet
+            .rest(&t)
+            .unwrap()
+            .key_backup()
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

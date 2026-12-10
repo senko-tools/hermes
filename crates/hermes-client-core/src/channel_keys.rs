@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 use crate::config::write_atomic;
 use crate::core::{Core, CoreError, CoreEvent, Result, now_ms};
 use crate::e2ee;
+use crate::key_transfer::KeyBundle;
 use crate::rest;
 use crate::secure::{AccountKeys, DEVICES_MAX_AGE_MS};
 use crate::store::{Changed, HistoryAnchor};
@@ -47,6 +48,9 @@ pub(crate) struct KeyRing {
     wrap: Zeroizing<[u8; 32]>,
     keys: BTreeMap<(Id, u32), Zeroizing<[u8; 32]>>,
     pins: Pins,
+    /// This account's earlier device keys, brought over from another device or a recovery key:
+    /// direct messages sealed for those devices open here too.
+    earlier: Vec<e2ee::Identity>,
     /// The file could not be read and was set aside.
     damaged: bool,
 }
@@ -99,6 +103,9 @@ const MAX_SAVED: usize = 1000;
 struct Stored<K> {
     keys: Vec<(Id, u32, K)>,
     pins: Pins,
+    /// `KeyRing::earlier`, as `Identity::to_secret`.
+    #[serde(default)]
+    devices: Vec<K>,
 }
 
 impl KeyRing {
@@ -115,6 +122,7 @@ impl KeyRing {
                     Some(Stored {
                         keys,
                         pins: Pins::default(),
+                        devices: Vec::new(),
                     })
                 })
         });
@@ -122,23 +130,85 @@ impl KeyRing {
         if damaged && let Some(path) = &path {
             let _ = std::fs::rename(path, path.with_extension("damaged"));
         }
-        let (list, pins) = stored.map_or_else(Default::default, |s| (s.keys, s.pins));
+        let (list, pins, devices) =
+            stored.map_or_else(Default::default, |s| (s.keys, s.pins, s.devices));
         for (channel, epoch, key) in list {
             if let Ok(key) = e2ee::decode_key(&key) {
                 keys.insert((channel, epoch), key);
             }
         }
+        let earlier = devices
+            .into_iter()
+            .map(Zeroizing::new)
+            .filter_map(|secret| e2ee::Identity::from_secret(&secret))
+            .collect();
         KeyRing {
             path,
             wrap,
             keys,
             pins,
+            earlier,
             damaged,
         }
     }
 
     pub(crate) fn damaged(&self) -> bool {
         self.damaged
+    }
+
+    /// Earlier device keys of this account (see `earlier`).
+    pub(crate) fn earlier(&self) -> &[e2ee::Identity] {
+        &self.earlier
+    }
+
+    /// Every key this device holds for `user`, `current` (this device's) first.
+    pub(crate) fn export(&self, current: &e2ee::Identity, user: Id) -> KeyBundle {
+        KeyBundle {
+            user,
+            identities: std::iter::once(current)
+                .chain(&self.earlier)
+                .map(|i| i.to_secret().to_string())
+                .collect(),
+            channel_keys: self
+                .keys
+                .iter()
+                .map(|((channel, epoch), key)| {
+                    (*channel, *epoch, e2ee::encode_key(key).to_string())
+                })
+                .collect(),
+        }
+    }
+
+    /// Takes in what another device of mine had; a key held already stays. How many keys were new.
+    pub(crate) fn import(&mut self, bundle: &KeyBundle, current: &e2ee::Identity) -> usize {
+        let mut new = 0;
+        for secret in &bundle.identities {
+            let Some(identity) = e2ee::Identity::from_secret(secret) else {
+                continue;
+            };
+            let known = identity.device_id() == current.device_id()
+                || self
+                    .earlier
+                    .iter()
+                    .any(|e| e.device_id() == identity.device_id());
+            if !known {
+                self.earlier.push(identity);
+                new += 1;
+            }
+        }
+        for (channel, epoch, key) in &bundle.channel_keys {
+            if let Ok(key) = e2ee::decode_key(key)
+                && let std::collections::btree_map::Entry::Vacant(free) =
+                    self.keys.entry((*channel, *epoch))
+            {
+                free.insert(key);
+                new += 1;
+            }
+        }
+        if new > 0 {
+            self.save();
+        }
+        new
     }
 
     /// The newest key held for a channel; 0 when there is none.
@@ -214,13 +284,32 @@ impl KeyRing {
             .collect()
     }
 
-    fn insert(&mut self, channel: Id, epoch: u32, key: Zeroizing<[u8; 32]>) {
+    /// Whether it was new.
+    fn insert(&mut self, channel: Id, epoch: u32, key: Zeroizing<[u8; 32]>) -> bool {
         // A key already held is never replaced: whoever hands one over cannot swap it.
         if let std::collections::btree_map::Entry::Vacant(free) = self.keys.entry((channel, epoch))
         {
             free.insert(key);
             self.save();
+            return true;
         }
+        false
+    }
+
+    /// Forgets a channel's keys newer than `epoch`; how many.
+    fn forget_after(&mut self, channel: Id, epoch: u32) -> usize {
+        let newer: Vec<u32> = self
+            .epochs(channel)
+            .into_iter()
+            .filter(|e| *e > epoch)
+            .collect();
+        for e in &newer {
+            self.keys.remove(&(channel, *e));
+        }
+        if !newer.is_empty() {
+            self.save();
+        }
+        newer.len()
     }
 
     fn remove(&mut self, channel: Id, epoch: u32) {
@@ -242,9 +331,11 @@ impl KeyRing {
             .iter()
             .map(|(channel, epoch, key)| (*channel, *epoch, key.as_str()))
             .collect();
+        let devices: Vec<Zeroizing<String>> = self.earlier.iter().map(|i| i.to_secret()).collect();
         let stored = Stored {
             keys: list,
             pins: self.pins.clone(),
+            devices: devices.iter().map(|s| s.as_str()).collect(),
         };
         let Ok(plain) = serde_json::to_vec(&stored).map(Zeroizing::new) else {
             return;
@@ -386,7 +477,11 @@ impl Core {
             return;
         };
         match e2ee::open_channel_key(&keys.identity, channel, sealed, &sender) {
-            Ok(key) => keys.ring.lock_any().insert(channel, sealed.epoch, key),
+            Ok(key) => {
+                if keys.ring.lock_any().insert(channel, sealed.epoch, key) {
+                    self.backup_soon(inst);
+                }
+            }
             Err(err) => tracing::warn!("a key of channel {channel} failed to open: {err}"),
         }
     }
@@ -466,6 +561,7 @@ impl Core {
                 err => Err(err.into()),
             };
         }
+        self.backup_soon(inst);
         for chunk in rest_of_keys.chunks(MAX_CHANNEL_KEYS) {
             rest.deliver_channel_keys(channel, chunk.to_vec()).await?;
         }
@@ -491,7 +587,8 @@ impl Core {
         if newest > fresh.current {
             return Err(CoreError::Encryption(
                 "The server offered an older key for this channel than this device has, so nothing \
-                 was sent."
+                 was sent. If the server was restored from a backup, an owner can start a new key \
+                 from the channel's menu."
                     .to_owned(),
             ));
         }
@@ -783,6 +880,14 @@ impl Core {
         }
         let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
         let state = self.channel_state(inst, &keys, channel, 0).await?;
+        // Keys newer than the server's: it was restored from a backup (or claims so). Someone
+        // who may start a key asked for one, so the channel is not stuck behind the check.
+        let forgotten = keys.ring.lock_any().forget_after(channel, state.current);
+        if forgotten > 0 {
+            tracing::warn!(
+                "channel {channel}: forgot {forgotten} keys newer than the server's to start anew"
+            );
+        }
         self.start_epoch(inst, &keys, channel, state).await?;
         self.changed(inst, [Changed::Channel(channel)]);
         Ok(())

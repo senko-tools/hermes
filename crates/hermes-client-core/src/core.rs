@@ -469,6 +469,8 @@ pub(crate) struct Inner {
     watcher: Mutex<Option<::notify::RecommendedWatcher>>,
     pub(crate) voice: Voice,
     pub(crate) accounts: crate::secure::Accounts,
+    /// Recovery keys and device links (`key_recovery`).
+    pub(crate) recovery: crate::key_recovery::Recovery,
     /// What I have read, kept on this device while syncing read marks is off.
     local_reads: Mutex<LocalReadMarks>,
     /// [`CoreOptions::channel_state_max_age`], in milliseconds.
@@ -619,6 +621,7 @@ impl Core {
                 watcher: Mutex::new(None),
                 voice,
                 accounts: Mutex::default(),
+                recovery: Default::default(),
                 notified: Mutex::default(),
             }),
         };
@@ -1559,6 +1562,9 @@ impl Core {
                         }
                         ServerEvent::ChannelKeyEpoch { channel_id, .. } => {
                             self.key_epoch_changed(&inst, *channel_id);
+                        }
+                        ServerEvent::KeyLinkUpdate { link, gone } => {
+                            self.key_link_update(&inst, link.clone(), *gone);
                         }
                         ServerEvent::ReactionAdd(reaction)
                         | ServerEvent::ReactionRemove(reaction) => {

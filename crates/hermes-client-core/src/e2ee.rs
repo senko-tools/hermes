@@ -90,19 +90,19 @@ impl std::fmt::Display for E2eeError {
     }
 }
 
-fn b64(bytes: &[u8]) -> String {
+pub(crate) fn b64(bytes: &[u8]) -> String {
     B64.encode(bytes)
 }
 
-fn unb64(text: &str) -> Result<Vec<u8>, E2eeError> {
+pub(crate) fn unb64(text: &str) -> Result<Vec<u8>, E2eeError> {
     B64.decode(text).map_err(|_| E2eeError::Malformed)
 }
 
-fn unb64_array<const N: usize>(text: &str) -> Result<[u8; N], E2eeError> {
+pub(crate) fn unb64_array<const N: usize>(text: &str) -> Result<[u8; N], E2eeError> {
     unb64(text)?.try_into().map_err(|_| E2eeError::Malformed)
 }
 
-fn random<const N: usize>() -> [u8; N] {
+pub(crate) fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
     rand::fill(&mut bytes);
     bytes
@@ -1187,9 +1187,10 @@ impl Directory {
                 if revoked {
                     entry.revoked_at.insert(id.clone(), now);
                 } else {
-                    // A device that comes back is news, as a new one would be.
+                    // A device that signs in again comes back with the key it had: the same
+                    // device, so no news (a notice on every sign-in teaches people to wave real
+                    // ones through). A new key is a new ID, and that is news below.
                     entry.revoked_at.remove(id);
-                    entry.unseen.insert(id.clone());
                 }
             }
         }
@@ -1972,10 +1973,10 @@ mod tests {
         dir.update(BOB, vec![one.public(BOB)], 5);
         assert_eq!(dir.live_devices(BOB).len(), 1);
         assert!(dir.device(BOB, &gone).is_some());
-        // And coming back is news, as a new device would be.
+        // Coming back with the same key is the same device: used again, and no news.
         dir.update(BOB, vec![one.public(BOB), two.public(BOB)], 6);
         assert_eq!(dir.live_devices(BOB).len(), 2);
-        assert_eq!(dir.unseen(BOB), 1);
+        assert_eq!(dir.unseen(BOB), 0);
     }
 
     #[test]
@@ -2370,7 +2371,7 @@ mod trust_tests {
     }
 
     #[test]
-    fn a_device_that_comes_back_is_news_and_signs_nothing_while_gone() {
+    fn a_device_that_comes_back_is_no_news_and_signs_nothing_while_gone() {
         let mut directory = Directory::load(None);
         let (a, b) = (device(), device());
         directory.update(Id(1), vec![a.clone(), b.clone()], 0);
@@ -2378,8 +2379,9 @@ mod trust_tests {
         directory.update(Id(1), vec![a.clone()], 10);
         assert!(directory.revoked_before(Id(1), &b.device_id, 20));
         assert!(!directory.revoked_before(Id(1), &b.device_id, 5));
+        // Back with the same key: the same device signed in again.
         directory.update(Id(1), vec![a, b.clone()], 30);
-        assert_eq!(directory.unseen(Id(1)), 1);
+        assert_eq!(directory.unseen(Id(1)), 0);
         assert!(!directory.revoked_before(Id(1), &b.device_id, 40));
     }
 

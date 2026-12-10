@@ -17,9 +17,9 @@ use hermes_proto::api::{
 };
 use hermes_proto::compat::Lenient;
 use hermes_proto::e2ee::{
-    ChannelKeysResponse, DeliverKeysRequest, DeviceQuery, KeyMembers, KeyPolicy, KeyPolicyOverride,
-    KeyRequest, RegisterDeviceRequest, RequestKeysRequest, SealedChannelKey, StartEpochRequest,
-    UserDevices,
+    ChannelKeysResponse, DeliverKeysRequest, DeviceQuery, KeyBackup, KeyLink, KeyLinkStep,
+    KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, PutKeyBackup, RegisterDeviceRequest,
+    RequestKeysRequest, SealedChannelKey, StartEpochRequest, StartKeyLink, UserDevices,
 };
 use hermes_proto::gateway::SpaceSnapshot;
 use hermes_proto::id::Id;
@@ -371,6 +371,53 @@ impl Rest {
     /// Publishes this device's public keys.
     pub async fn register_device(&self, req: &RegisterDeviceRequest) -> Result<()> {
         self.empty(Method::PUT, "/users/@me/devices", Some(req))
+            .await
+    }
+
+    /// My keys sealed with my recovery key; `None` when I have none there.
+    pub async fn key_backup(&self) -> Result<Option<KeyBackup>> {
+        match self.get("/users/@me/key-backup").await {
+            Err(Error::Api(e)) if e.code == ErrorCode::NotFound => Ok(None),
+            other => other.map(Some),
+        }
+    }
+
+    /// Replaces my key backup; the answer has no `data`.
+    pub async fn put_key_backup(&self, data: String) -> Result<KeyBackup> {
+        self.call(
+            Method::PUT,
+            "/users/@me/key-backup",
+            Some(&PutKeyBackup { data }),
+        )
+        .await
+    }
+
+    pub async fn delete_key_backup(&self) -> Result<()> {
+        self.empty::<()>(Method::DELETE, "/users/@me/key-backup", None)
+            .await
+    }
+
+    /// Asks my other devices for my keys.
+    pub async fn start_key_link(&self, req: &StartKeyLink) -> Result<KeyLink> {
+        self.call(Method::POST, "/users/@me/key-links", Some(req))
+            .await
+    }
+
+    pub async fn key_links(&self) -> Result<Vec<KeyLink>> {
+        self.get("/users/@me/key-links").await
+    }
+
+    pub async fn step_key_link(&self, id: Id, step: &KeyLinkStep) -> Result<KeyLink> {
+        self.call(
+            Method::PATCH,
+            &format!("/users/@me/key-links/{id}"),
+            Some(step),
+        )
+        .await
+    }
+
+    pub async fn end_key_link(&self, id: Id) -> Result<()> {
+        self.empty::<()>(Method::DELETE, &format!("/users/@me/key-links/{id}"), None)
             .await
     }
 

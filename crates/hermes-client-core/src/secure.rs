@@ -237,6 +237,7 @@ impl Core {
             // My own other devices get a copy of what I send.
             let _ = core.fetch_devices(&inst, &keys, &[keys.me], 0).await;
             core.serve_waiting_requests(&inst, &keys).await;
+            core.catch_up_key_links(&inst).await;
             core.start_index_sync(&inst, &keys);
         });
     }
@@ -465,13 +466,32 @@ impl Core {
                 };
                 e2ee::open_channel_message(author, message.channel_id, &sender, &envelope, &key)
             }
-            None => e2ee::open_message_keyed(
-                &keys.identity,
-                author,
-                message.channel_id,
-                &sender,
-                &envelope,
-            ),
+            None => {
+                let open = |identity: &Identity| {
+                    e2ee::open_message_keyed(
+                        identity,
+                        author,
+                        message.channel_id,
+                        &sender,
+                        &envelope,
+                    )
+                };
+                match open(&keys.identity) {
+                    // Sealed for an earlier device of mine, whose key came over to this one.
+                    Err(E2eeError::NotForThisDevice) => {
+                        let ring = keys.ring.lock_any();
+                        let mut opened = Err(E2eeError::NotForThisDevice);
+                        for earlier in ring.earlier() {
+                            opened = open(earlier);
+                            if !matches!(opened, Err(E2eeError::NotForThisDevice)) {
+                                break;
+                            }
+                        }
+                        opened
+                    }
+                    other => other,
+                }
+            }
         };
         match opened {
             Ok((inner, _)) if e2ee::replayed(&inner, message.id, message.edited_at) => {
@@ -761,6 +781,7 @@ impl Core {
                 Self::secret_slot(me),
                 format!("e2ee-ring-{me}"),
                 format!("e2ee-index-{me}"),
+                format!("e2ee-recovery-{me}"),
             ] {
                 if let Err(err) = tokens.delete(inst, &slot) {
                     tracing::warn!("could not delete a key of {inst}: {err}");

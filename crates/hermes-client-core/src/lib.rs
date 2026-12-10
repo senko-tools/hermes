@@ -15,6 +15,8 @@ pub mod diagnostics;
 pub mod e2ee;
 pub mod files;
 pub mod gateway;
+pub mod key_recovery;
+pub mod key_transfer;
 pub mod known_hosts;
 pub mod link_preview;
 pub mod logs;
