@@ -42,6 +42,7 @@ mod notice;
 mod open;
 mod overlay;
 mod ptt;
+mod recovery;
 mod results;
 mod rows;
 mod screen;

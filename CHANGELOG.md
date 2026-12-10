@@ -42,8 +42,15 @@ How to write it:
 - A deleted account can be restored by signing in again within 14 days (servers can change how long); until then it shows as a deactivated account
 - Instance owners: made only on the server's command line, they cannot be disabled, demoted or deleted from the app, and they can delete accounts in Settings, Administration
 - View server as a role or member: people with Manage roles can check what someone sees (a role's or member's menu, or Server settings, Roles for several roles); a notice with Stop stays while it is on, and nothing can be changed meanwhile
+- Your keys can move to a new device, so it reads your older encrypted messages too (Settings, Privacy)
+  - From another device you are signed in on: it asks you, both show a six-digit number, and once they match the keys are sent
+  - Or with a recovery key: set one up once, keep it safe, and it brings everything back even if all your devices are gone
+  - A gentle card in an encrypted DM suggests setting one up, once
 
 ### Changed
+- A device that comes back with the keys it had before no longer raises a "New device" warning
+- Signed-in devices that are not used for 60 days (was 180) are signed out by the server, and the "too many devices" error says where to sign some out
+- After a server is restored from a backup, "Start a new key" gets an encrypted channel going again instead of staying stuck
 - Tab also reaches the settings' page list and links like "Check for updates", with a focus ring; Enter or Space opens them
 - After a crash, the next start offers the crash report once (Open report, Copy), and the report ends with the last 200 lines of the log
 - A screen share's tile takes the share's own shape (4:3, 21:9, a tall window) instead of always 16:9, and follows when the sharer resizes what they share

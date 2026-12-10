@@ -95,6 +95,30 @@ never repeats under a key. The clear header of an audio datagram keeps only its 
 are authenticated; loudness moved inside, and the content is padded to 32 bytes. Packet version 2 keeps
 clients from before this out, in both directions, so nothing is ever sent or played in clear.
 
+## Keeping your keys
+
+Each device makes its own keys, and a direct message is sealed to the devices that existed when it was
+written. Two ways bring the keys of earlier devices to a new one, so it reads the past too. Both are under
+*Settings, Privacy*, and the server only ever passes on ciphertext.
+
+- **From another device** (a link): the new device asks; every other signed-in device of the same account
+  asks the person whether to answer. Both devices make one-time X25519 keys. The answering device first sends
+  only a SHA-256 commitment to its key, then the new device shows its key, then the answering device reveals
+  its own. Both show the same six-digit number, taken from the shared secret; the person checks they match
+  and only then is the bundle sent, sealed with XChaCha20-Poly1305 under that secret. The commitment means a
+  server in the middle cannot try keys until the numbers happen to agree. A link lasts five minutes
+  (`/users/@me/key-links`, `key_link_update` events, only to the account's own devices).
+- **With a recovery key**, for when every device is gone. It is 32 random bytes shown as 52 Crockford base32
+  characters (`XXXX-XXXX-...`). The bundle is sealed with XChaCha20-Poly1305 under HKDF of that key (the user
+  id as salt) and kept on the server as an opaque blob (`/users/@me/key-backup`, up to 1 MiB, versioned). It
+  follows new keys a few seconds after they arrive. Setting it up asks for the key's last four characters
+  back, so it is not turned on unsaved. Turning it off deletes the server's copy; a new key replaces it.
+  The key itself is kept in the system's credential store on the device that made it, and nowhere else.
+
+The bundle holds this device's identity, the identities of earlier devices it inherited, and every channel
+key it holds. A message sealed for an earlier device opens with that device's key. A device brought keys this
+way backs them up as well, if the recovery key is on there.
+
 ## What a device holds a server to
 
 A hostile server is the case all of this is for, so a device remembers what it has seen and does not
@@ -105,12 +129,14 @@ take the server's word for less:
 - **Encryption stays on:** an instance seen to encrypt its channels keeps being treated as encrypted.
 - **Older keys:** a key this device holds is never replaced, and a server offering an older channel key
   than the newest held gets nothing sent. Restoring a server from a backup older than a key rotation
-  therefore stops sending in that channel, on purpose.
+  therefore stops sending in that channel, on purpose; *Start a new key* (asked first) then drops the
+  keys newer than the server's on this device and starts over from the server's.
 - **Messages in clear:** a plain message after a conversation's first sealed one is not shown and does
   not notify, because the server could have written it under any name.
 - **Replays:** a sealed message says when it was written and which message it edits. One the server
   moved, or posted again later (over an hour off), or rolled back from an edit, is not shown.
-- **Devices:** a device that comes back after being removed counts as new, and what it signs while
+- **Devices:** a device that comes back after being removed with the same key is not news: it raises no
+  notice and holds nothing back. One with a key never seen counts as new, and what any device signs while
   removed does not verify. Marking a conversation as verified holds sending while someone has an
   unseen device.
 - **Damage:** a damaged record file is set aside and reported, rather than silently starting over.
@@ -134,9 +160,10 @@ Said plainly, because promising more would be worse than saying nothing:
   Only *Approved* stops that, because a person decides.
 - **Trust on first use:** a server that is already malicious the first time two people meet can give each its
   own keys. Comparing safety numbers is what catches that; the warning catches every later attempt.
-- **A device added later cannot read older direct messages.** That is the price of having no password and of not
-  letting the server add a device to get the history. Losing every device's key loses the history. In a server channel a
-  new device gets older keys from another member, if the channel's rules allow it and someone is online to share them.
+- **A device added later reads older direct messages only if keys are brought to it** (see Keeping your keys):
+  the server cannot add a device to get the history. Losing every device without a recovery key loses the
+  history. Anyone with the recovery key and the account's password can read it all. In a server channel a new
+  device gets older keys from another member, if the channel's rules allow it and someone is online to share them.
 - **No forward secrecy for messages:** messages stay on the server to be read later on any device, so whoever steals
   a device's key can open the messages sealed for it, given a copy of the server's data. Voice keys are not stored.
 - **Inside a call**, everyone holding a sender key could forge that person's audio. They are all in the room anyway.

@@ -27,6 +27,8 @@ pub enum Overlay {
     CommandBar,
     Confirm,
     ConfirmRevoke,
+    Recovery,
+    KeyLinkPrompt,
     UpdateNotes,
     TimeCodes,
     Form,
@@ -36,7 +38,7 @@ pub enum Overlay {
 
 impl Overlay {
     /// Every overlay, in the order Escape closes them: what sits on top first.
-    pub const ESCAPE_ORDER: [Overlay; 21] = [
+    pub const ESCAPE_ORDER: [Overlay; 23] = [
         Overlay::KeysDialog,
         Overlay::Crop,
         Overlay::MediaFull,
@@ -53,6 +55,8 @@ impl Overlay {
         Overlay::CommandBar,
         Overlay::Confirm,
         Overlay::ConfirmRevoke,
+        Overlay::Recovery,
+        Overlay::KeyLinkPrompt,
         Overlay::UpdateNotes,
         Overlay::TimeCodes,
         Overlay::Form,
@@ -92,6 +96,8 @@ impl Shell {
             Overlay::ConfirmRevoke => {
                 self.confirm_revoke.is_some() && !gone(crate::settings::REVOKE_DIALOG)
             }
+            Overlay::Recovery => self.recovery.is_some() && !gone(crate::recovery::DIALOG),
+            Overlay::KeyLinkPrompt => self.link_prompt().is_some(),
             Overlay::UpdateNotes => {
                 self.update_notes_open && self.update.is_some() && !gone("update-notes")
             }
@@ -141,6 +147,8 @@ impl Shell {
                 |s| s.confirm_revoke = None,
                 cx,
             ),
+            Overlay::Recovery => self.close_recovery(cx),
+            Overlay::KeyLinkPrompt => self.close_link_prompt(cx),
             Overlay::UpdateNotes => {
                 self.close_later("update-notes", |s| s.update_notes_open = false, cx);
             }
@@ -183,6 +191,6 @@ mod tests {
         }
         // Adding a variant without placing it here fails to compile in `overlay_open`'s
         // match, and this length keeps the two together.
-        assert_eq!(order.len(), 21);
+        assert_eq!(order.len(), 23);
     }
 }

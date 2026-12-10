@@ -104,7 +104,11 @@ per server whether new members can read earlier messages (*Server settings → E
 
 **Keys live on your devices, not on the server.** Each device you sign in on makes its own keys.
 What that means for you:
-- A new device, or a reinstall, can't read direct messages from before it was signed in.
+- A new device, or a reinstall, can't read direct messages from before it was signed in, until
+  you bring your keys to it: *Settings → Privacy → Bring my keys here* asks another device of
+  yours (both show a six-digit number; check they match), or takes your recovery key.
+- A *recovery key* (*Settings → Privacy*) keeps your history if all your devices are gone. Keep
+  it somewhere safe, away from your password: with both, anyone can read your messages.
 - Direct messages sent while a device is signed out can't be read there later.
 - *Remove* an account (in *Settings → Account*) deletes that device's keys, with your saved
   messages, notes and drafts; *Sign out* keeps them.

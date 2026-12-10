@@ -37,8 +37,9 @@ pub(crate) const DEVICES_MAX_AGE_MS: i64 = 60_000;
 /// What an encrypted file is called on the server, which never learns the real name.
 const STORED_NAME: &str = "encrypted.bin";
 
-pub const NOT_FOR_THIS_DEVICE: &str =
-    "Encrypted before this device was signed in, so it cannot be read here.";
+pub const NOT_FOR_THIS_DEVICE: &str = "Encrypted before this device was signed in, so it cannot \
+     be read here yet: Settings, Privacy can bring your keys from another device or your \
+     recovery key.";
 /// The reason on encrypted messages while this device's keys can't be opened (a locked keyring).
 pub const KEYS_LOCKED: &str =
     "This device's keys can't be opened right now: unlock your keyring and restart Hermes.";

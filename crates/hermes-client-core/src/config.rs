@@ -663,6 +663,8 @@ pub struct Privacy {
     pub warned_unencrypted: Vec<String>,
     /// My server may see this computer's name in my list of signed-in devices.
     pub send_device_name: bool,
+    /// The suggestion to set up a recovery key was shown and answered: it does not come again.
+    pub recovery_suggested: bool,
 }
 
 impl Default for Privacy {
@@ -674,6 +676,7 @@ impl Default for Privacy {
             warn_unencrypted: WarnUnencrypted::First,
             warned_unencrypted: Vec::new(),
             send_device_name: true,
+            recovery_suggested: false,
         }
     }
 }

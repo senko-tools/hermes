@@ -112,28 +112,98 @@ impl Shell {
         } else {
             "Who can reach you".to_owned()
         };
+        let mut key_rows = vec![setting_fit(
+            "This device",
+            &format!(
+                "{} · only your and their devices can read DMs, files and calls.",
+                device.chars().take(16).collect::<String>()
+            ),
+            crate::ui::button(
+                self,
+                "device-id-copy",
+                self.copy_label("device-id-copy", "Copy ID"),
+                ButtonKind::Secondary,
+                !device.is_empty(),
+                move |this, _, cx| {
+                    this.copy_from("device-id-copy", device.clone(), "Device ID", cx);
+                },
+                cx,
+            ),
+        )];
+        if self.core.can_recover_keys(&inst) {
+            key_rows.extend(self.recovery_rows(&inst, cx));
+        }
         vec![
             group(&title, privacy_rows),
-            group(
-                "End-to-end encryption",
-                vec![setting_fit(
-                    "This device",
-                    &format!(
-                        "{} · only your and their devices can read DMs, files and calls.",
-                        device.chars().take(16).collect::<String>()
-                    ),
-                    crate::ui::button(
-                        self,
-                        "device-id-copy",
-                        self.copy_label("device-id-copy", "Copy ID"),
-                        ButtonKind::Secondary,
-                        !device.is_empty(),
-                        move |this, _, cx| {
-                            this.copy_from("device-id-copy", device.clone(), "Device ID", cx);
-                        },
-                        cx,
-                    ),
-                )],
+            group("End-to-end encryption", key_rows),
+        ]
+    }
+
+    /// The recovery key, and bringing keys to this device (docs/e2ee.md, "Keeping your keys").
+    fn recovery_rows(&self, inst: &InstanceId, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on = self.core.recovery_key_on(inst);
+        let hint = if on {
+            let when = self.core.backed_up_at(inst).map(|at| {
+                let ago = hermes_client_core::time::ago(
+                    hermes_client_core::now_ms(),
+                    at,
+                    self.utc_offset,
+                );
+                format!(" Last backed up {}.", ago.to_lowercase())
+            });
+            format!(
+                "On: your server keeps your keys, sealed so only this key opens them.{}",
+                when.unwrap_or_default()
+            )
+        } else {
+            "Keeps your older messages readable if you lose all your devices. Off.".to_owned()
+        };
+        let pair = |first: gpui_kit::Stateful<gpui_kit::Div>,
+                    second: gpui_kit::Stateful<gpui_kit::Div>| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(first)
+                .child(second)
+                .into_any_element()
+        };
+        let (a, b, c, d) = (inst.clone(), inst.clone(), inst.clone(), inst.clone());
+        let recovery = if on {
+            pair(
+                crate::ui::Button::new("recovery-new", "New key")
+                    .on_click(move |this, window, cx| {
+                        this.open_recovery_setup(a.clone(), window, cx);
+                    })
+                    .render(self, cx),
+                crate::ui::Button::new("recovery-turn-off", "Turn off")
+                    .on_click(move |this, _, cx| this.open_recovery_off(b.clone(), cx))
+                    .render(self, cx),
+            )
+        } else {
+            crate::ui::Button::new("recovery-set-up", "Set up")
+                .primary()
+                .on_click(move |this, window, cx| {
+                    this.open_recovery_setup(a.clone(), window, cx);
+                })
+                .render(self, cx)
+                .into_any_element()
+        };
+        vec![
+            setting_fit("Recovery key", &hint, recovery),
+            setting_fit(
+                "Bring my keys here",
+                "So older messages open on this device: from another device you are signed in \
+                 on, or with your recovery key.",
+                pair(
+                    crate::ui::Button::new("keys-from-device", "From a device")
+                        .on_click(move |this, _, cx| this.open_key_link(c.clone(), cx))
+                        .render(self, cx),
+                    crate::ui::Button::new("keys-from-recovery", "Recovery key")
+                        .on_click(move |this, window, cx| {
+                            this.open_recovery_restore(d.clone(), window, cx);
+                        })
+                        .render(self, cx),
+                ),
             ),
         ]
     }

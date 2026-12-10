@@ -329,6 +329,7 @@ impl Shell {
             }))
             .child(content)
             .children(self.render_new_devices(&key.0, key.1, cx))
+            .children(self.render_recovery_suggestion(&key.0, key.1, cx))
             .children(self.render_unencrypted_bar(&key.0, key.1))
             .child(bottom)
             .into_any_element()
