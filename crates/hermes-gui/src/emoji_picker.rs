@@ -14,6 +14,7 @@ use hermes_client_core::{InstanceId, view};
 
 use crate::shell::{ChannelKey, Shell};
 use crate::theme::{self, px};
+use crate::ui::HoverFill as _;
 
 /// Emoji in a row of the grid.
 const PER_ROW: usize = 9;
@@ -190,7 +191,9 @@ impl Shell {
                     .cursor_pointer()
                     .when(on, |d| d.bg(theme::selected()))
                     .when(!on, |d| {
-                        d.opacity(0.7).hover(|d| d.bg(theme::hover()).opacity(1.))
+                        d.opacity(0.7)
+                            .hover_fill(self, theme::hover(), cx)
+                            .hover(|d| d.opacity(1.))
                     })
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
@@ -227,7 +230,7 @@ impl Shell {
                 "emoji-grid",
                 rows,
                 cx.processor(
-                    move |_this: &mut Shell, range: std::ops::Range<usize>, _, cx| {
+                    move |this: &mut Shell, range: std::ops::Range<usize>, _, cx| {
                         range
                             .map(|row| {
                                 let cells = shown
@@ -247,7 +250,7 @@ impl Shell {
                                             .rounded(theme::radius_small())
                                             .cursor_pointer()
                                             .text_size(px(22.))
-                                            .hover(|d| d.bg(theme::hover()))
+                                            .hover_fill(this, theme::hover(), cx)
                                             .tooltip(move |window, cx| {
                                                 gpui_kit::component::tooltip::Tooltip::new(format!(
                                                     ":{name}:"

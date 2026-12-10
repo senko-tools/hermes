@@ -1,6 +1,7 @@
 //! Drawing the chat: the list, the typing line and the selection bar.
 
 use super::*;
+use crate::ui::HoverFill as _;
 
 impl Shell {
     pub fn render_chat(
@@ -217,7 +218,7 @@ impl Shell {
                             } else {
                                 theme::text_secondary()
                             })
-                            .hover(|d| d.bg(theme::hover()))
+                            .hover_fill(self, theme::hover(), cx)
                             .child(icon(
                                 assets::CHEVRON_DOWN,
                                 12.,

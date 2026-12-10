@@ -4,6 +4,7 @@ use hermes_client_core::proto::e2ee::MessageLock;
 
 use super::scramble;
 use super::*;
+use crate::ui::HoverFill as _;
 
 impl Shell {
     /// The moment stand-ins for unreadable messages are drawn as: now while they animate, else
@@ -484,7 +485,7 @@ impl Shell {
                     .border_1()
                     .cursor_pointer()
                     .text_size(theme::secondary_size())
-                    .when(!mine, |d| d.hover(|d| d.bg(theme::hover())))
+                    .when(!mine, |d| d.hover_fill(self, theme::hover(), cx))
                     .child(r.emoji.clone())
                     .child(reaction_count(&format!("{id}-{}", r.emoji), r.count))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -825,7 +826,7 @@ impl Shell {
             .size(px(30.))
             .rounded(theme::radius_small())
             .cursor_pointer()
-            .hover(|d| d.bg(theme::hover()))
+            .hover_fill(self, theme::hover(), cx)
             .child("…")
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
@@ -848,7 +849,7 @@ impl Shell {
                 .size(px(30.))
                 .rounded(theme::radius_small())
                 .cursor_pointer()
-                .hover(|d| d.bg(theme::hover()))
+                .hover_fill(self, theme::hover(), cx)
                 .child(emoji.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -875,7 +876,6 @@ impl Shell {
                 crate::ui::tip_button(self, "palette-close", assets::CLOSE, "Close", cx)
                     // Like the reactions beside it.
                     .size(px(30.))
-                    .hover(|d| d.bg(theme::hover()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if let Some(view) = this.chats.get_mut(&(close_inst.clone(), channel)) {

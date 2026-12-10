@@ -12,6 +12,7 @@ use hermes_client_core::proto::models::User;
 
 use crate::shell::{Page, Selected, Shell};
 use crate::theme::{self, px};
+use crate::ui::HoverFill as _;
 
 /// The palette's colours (0xRRGGBB) before the theme tints them, and their names.
 const PALETTE: [(u32, &str); ACCOUNT_COLOURS as usize] = [
@@ -372,7 +373,7 @@ impl Shell {
             .rounded(theme::radius_small())
             .cursor_pointer()
             .when(current, |d| d.bg(theme::selected()))
-            .hover(|d| d.bg(theme::hover()))
+            .hover_fill(self, theme::hover(), cx)
             .children(self.account_bar(inst))
             .child(self.avatar_with_status_on(
                 inst,
@@ -443,6 +444,7 @@ impl Shell {
                     })
                     .collect();
                 let manage = card_link(
+                    self,
                     "accounts-card-manage",
                     "Manage accounts…",
                     cx,
@@ -484,6 +486,7 @@ impl Shell {
                     .collect();
                 let profile = current.clone();
                 let mine = card_link(
+                    self,
                     "accounts-card-profile",
                     "View my profile here",
                     cx,
@@ -524,6 +527,7 @@ impl Shell {
 
 /// A quiet line at the bottom of the card that does one thing.
 fn card_link(
+    shell: &Shell,
     id: &'static str,
     label: &'static str,
     cx: &mut Context<Shell>,
@@ -536,7 +540,8 @@ fn card_link(
         .rounded(theme::radius_small())
         .cursor_pointer()
         .text_color(theme::text_secondary())
-        .hover(|d| d.bg(theme::hover()).text_color(theme::text()))
+        .hover_fill(shell, theme::hover(), cx)
+        .hover(|d| d.text_color(theme::text()))
         .child(label)
         .on_mouse_up(
             gpui_kit::MouseButton::Left,
@@ -595,7 +600,7 @@ impl Shell {
             .border_1()
             .border_color(theme::border())
             .cursor_pointer()
-            .hover(|d| d.bg(theme::hover()))
+            .hover_fill(self, theme::hover(), cx)
             .child(self.account_mark(chosen, 18.))
             .child(
                 div()

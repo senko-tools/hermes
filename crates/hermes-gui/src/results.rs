@@ -16,6 +16,7 @@ use hermes_client_core::{InstanceId, time, view};
 
 use crate::shell::{Page, Shell};
 use crate::theme::{self, px};
+use crate::ui::HoverFill as _;
 
 pub const PAGE: u32 = 25;
 /// How long typing pauses before the search runs by itself.
@@ -978,7 +979,8 @@ impl Shell {
                     .border_1()
                     .border_color(theme::border())
                     .cursor_pointer()
-                    .hover(|d| d.bg(theme::hover()).text_color(theme::accent()))
+                    .hover_fill(self, theme::hover(), cx)
+                    .hover(|d| d.text_color(theme::accent()))
                     .text_size(theme::caption_size())
                     .text_color(theme::text_secondary())
                     .child(label)
@@ -1081,7 +1083,7 @@ impl Shell {
             crate::sidebar::ACCOUNT_ROW,
             SharedString::from(format!("result-mark-{n}")),
         );
-        let row = result_row(n, line, cx);
+        let row = result_row(self, n, line, cx);
         if bar.is_none() && mark.is_none() {
             return row;
         }
@@ -1167,7 +1169,7 @@ impl Shell {
     }
 }
 
-fn result_row(n: usize, line: ResultLine, cx: &mut Context<Shell>) -> AnyElement {
+fn result_row(shell: &Shell, n: usize, line: ResultLine, cx: &mut Context<Shell>) -> AnyElement {
     let ResultLine {
         inst,
         channel,
@@ -1195,7 +1197,7 @@ fn result_row(n: usize, line: ResultLine, cx: &mut Context<Shell>) -> AnyElement
         .py(px(6.))
         .rounded(theme::radius_small())
         .cursor_pointer()
-        .hover(|d| d.bg(theme::hover()))
+        .hover_fill(shell, theme::hover(), cx)
         .on_click(cx.listener(move |this, _, window, cx| {
             this.jump_to(inst.clone(), channel, message, window, cx);
         }))

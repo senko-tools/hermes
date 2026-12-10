@@ -12,6 +12,7 @@ use crate::assets;
 use crate::menu_entries::{Action, Target};
 use crate::shell::Shell;
 use crate::theme::{self, px};
+use crate::ui::HoverFill as _;
 
 /// What the Friends page lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -418,7 +419,7 @@ impl Shell {
             .px(px(10.))
             .rounded(theme::row_radius())
             .cursor_pointer()
-            .hover(|d| d.bg(theme::hover()))
+            .hover_fill(self, theme::hover(), cx)
             .on_click(cx.listener(move |this, _, window, cx| match kind {
                 LineKind::MessageRequest(channel) => {
                     this.select(open_inst.clone(), channel, window, cx);

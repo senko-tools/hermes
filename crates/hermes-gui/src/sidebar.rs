@@ -20,6 +20,7 @@ use crate::menu_entries::Target;
 use crate::shell::{Page, Selected, Shell};
 use crate::theme::{self, px};
 use crate::tree::{self, Badge, Row};
+use crate::ui::HoverFill as _;
 
 /// A lost connection shows as reconnecting only after this long: resuming takes a moment.
 pub const RECONNECTING_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
@@ -1483,7 +1484,7 @@ impl Shell {
                         .size(px(20.))
                         .rounded(theme::radius_small())
                         .cursor_pointer()
-                        .hover(|d| d.bg(theme::hover()))
+                        .hover_fill(self, theme::hover(), cx)
                         .group("category-add")
                         .child(
                             icon(assets::PLUS, 16., theme::category_text())
@@ -2088,7 +2089,7 @@ impl Shell {
             .px(px(4.))
             .rounded(theme::radius_small())
             .cursor_pointer()
-            .hover(|d| d.bg(theme::hover()))
+            .hover_fill(self, theme::hover(), cx)
             .child(self.avatar_stack(&ids, 22., theme::footer()))
             .child(
                 div()
@@ -2168,7 +2169,7 @@ impl Shell {
             .px(px(4.))
             .rounded(theme::radius_small())
             .cursor_pointer()
-            .hover(|d| d.bg(theme::hover()))
+            .hover_fill(self, theme::hover(), cx)
             .children(
                 inst.as_ref()
                     .filter(|_| shared_space.is_some())
@@ -2298,7 +2299,7 @@ impl Shell {
             .size(px(20.))
             .rounded(theme::radius_small())
             .when(look != ConnLook::Connected, |d| {
-                d.cursor_pointer().hover(|d| d.bg(theme::hover()))
+                d.cursor_pointer().hover_fill(self, theme::hover(), cx)
             })
             .child(glyph)
             .tooltip(move |window, cx| {

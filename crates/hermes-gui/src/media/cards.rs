@@ -29,6 +29,7 @@ use crate::assets::{self, icon, media_icons};
 use crate::selection::FilePlace;
 use crate::shell::Shell;
 use crate::theme::{self, px};
+use crate::ui::HoverFill as _;
 
 /// The inline video's box, like a picture's.
 const VIDEO_W: f32 = 400.;
@@ -935,7 +936,7 @@ impl Shell {
                 .rounded(px(height / 2.))
                 .cursor_pointer()
                 .group(SPEAKER_GROUP)
-                .hover(|d| d.bg(theme::alpha(theme::text_tertiary(), 0.18)))
+                .hover_fill(self, theme::alpha(theme::text_tertiary(), 0.18), cx)
                 .debug_selector(|| "media-speaker".to_owned())
                 .child(
                     icon(glyph, 15., theme::text_tertiary())

@@ -1,6 +1,7 @@
 //! Searching the settings, and the folded "More" part of a group.
 
 use super::*;
+use crate::ui::HoverFill as _;
 
 impl Shell {
     /// Every setting of every tab (name, hint, group), in the order shown: the tabs are built
@@ -79,7 +80,7 @@ impl Shell {
                     .py(px(8.))
                     .rounded(theme::row_radius())
                     .cursor_pointer()
-                    .hover(|d| d.bg(theme::hover()))
+                    .hover_fill(self, theme::hover(), cx)
                     .child(div().text_size(theme::body_size()).child(name))
                     .child(
                         div()

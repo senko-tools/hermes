@@ -17,6 +17,7 @@ use crate::results::Key;
 use crate::shell::Shell;
 use crate::space_settings::Tab as SpaceTab;
 use crate::theme::{self, px};
+use crate::ui::HoverFill as _;
 
 const MAX_SHOWN: usize = 50;
 
@@ -335,7 +336,9 @@ impl Shell {
                     .py(px(6.))
                     .rounded(theme::radius_small())
                     .cursor_pointer()
-                    .when(n != bar.selected, |d| d.hover(|d| d.bg(theme::hover())))
+                    .when(n != bar.selected, |d| {
+                        d.hover_fill(self, theme::hover(), cx)
+                    })
                     .child(
                         div()
                             .flex_1()

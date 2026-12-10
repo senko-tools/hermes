@@ -20,9 +20,13 @@ A one-page map. The desktop client's own guide is `desktop-client.md`; encryptio
 - **Settings are changed in code:** `Shell::set_config(|c| ..., cx)` / `Core::update_config`. A switch
   is `flag!(self, cx, "Name", "Hint", section.field)`, which names the field once. Settings with a few
   named values are enums (`config::choice!`), read leniently, written as before.
-- **Controls come from `hermes-gui/src/ui/`:** `chip`, `nav_item`, `list_row`, `icon_button`/`tip_button`,
-  `error_text`, `chevron`. They follow the pointer through `Shell::track_hover` and one spring. A
-  text-colour `.hover(..)` inside `.when(..)` keeps a stale hover in gpui; a test refuses it.
+- **Controls come from `hermes-gui/src/ui/`, one file each:** `Button` (builder; `button` is its
+  short form), `chip`, `nav_item`, `list_row`, `icon_button`/`tip_button`, `switch`, `segmented`,
+  `radio_list`, `dropdown`, `error_text`, `chevron`. They follow the pointer through
+  `Shell::track_hover` and one spring, so hover fades in and out. Any other element that lights up
+  under the pointer uses `ui::HoverFill` (`.hover_fill(shell, colour, cx)`, before its children),
+  never `.hover(|d| d.bg(..))`; a test refuses that, and a text-colour `.hover(..)` inside
+  `.when(..)` (it keeps a stale hover in gpui). Popups draw their card with `modal::popup_card`.
 - **Overlays are listed once** in `hermes-gui/src/overlay.rs`: what Escape closes first, what takes
   the keys, how each closes.
 - **Menu actions:** offered by `menus::entries_with`, done by `run_action` and the `run_*_action`

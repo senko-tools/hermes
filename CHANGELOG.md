@@ -59,6 +59,9 @@ How to write it:
 - Signing out asks first in a small card beside what you clicked (your name's menu, a server's menu, Settings)
 - Signing in to an address as someone else says it replaces the account signed in there, and that account's session is ended properly instead of left behind
 - Messages that are not encrypted, or that this device can't read, say so in a word or two beside their time ("not encrypted", "no key", "unverified") instead of a small lock, and start their own group so the word always shows
+- Buttons in dialogs, cards and pages are all the same button now, and pressing one no longer nudges its text
+- Rows and buttons that light up under the pointer (search results, friends, accounts, emoji, suggestions, quick reactions, the user panel) fade out again instead of switching off at once
+- Popups share one look: the same corners, border and shadow
 - Removing an account says that it deletes this device's encryption keys, saved messages, notes and drafts, and offers Sign out instead
 - Signing out, signing out other devices and changing your password say that direct messages sent meanwhile can't be read on those devices; signing out a device from Settings now asks first
 - When this device's keys can't be saved, are gone from the credential store or can't be opened, Hermes says so plainly instead of blaming a damaged file or the device

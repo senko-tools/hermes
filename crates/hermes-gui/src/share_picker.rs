@@ -17,6 +17,7 @@ use image::Frame;
 use crate::assets::{self, icon};
 use crate::shell::Shell;
 use crate::theme::{self, px};
+use crate::ui::HoverFill as _;
 
 /// How often the pictures are taken again while the picker is open.
 const REFRESH: Duration = Duration::from_millis(2500);
@@ -310,10 +311,13 @@ impl Shell {
             .rounded(theme::row_radius())
             .cursor_pointer()
             .when(selected, |d| {
-                d.bg(theme::alpha(theme::accent(), 0.12))
-                    .hover(|d| d.bg(theme::alpha(theme::accent(), 0.18)))
+                d.bg(theme::alpha(theme::accent(), 0.12)).hover_fill(
+                    self,
+                    theme::alpha(theme::accent(), 0.18),
+                    cx,
+                )
             })
-            .when(!selected, |d| d.hover(|d| d.bg(theme::hover())))
+            .when(!selected, |d| d.hover_fill(self, theme::hover(), cx))
             .child(
                 div()
                     .flex()

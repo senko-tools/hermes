@@ -1,6 +1,7 @@
 //! Drawing the message box.
 
 use super::*;
+use crate::ui::HoverFill as _;
 
 impl Shell {
     pub(super) fn render_composer(
@@ -28,7 +29,9 @@ impl Shell {
                     .cursor_pointer()
                     .text_size(theme::secondary_size())
                     // The chosen row keeps its own highlight.
-                    .when(n != view.suggestion, |d| d.hover(|d| d.bg(theme::hover())))
+                    .when(n != view.suggestion, |d| {
+                        d.hover_fill(self, theme::hover(), cx)
+                    })
                     .child(suggestion.label.clone())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.accept_suggestion(&accept, n, window, cx);
