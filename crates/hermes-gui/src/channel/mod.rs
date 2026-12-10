@@ -66,8 +66,6 @@ const MAX_SUGGESTIONS: usize = 8;
 const LOAD_OLDER_WITHIN: usize = 15;
 /// The avatar column, which grouped messages leave empty.
 const GUTTER: f32 = theme::AVATAR + 16.0;
-/// The hover group of a message row, for the time of a grouped message.
-const ROW_GROUP: &str = "message-row";
 /// Compact messages: the picture before the name.
 const COMPACT_AVATAR: f32 = 18.;
 
@@ -110,19 +108,42 @@ fn body_line() -> gpui_kit::Pixels {
     theme::body_size() * 1.618
 }
 
+/// A grouped message's time, shown while its row is under the pointer and fading both ways.
+fn hover_time<E: Styled + IntoElement + 'static>(
+    time: E,
+    key: SharedString,
+    hot: bool,
+) -> AnyElement {
+    crate::ui::tint(
+        time,
+        SharedString::from(format!("{key}-time")),
+        hot,
+        rgba(0),
+        theme::text_tertiary(),
+    )
+    .into_any_element()
+}
+
 /// Compact messages: the time column, as wide as `time_text` in every row so the text lines up,
-/// holding `time` on a group's first line and the time on hover for the rest.
-fn compact_time_slot(time_text: &str, time: Option<AnyElement>) -> AnyElement {
+/// holding `time` on a group's first line and the time on hover for the rest: `hover` names the
+/// row's hover key and whether it is under the pointer (`None`: never shown).
+fn compact_time_slot(
+    time_text: &str,
+    time: Option<AnyElement>,
+    hover: Option<(SharedString, bool)>,
+) -> AnyElement {
     let chars = time_text.chars().count().max(5) as f32;
     let width = gpui_kit::px((chars * 0.62 * theme::caption_size().as_f32()).ceil()) + px(10.);
     let time = time.unwrap_or_else(|| {
         // Always laid out and only made visible on hover, so hovering never resizes the row.
-        div()
+        let slot = div()
             .text_size(theme::caption_size())
             .text_color(rgba(0))
-            .group_hover(ROW_GROUP, |d| d.text_color(theme::text_tertiary()))
-            .child(time_text.to_owned())
-            .into_any_element()
+            .child(time_text.to_owned());
+        match hover {
+            Some((key, hot)) => hover_time(slot, key, hot),
+            None => slot.into_any_element(),
+        }
     });
     div()
         .flex()

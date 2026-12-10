@@ -457,6 +457,7 @@ impl Shell {
                 description_input.update(cx, |input, cx| input.set_value(description, window, cx));
             }
         }
+        self.cancel_closing(crate::settings::LEAVING);
         self.open_space_page = Some(key);
         self.set_space_tab(tab, false, cx);
         cx.notify();
@@ -1241,13 +1242,21 @@ impl Shell {
             Tab::Audit => self.tab_audit(page, s, cx),
         };
         Some(frame(
+            self,
+            cx,
             st.space.name.clone(),
             nav,
             crate::theme::enter(
                 gpui_kit::SharedString::from(format!("space-settings-{shown:?}")),
                 content,
             ),
-            cx.listener(|this, _, _, cx| this.close_space_settings(cx)),
+            cx.listener(|this, _, _, cx| {
+                this.close_later(
+                    crate::settings::LEAVING,
+                    |this| this.open_space_page = None,
+                    cx,
+                );
+            }),
         ))
     }
 }
@@ -1345,22 +1354,10 @@ impl Shell {
         close: impl Fn(&mut SpacePage) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .id("item-back")
-            .group("item-back")
-            .flex()
-            .items_center()
+        crate::ui::back_link(self, "item-back", list, 16., cx)
             .gap(px(6.))
             .h(px(24.))
-            .cursor_pointer()
             .text_size(theme::secondary_size())
-            .text_color(theme::text_tertiary())
-            .hover(|d| d.text_color(theme::accent()))
-            .child(
-                icon(assets::ARROW_LEFT, 16., theme::text_tertiary())
-                    .group_hover("item-back", |s| s.text_color(theme::accent())),
-            )
-            .child(list)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(page) = this.open_page() {
                     close(page);

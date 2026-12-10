@@ -67,3 +67,37 @@ pub fn nav_item(
         .child(label);
     tab_stop(row, shell, &id, cx)
 }
+
+/// "‹ Back": a line that goes back, its arrow and text turning accent under the pointer and
+/// fading back. The caller sets its size and adds the click.
+pub fn back_link(
+    shell: &Shell,
+    id: &'static str,
+    label: impl IntoElement,
+    icon_size: f32,
+    cx: &Context<Shell>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let hot = shell.is_hovered(id);
+    let rest = theme::text_tertiary();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .text_color(rest)
+        .on_hover(shell.track_hover(id, cx))
+        .child(tint(
+            icon(crate::assets::ARROW_LEFT, icon_size, rest),
+            format!("{id}-icon"),
+            hot,
+            rest,
+            theme::accent(),
+        ))
+        .child(tint(
+            div().flex_1().min_w_0().truncate().child(label),
+            format!("{id}-text"),
+            hot,
+            rest,
+            theme::accent(),
+        ))
+}

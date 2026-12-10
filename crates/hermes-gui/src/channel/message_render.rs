@@ -183,6 +183,9 @@ impl Shell {
         let view = self.chats.get(&key);
         let space = s.space_of(channel);
         let id = msg.id;
+        // The row's hover: its soft background and a grouped message's time follow it.
+        let row_key = SharedString::from(format!("message-hover-{id}"));
+        let row_hot = self.is_hovered(&row_key);
         let time_text = time::format(
             msg.created_at() as i64,
             &self.config.buffer.timestamp_format,
@@ -212,9 +215,10 @@ impl Shell {
                 (reply.author.clone(), reply_text(loaded, &reply.excerpt))
             };
             let (jump_inst, reply_id) = (inst.clone(), reply.id);
+            let reply_key = SharedString::from(format!("reply-{id}"));
             body.push(
                 div()
-                    .id(SharedString::from(format!("reply-{id}")))
+                    .id(reply_key.clone())
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -222,7 +226,7 @@ impl Shell {
                     .text_size(theme::caption_size())
                     .text_color(theme::text_tertiary())
                     // A click jumps to it: its text brightens under the pointer.
-                    .hover(|d| d.text_color(theme::text_secondary()))
+                    .on_hover(self.track_hover(reply_key.clone(), cx))
                     .child(icon(assets::REPLY, 12., theme::text_tertiary()))
                     .child(
                         div()
@@ -237,13 +241,19 @@ impl Shell {
                             index: selection::REPLY,
                         };
                         let (text, record) = self.selectable(inst, channel, part, excerpt, vec![]);
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(text)
-                            .child(record)
+                        crate::ui::tint(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(text)
+                                .child(record),
+                            SharedString::from(format!("{reply_key}-text")),
+                            self.is_hovered(&reply_key),
+                            theme::text_tertiary(),
+                            theme::text_secondary(),
+                        )
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -537,7 +547,7 @@ impl Shell {
         }
 
         let gutter: AnyElement = if compact {
-            compact_time_slot(&time_text, compact_time)
+            compact_time_slot(&time_text, compact_time, Some((row_key.clone(), row_hot)))
         } else if !m.grouped && self.config.buffer.show_avatars && hidden {
             self.avatar(inst, None, theme::AVATAR)
         } else if !m.grouped && self.config.buffer.show_avatars {
@@ -558,7 +568,7 @@ impl Shell {
         } else if m.grouped {
             // Always laid out and only made visible on hover, so hovering never resizes the row.
             let tip = time_tip(msg, self.utc_offset);
-            div()
+            let time = div()
                 .id(SharedString::from(format!("gutter-time-{id}")))
                 .tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
@@ -566,9 +576,8 @@ impl Shell {
                 .pt(px(3.))
                 .text_size(theme::caption_size())
                 .text_color(rgba(0))
-                .group_hover(ROW_GROUP, |d| d.text_color(theme::text_tertiary()))
-                .child(time_text)
-                .into_any_element()
+                .child(time_text);
+            super::hover_time(time, row_key.clone(), row_hot)
         } else {
             div().into_any_element()
         };
@@ -582,7 +591,7 @@ impl Shell {
         let target = Target::Message(inst.clone(), channel, id);
         let element = div()
             .id(SharedString::from(format!("message-{id}")))
-            .group(ROW_GROUP)
+            .on_hover(self.track_hover(row_key.clone(), cx))
             .relative()
             .flex()
             .w_full()
@@ -639,15 +648,14 @@ impl Shell {
             })
             // Under the pointer its background eases in and out instead of switching.
             .when(!selected && !jumped && !highlight, |d| {
-                let key = format!("message-hover-{id}");
-                let hovered = self.is_hovered(&key) && self.hovered_file != Some(id);
-                d.on_hover(self.track_hover(key.clone(), cx)).child(
+                let hovered = row_hot && self.hovered_file != Some(id);
+                d.child(
                     div()
                         .absolute()
                         .inset_0()
                         .rounded(theme::radius_small())
                         .with_spring(
-                            SharedString::from(key),
+                            row_key.clone(),
                             gpui_kit::SpringAnimation::new(crate::theme::paced(
                                 crate::hover::HOVER_SPRING,
                             ))
@@ -695,7 +703,10 @@ impl Shell {
                     .min_w_0()
                     .children(body),
             )
-            .children(palette_open.then(|| self.render_palette(inst, channel, id, cx)));
+            .children(
+                self.outgoing(&format!("palette-{id}"), palette_open.then_some(()))
+                    .map(|((), leaving)| self.render_palette(inst, channel, id, leaving, cx)),
+            );
         // The row fills the list's width; the margin keeps its highlight off the edges.
         let row = div()
             .w_full()
@@ -806,6 +817,7 @@ impl Shell {
         inst: &InstanceId,
         channel: Id,
         message: Id,
+        leaving: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let quick: Vec<String> = self
@@ -882,12 +894,16 @@ impl Shell {
                         cx.notify();
                     })),
             )
-            // It pops up over the message's corner as it fades in.
-            .with_animation(
-                SharedString::from(format!("palette-in-{message}")),
-                gpui_kit::Animation::new(theme::fade()).with_easing(gpui_kit::ease_out_quint()),
-                |d, t| d.opacity(t).top(px(-16. + 6. * (1. - t))),
-            )
+            // It pops up over the message's corner as it fades in, and back down as it goes.
+            .map(|d| {
+                crate::ui::in_out(
+                    d,
+                    SharedString::from(format!("palette-in-{message}")),
+                    leaving,
+                    theme::fade(),
+                    |d, t| d.opacity(t).top(px(-16. + 6. * (1. - t))),
+                )
+            })
             .into_any_element()
     }
 }

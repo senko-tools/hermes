@@ -51,8 +51,6 @@ const VOLUME_PER_PIXEL: f64 = 0.05 / 75.;
 const VOLUME_SHOWN_FOR: Duration = Duration::from_millis(1100);
 /// The width of a waveform's bars.
 const PILL_W: f32 = 4.;
-/// The hover group of a volume control's speaker.
-const SPEAKER_GROUP: &str = "media-speaker";
 /// How wide a volume slider opens: its track, and the percentage beside it. The track is over
 /// 100 px between the knob's ends, so one pixel is at most 1 %.
 const SLIDER_TRACK_W: f32 = 120.;
@@ -935,13 +933,15 @@ impl Shell {
                 .size(px(height))
                 .rounded(px(height / 2.))
                 .cursor_pointer()
-                .group(SPEAKER_GROUP)
                 .hover_fill(self, theme::alpha(theme::text_tertiary(), 0.18), cx)
                 .debug_selector(|| "media-speaker".to_owned())
-                .child(
-                    icon(glyph, 15., theme::text_tertiary())
-                        .group_hover(SPEAKER_GROUP, |s| s.text_color(theme::accent())),
-                )
+                .child(crate::ui::tint(
+                    icon(glyph, 15., theme::text_tertiary()),
+                    id("volume-speaker-icon"),
+                    self.is_hovered(&crate::ui::fill_key(&id("volume-speaker").into())),
+                    theme::text_tertiary(),
+                    theme::accent(),
+                ))
         }
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();

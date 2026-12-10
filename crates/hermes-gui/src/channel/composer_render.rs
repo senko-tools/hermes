@@ -18,8 +18,15 @@ impl Shell {
             (None, Some(name)) => Some((assets::REPLY, format!("Replying to {name}"))),
             _ => None,
         };
-        let popup = (!view.suggestions.is_empty()).then(|| {
-            let rows = view.suggestions.iter().enumerate().map(|(n, suggestion)| {
+        // Both play out when they go: what they showed is kept for a moment.
+        let mode = self.outgoing(&format!("composer-mode-{}", key.1), mode);
+        let suggestions = (!view.suggestions.is_empty()).then(|| {
+            let labels: Vec<_> = view.suggestions.iter().map(|s| s.label.clone()).collect();
+            (labels, view.suggestion)
+        });
+        let suggestions = self.outgoing(&format!("suggestions-{}", key.1), suggestions);
+        let popup = suggestions.map(|((labels, chosen), leaving)| {
+            let rows = labels.into_iter().enumerate().map(|(n, label)| {
                 let accept = key.clone();
                 div()
                     .id(("suggestion", n))
@@ -29,20 +36,20 @@ impl Shell {
                     .cursor_pointer()
                     .text_size(theme::secondary_size())
                     // The chosen row keeps its own highlight.
-                    .when(n != view.suggestion, |d| {
-                        d.hover_fill(self, theme::hover(), cx)
+                    .when(n != chosen, |d| d.hover_fill(self, theme::hover(), cx))
+                    .child(label)
+                    .when(!leaving, |d| {
+                        d.on_click(cx.listener(move |this, _, window, cx| {
+                            this.accept_suggestion(&accept, n, window, cx);
+                        }))
                     })
-                    .child(suggestion.label.clone())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.accept_suggestion(&accept, n, window, cx);
-                    }))
                     // The highlight flows from row to row as the arrows move it.
                     .with_spring(
                         ("suggestion-chosen", n),
                         gpui_kit::SpringAnimation::new(crate::theme::paced(
                             crate::hover::HOVER_SPRING,
                         ))
-                        .to(n == view.suggestion),
+                        .to(n == chosen),
                         |d, phase| d.bg(theme::alpha(theme::selected(), phase.0.clamp(0., 1.))),
                     )
             });
@@ -59,15 +66,15 @@ impl Shell {
                 .border_color(theme::border())
                 .shadow_md()
                 .children(rows)
-                // It rises out of the message box as it fades in.
-                .with_animation(
-                    "suggestions-in",
-                    gpui_kit::Animation::new(theme::fade()).with_easing(gpui_kit::ease_out_quint()),
-                    |d, t| d.opacity(t).mb(px(6. - 4. * (1. - t))),
-                )
+                // It rises out of the message box as it fades in, and sinks back.
+                .map(|d| {
+                    crate::ui::in_out(d, "suggestions-in", leaving, theme::fade(), |d, t| {
+                        d.opacity(t).mb(px(6. - 4. * (1. - t)))
+                    })
+                })
         });
         let cancel_key = key.clone();
-        let mode_bar = mode.map(|(glyph, text)| {
+        let mode_bar = mode.map(|((glyph, text), leaving)| {
             div()
                 .flex()
                 .items_center()
@@ -93,14 +100,17 @@ impl Shell {
                             this.composer_cancel(&cancel_key, window, cx);
                         })),
                 )
-                // It opens out of the message box instead of pushing it at once.
+                // It opens out of the message box instead of pushing it at once, and closes.
                 .overflow_hidden()
-                .with_animation(
-                    SharedString::from(format!("composer-mode-{glyph}")),
-                    gpui_kit::Animation::new(theme::fade() * 2)
-                        .with_easing(gpui_kit::ease_out_quint()),
-                    |d, t| d.max_h(px(44. * t)).opacity(t),
-                )
+                .map(|d| {
+                    crate::ui::in_out(
+                        d,
+                        SharedString::from(format!("composer-mode-{glyph}")),
+                        leaving,
+                        theme::fade() * 2,
+                        |d, t| d.max_h(px(44. * t)).opacity(t),
+                    )
+                })
         });
         let upload_key = key.clone();
         let chips = view.uploads.iter().map(|upload| {

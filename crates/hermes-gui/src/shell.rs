@@ -196,6 +196,9 @@ pub struct Shell {
     /// The keys `track_hover` was given while drawing the last frame. Something that is no
     /// longer drawn never hears the pointer leave, so its key is dropped from `hovered` instead.
     pub hover_tracked: std::rc::Rc<std::cell::RefCell<HashSet<gpui_kit::SharedString>>>,
+    /// What small things (badges, chips) showed last, kept a moment after they go so they can
+    /// play out (`Shell::outgoing`).
+    pub outgoing: crate::hover::Outgoing,
     /// Where each option of a segmented choice sat last frame, by control id (`ui::segmented`).
     pub segment_spans: crate::ui::Spans,
     /// Keyboard focus of our own controls, by control id.
@@ -497,6 +500,7 @@ impl Shell {
             hovered_file: None,
             hovered: HashSet::new(),
             hover_tracked: Default::default(),
+            outgoing: Default::default(),
             segment_spans: Default::default(),
             control_focus: Default::default(),
             copied: None,
@@ -1379,8 +1383,9 @@ impl Shell {
         }
         let mut controls: Vec<AnyElement> = Vec::new();
         // What Ctrl+K opens, for those who do not know the key yet.
+        let find_hot = self.is_hovered(FIND_KEY);
         let find = div()
-            .id("header-find")
+            .id(FIND_KEY)
             .flex()
             .items_center()
             .gap(px(6.))
@@ -1394,13 +1399,21 @@ impl Shell {
             .text_size(crate::theme::caption_size())
             .text_color(theme::text_tertiary())
             // Like the other header buttons: it brightens under the pointer.
-            .group(FIND_GROUP)
-            .hover(|d| d.text_color(theme::text_secondary()))
-            .child(
-                icon(assets::SEARCH, 14., theme::text_tertiary())
-                    .group_hover(FIND_GROUP, |s| s.text_color(theme::accent())),
-            )
-            .child(div().flex_1().truncate().child("Find anything"))
+            .on_hover(self.track_hover(FIND_KEY, cx))
+            .child(crate::ui::tint(
+                icon(assets::SEARCH, 14., theme::text_tertiary()),
+                "header-find-icon",
+                find_hot,
+                theme::text_tertiary(),
+                theme::accent(),
+            ))
+            .child(crate::ui::tint(
+                div().flex_1().truncate().child("Find anything"),
+                "header-find-text",
+                find_hot,
+                theme::text_tertiary(),
+                theme::text_secondary(),
+            ))
             .child(
                 crate::keybinds::Keybinds::combo_text(
                     &self.config.keys,
@@ -2053,7 +2066,14 @@ impl Render for Shell {
                     } else {
                         "settings"
                     },
-                    page,
+                    // Its own way back fades it out before the chat comes back.
+                    crate::ui::in_out(
+                        div().size_full().child(page),
+                        "settings-leave",
+                        crate::modal::closing(crate::settings::LEAVING),
+                        crate::modal::pop(),
+                        |d, t| d.opacity(t),
+                    ),
                 )))
                 .children(page_notices)
                 .into_any_element(),
@@ -2249,4 +2269,4 @@ impl Shell {
 }
 
 /// The hover group of the header's "Find anything" box.
-const FIND_GROUP: &str = "header-find";
+const FIND_KEY: &str = "header-find";

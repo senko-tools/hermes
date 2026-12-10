@@ -2,6 +2,7 @@
 //! over the user panel with its network graph, the room page, the per-user volume menu, and the
 //! incoming-call banner with its ring.
 
+use crate::ui::HoverFill as _;
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -476,10 +477,9 @@ impl Shell {
             .p(px(4.))
             .rounded(theme::radius_small())
             .cursor_pointer()
-            // Text in plain divs ignores gpui's group hover, so the place takes the hover colour
-            // from here (the status line has its own colour).
+            // The place brightens under the pointer (the status line has its own colour).
             .text_color(theme::text_secondary())
-            .hover(|d| d.text_color(theme::accent()))
+            .on_hover(self.track_hover("voice-panel-info", cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.select(room_inst.clone(), channel, window, cx);
             }))
@@ -566,12 +566,16 @@ impl Shell {
                             .child("PTT")
                     })),
             )
-            .child(
+            .child(crate::ui::tint(
                 div()
                     .truncate()
                     .text_size(theme::caption_size())
                     .child(place),
-            );
+                "voice-panel-place",
+                self.is_hovered("voice-panel-info"),
+                theme::text_secondary(),
+                theme::accent(),
+            ));
         let encryption = self.render_voice_encryption();
         // The connection line opens the network graph.
         let network = div()
@@ -585,8 +589,14 @@ impl Shell {
             .cursor_pointer()
             .text_size(theme::caption_size())
             .text_color(theme::text_tertiary())
-            .hover(|d| d.text_color(theme::accent()))
-            .child(div().flex_1().min_w_0().truncate().child(quality))
+            .on_hover(self.track_hover("voice-panel-network", cx))
+            .child(crate::ui::tint(
+                div().flex_1().min_w_0().truncate().child(quality),
+                "voice-panel-network-text",
+                self.is_hovered("voice-panel-network"),
+                theme::text_tertiary(),
+                theme::accent(),
+            ))
             .child(self.render_spark())
             .child(self.popup_trigger())
             .on_click(cx.listener(|this, event: &gpui_kit::ClickEvent, _, cx| {
@@ -784,7 +794,7 @@ impl Shell {
                     .rounded(theme::row_radius())
                     .cursor_pointer()
                     .border_1()
-                    .when(!selected, |d| d.hover(|d| d.border_color(theme::border())))
+                    .on_hover(self.track_hover(format!("net-tile-{n}"), cx))
                     .child(
                         div()
                             .flex()
@@ -809,16 +819,21 @@ impl Shell {
                     // Choosing a measure: its colour flows into the tile, out of the last one.
                     .with_spring(
                         ("net-tile-chosen", n),
-                        gpui_kit::SpringAnimation::new(crate::theme::paced(
-                            crate::hover::HOVER_SPRING,
-                        ))
-                        .to(selected),
+                        crate::ui::spring(crate::ui::state(
+                            self.is_hovered(&format!("net-tile-{n}")),
+                            selected,
+                        )),
                         {
                             let color = graph.color;
-                            move |d, phase| {
-                                let t = phase.0.clamp(0., 1.);
+                            move |d, t| {
+                                // 0 rest, 1 under the pointer, 2 chosen.
+                                let (hover, t) = (t.clamp(0., 1.), (t - 1.).clamp(0., 1.));
                                 d.bg(theme::mix(theme::raised(), theme::alpha(color, 0.12), t))
-                                    .border_color(theme::alpha(color, 0.6 * t))
+                                    .border_color(theme::mix(
+                                        theme::alpha(theme::border(), hover),
+                                        theme::alpha(color, 0.6),
+                                        t,
+                                    ))
                             }
                         },
                     )
@@ -1029,7 +1044,8 @@ impl Shell {
 
     /// Floating over the room I am in: share on the left, mute and deafen together, leave on the
     /// right.
-    fn render_call_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `leaving`: the call ended and the bar sinks away.
+    fn render_call_bar(&self, leaving: bool, cx: &mut Context<Self>) -> AnyElement {
         let [mute, deafen] = self.mute_deafen("bar", cx);
         div()
             .absolute()
@@ -1062,12 +1078,12 @@ impl Shell {
                     )
                     .child(self.leave_voice_button("bar-leave", true, cx)),
             )
-            // It floats up into place when the room opens.
-            .with_animation(
-                "call-bar-in",
-                gpui_kit::Animation::new(theme::fade() * 2).with_easing(gpui_kit::ease_out_quint()),
-                |d, t| d.bottom(px(12. + 8. * t)).opacity(t),
-            )
+            // It floats up into place when the room opens, and sinks away when I leave.
+            .map(|d| {
+                crate::ui::in_out(d, "call-bar-in", leaving, theme::fade() * 2, |d, t| {
+                    d.bottom(px(12. + 8. * t)).opacity(t)
+                })
+            })
             .into_any_element()
     }
 
@@ -1101,8 +1117,20 @@ impl Shell {
         };
         let target = Target::Member(inst.clone(), space, user);
         let profile = target.clone();
+        let row_id = gpui_kit::ElementId::from(SharedString::from(format!("voice-user-{user}")));
+        // The name brightens with the row's hover, both ways.
+        let name_hot = if in_block {
+            self.is_hovered(&key)
+        } else {
+            self.is_hovered(&crate::ui::fill_key(&row_id))
+        };
+        let rest_text = if speaking {
+            theme::text()
+        } else {
+            theme::text_secondary()
+        };
         let element = div()
-            .id(SharedString::from(format!("voice-user-{user}")))
+            .id(row_id)
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -1121,18 +1149,13 @@ impl Shell {
             .rounded(theme::row_radius())
             .cursor_pointer()
             .text_size(theme::secondary_size())
-            .text_color(if speaking {
-                theme::text()
-            } else {
-                theme::text_secondary()
-            })
+            .text_color(rest_text)
             // In a highlighted block: a pill of the block's hue, and the name brightens.
             .map(|d| match block {
                 Some(block) => d
-                    .hover(|d| d.text_color(theme::text()))
                     .on_hover(self.track_hover(key.clone(), cx))
                     .child(self.block_hover_pill(&key, block)),
-                None => d.hover(|d| d.text_color(theme::accent()).bg(theme::hover())),
+                None => d.hover_fill(self, theme::hover(), cx),
             })
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
@@ -1155,7 +1178,17 @@ impl Shell {
                         },
                     ),
             )
-            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(crate::ui::tint(
+                div().flex_1().min_w_0().truncate().child(name),
+                format!("{key}-name"),
+                name_hot,
+                rest_text,
+                if in_block {
+                    theme::text()
+                } else {
+                    theme::accent()
+                },
+            ))
             .when(muted && !deafened, |d| {
                 d.child(icon(assets::MIC_OFF, 14., theme::muted_voice()))
             })
@@ -1343,7 +1376,10 @@ impl Shell {
                     .child(measure)
                     .children(lines),
             )
-            .when(in_call, |d| d.child(self.render_call_bar(cx)))
+            .when_some(
+                self.outgoing(&format!("call-bar-{channel}"), in_call.then_some(())),
+                |d, ((), leaving)| d.child(self.render_call_bar(leaving, cx)),
+            )
     }
 
     fn render_tile(

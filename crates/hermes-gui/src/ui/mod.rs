@@ -28,7 +28,7 @@ mod text;
 pub use button::*;
 pub use chip::*;
 pub use dropdown::*;
-pub use hover_fill::HoverFill;
+pub use hover_fill::{HoverFill, fill_key, tint};
 pub use icon_button::*;
 pub use list_row::*;
 pub use nav::*;
@@ -42,9 +42,35 @@ pub fn spring(to: f32) -> gpui_kit::SpringAnimation<f32> {
     gpui_kit::SpringAnimation::new(theme::paced(crate::hover::HOVER_SPRING)).to(to)
 }
 
+/// Plays something that appears in place in over `time`, or, while it is `leaving` (see
+/// `Shell::outgoing`), out again: the same steps backwards and a quarter quicker. `draw(e, t)`
+/// shows it at `t`, 0 gone to 1 there.
+pub fn in_out<E: IntoElement + 'static>(
+    element: E,
+    key: impl Into<SharedString>,
+    leaving: bool,
+    time: std::time::Duration,
+    draw: impl Fn(E, f32) -> E + 'static,
+) -> gpui_kit::AnimationElement<E> {
+    let key = key.into();
+    if leaving {
+        element.with_animation(
+            SharedString::from(format!("{key}-out")),
+            gpui_kit::Animation::new(time * 3 / 4).with_easing(gpui_kit::ease_out_quint()),
+            move |e, t| draw(e, 1. - t),
+        )
+    } else {
+        element.with_animation(
+            key,
+            gpui_kit::Animation::new(time).with_easing(gpui_kit::ease_out_quint()),
+            draw,
+        )
+    }
+}
+
 /// Where a control rests: 0 at rest, 1 under the pointer, 2 chosen. One spring between them
 /// moves its colours together, so choosing one under the pointer flows on from its hover.
-fn state(hovered: bool, chosen: bool) -> f32 {
+pub fn state(hovered: bool, chosen: bool) -> f32 {
     if chosen {
         2.
     } else if hovered {

@@ -17,6 +17,33 @@ pub fn chevron(glyph: gpui_kit::Svg, id: String, open: bool) -> impl IntoElement
     )
 }
 
+/// A [`chevron`] that turns from `rest` to `to` while `hot`, and back on the hover spring: the
+/// `to` copy fades in over the `rest` one (an icon's colour cannot spring under a rotation).
+pub fn chevron_tinted(
+    glyph: impl Fn(gpui_kit::Rgba) -> gpui_kit::Svg,
+    id: String,
+    open: bool,
+    hot: bool,
+    rest: gpui_kit::Rgba,
+    to: gpui_kit::Rgba,
+) -> gpui_kit::Div {
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(chevron(glyph(rest), id.clone(), open))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .child(chevron(glyph(to), format!("{id}-hot"), open))
+                .with_spring(
+                    SharedString::from(format!("{id}-tint")),
+                    spring(if hot { 1. } else { 0. }),
+                    |d, t| d.opacity(t.clamp(0., 1.)),
+                ),
+        )
+}
+
 /// A small square button holding an icon. Under the pointer a soft background fades in behind
 /// the icon and the icon turns accent. The caller adds what a click does.
 pub fn icon_button(

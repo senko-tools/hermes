@@ -541,8 +541,13 @@ fn card_link(
         .cursor_pointer()
         .text_color(theme::text_secondary())
         .hover_fill(shell, theme::hover(), cx)
-        .hover(|d| d.text_color(theme::text()))
-        .child(label)
+        .child(crate::ui::tint(
+            div().child(label),
+            format!("{id}-text"),
+            shell.is_hovered(&crate::ui::fill_key(&id.into())),
+            theme::text_secondary(),
+            theme::text(),
+        ))
         .on_mouse_up(
             gpui_kit::MouseButton::Left,
             cx.listener(move |this, _, window, cx| run(this, window, cx)),

@@ -50,6 +50,7 @@ impl Shell {
 
     /// Opens the settings over the whole window.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_closing(super::LEAVING);
         if self.settings.is_some() {
             return;
         }
@@ -293,6 +294,16 @@ impl Shell {
     }
 
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.drop_settings();
+        cx.notify();
+    }
+
+    /// The settings page's own way back: it fades out first (`settings::LEAVING`).
+    pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        self.close_later(super::LEAVING, Shell::drop_settings, cx);
+    }
+
+    fn drop_settings(&mut self) {
         if let Some(page) = self.settings.take() {
             self.settings_tab = page.tab;
             if page.mic_test {
@@ -307,7 +318,6 @@ impl Shell {
         if !listening {
             self.core.set_level_meter(false);
         }
-        cx.notify();
     }
 
     pub(crate) fn settings_open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {

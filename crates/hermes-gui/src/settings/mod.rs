@@ -204,6 +204,8 @@ mod hint;
 mod notifications_tab;
 mod page;
 pub use page::REVOKE_DIALOG;
+/// The `close_later` id of a settings page (user or server) going back to the chat.
+pub const LEAVING: &str = "settings-leaving";
 mod privacy_tab;
 mod render;
 mod search;
@@ -559,6 +561,8 @@ pub fn muted(text: impl Into<SharedString>) -> AnyElement {
 
 /// A page over the whole window: navigation, content and a way back.
 pub fn frame(
+    shell: &crate::shell::Shell,
+    cx: &Context<crate::shell::Shell>,
     title: String,
     nav: Vec<AnyElement>,
     content: AnyElement,
@@ -584,25 +588,13 @@ pub fn frame(
                 .bg(theme::sidebar())
                 // The whole line goes back, not just the arrow.
                 .child(
-                    div()
-                        .id("page-close")
-                        .group("page-close")
-                        .flex()
+                    crate::ui::back_link(shell, "page-close", title, 18., cx)
                         .flex_shrink_0()
-                        .items_center()
                         .gap(px(8.))
                         .h(px(30.))
                         .mb(px(8.))
                         .px(px(6.))
-                        .cursor_pointer()
                         .text_size(theme::caption_size())
-                        .text_color(theme::text_tertiary())
-                        .hover(|d| d.text_color(theme::accent()))
-                        .child(
-                            icon(assets::ARROW_LEFT, 18., theme::text_tertiary())
-                                .group_hover("page-close", |s| s.text_color(theme::accent())),
-                        )
-                        .child(div().flex_1().min_w_0().truncate().child(title))
                         .on_click(close),
                 )
                 .children(nav),
@@ -1191,6 +1183,7 @@ fn theme_card(
     name: &str,
     loaded: &Result<Theme, String>,
     chosen: bool,
+    hot: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     const WIDTH: f32 = 160.;
     const PREVIEW_HEIGHT: f32 = 96.;
@@ -1207,7 +1200,6 @@ fn theme_card(
     };
     div()
         .id(("theme-card", n))
-        .group("theme-card")
         .flex()
         .flex_col()
         .gap(px(6.))
@@ -1228,21 +1220,18 @@ fn theme_card(
                         .absolute()
                         .inset_0()
                         .rounded(theme::row_radius())
-                        .when(!chosen, |d| {
-                            d.group_hover("theme-card", |d| d.border_color(theme::text_tertiary()))
-                        })
                         .with_spring(
                             ("theme-card-ring", n),
-                            gpui_kit::SpringAnimation::new(crate::theme::paced(
-                                crate::hover::HOVER_SPRING,
-                            ))
-                            .to(chosen),
-                            |d, phase| {
-                                let t = phase.0.clamp(0., 1.);
-                                theme::border_width(d, px(1. + t)).border_color(theme::mix(
-                                    theme::border(),
+                            crate::ui::spring(crate::ui::state(hot, chosen)),
+                            |d, t| {
+                                // 0 rest, 1 under the pointer, 2 chosen.
+                                let (hover, chosen) = (t.clamp(0., 1.), (t - 1.).clamp(0., 1.));
+                                let rest =
+                                    theme::mix(theme::border(), theme::text_tertiary(), hover);
+                                theme::border_width(d, px(1. + chosen)).border_color(theme::mix(
+                                    rest,
                                     theme::accent(),
-                                    t,
+                                    chosen,
                                 ))
                             },
                         ),

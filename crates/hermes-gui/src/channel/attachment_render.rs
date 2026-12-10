@@ -309,7 +309,7 @@ impl Shell {
                     .child(time_text.clone())
                     .into_any_element()
             });
-            compact_time_slot(&time_text, shown)
+            compact_time_slot(&time_text, shown, None)
         } else if !p.grouped && self.config.buffer.show_avatars {
             let user = me.and_then(|id| s.user(id));
             self.avatar(inst, user, theme::AVATAR)

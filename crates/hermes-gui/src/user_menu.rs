@@ -668,6 +668,7 @@ impl Shell {
                 .child(title.to_uppercase())
         };
         // Only the name and the copy icon copy it, not the empty rest of the line.
+        let handle_hot = self.is_hovered("profile-handle");
         let handle_row = handle.map(|h| {
             let copied = h.clone();
             div()
@@ -677,14 +678,22 @@ impl Shell {
                 .items_center()
                 .gap(px(4.))
                 .cursor_pointer()
-                .group("profile-handle")
                 .text_color(theme::text_tertiary())
-                .hover(|d| d.text_color(theme::accent()))
-                .child(h)
-                .child(
-                    crate::assets::icon(crate::assets::COPY, 12., theme::text_tertiary())
-                        .group_hover("profile-handle", |s| s.text_color(theme::accent())),
-                )
+                .on_hover(self.track_hover("profile-handle", cx))
+                .child(crate::ui::tint(
+                    div().child(h),
+                    "profile-handle-text",
+                    handle_hot,
+                    theme::text_tertiary(),
+                    theme::accent(),
+                ))
+                .child(crate::ui::tint(
+                    crate::assets::icon(crate::assets::COPY, 12., theme::text_tertiary()),
+                    "profile-handle-icon",
+                    handle_hot,
+                    theme::text_tertiary(),
+                    theme::accent(),
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.copy(copied.clone(), "Name", cx);
                 }))

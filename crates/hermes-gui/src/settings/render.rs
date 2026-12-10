@@ -67,10 +67,12 @@ impl Shell {
             "settings-search".to_owned()
         };
         Some(frame(
+            self,
+            cx,
             "User settings".into(),
             nav,
             theme::enter(SharedString::from(key), content),
-            cx.listener(|this, _, _, cx| this.close_settings(cx)),
+            cx.listener(|this, _, _, cx| this.leave_settings(cx)),
         ))
     }
 

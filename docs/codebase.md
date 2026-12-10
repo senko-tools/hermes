@@ -25,8 +25,14 @@ A one-page map. The desktop client's own guide is `desktop-client.md`; encryptio
   `radio_list`, `dropdown`, `error_text`, `chevron`. They follow the pointer through
   `Shell::track_hover` and one spring, so hover fades in and out. Any other element that lights up
   under the pointer uses `ui::HoverFill` (`.hover_fill(shell, colour, cx)`, before its children),
-  never `.hover(|d| d.bg(..))`; a test refuses that, and a text-colour `.hover(..)` inside
-  `.when(..)` (it keeps a stale hover in gpui). Popups draw their card with `modal::popup_card`.
+  never `.hover(|d| d.bg(..))`; text and icons that change colour use `ui::tint` with
+  `track_hover` (`ui::fill_key` names a fill's hover), never a colour `.hover`/`group_hover`. Two
+  tests refuse both. `ui::back_link` is the "‹ Back" line. Popups draw their card with
+  `modal::popup_card`.
+- **What appears in place plays out too:** `Shell::outgoing(key, now)` keeps the last value a moment
+  after it goes, and `ui::in_out` plays its animation backwards while it is leaving (badges, typing
+  line, jump buttons, palette, suggestions, reply bar, call bar). A dialog or popup uses
+  `close_later`.
 - **Overlays are listed once** in `hermes-gui/src/overlay.rs`: what Escape closes first, what takes
   the keys, how each closes.
 - **Menu actions:** offered by `menus::entries_with`, done by `run_action` and the `run_*_action`

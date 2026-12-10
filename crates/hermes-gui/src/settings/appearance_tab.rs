@@ -25,9 +25,12 @@ impl Shell {
             .map(|(n, (name, loaded))| {
                 let chosen = *name == config.general.theme;
                 let value = name.clone();
-                theme_card(n, name, loaded, chosen).on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_theme(value.clone(), cx);
-                }))
+                let key = format!("theme-card-{n}");
+                theme_card(n, name, loaded, chosen, self.is_hovered(&key))
+                    .on_hover(self.track_hover(key, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_theme(value.clone(), cx);
+                    }))
             });
         let theme_group = group_with(
             "Theme",

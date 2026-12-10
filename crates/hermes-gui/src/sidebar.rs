@@ -99,11 +99,10 @@ fn status_line(status: &ConnStatus) -> String {
     }
 }
 
-/// The hover groups of channel and category rows.
+/// The hover group of channel rows.
 const CHANNEL_ROW: &str = "channel-row";
 /// The hover group of rows that show their account on hover (#100).
 pub const ACCOUNT_ROW: &str = "account-row";
-const CATEGORY_ROW: &str = "category-row";
 
 /// A row without a hover look: the caller gives it one (gpui allows one per element).
 fn bare_row(id: impl Into<SharedString>, selected: bool, height: f32) -> Stateful<Div> {
@@ -226,13 +225,18 @@ fn badge_key(id: &str, badge: Badge, counts: bool) -> String {
 
 impl Shell {
     /// A row's badge, as the settings want it shown. It pops in on a spring when it appears and
-    /// again when its count changes; `id` names the row.
+    /// again when its count changes, and shrinks away when it goes; `id` names the row.
     fn badge(&self, id: &str, badge: Badge) -> Option<AnyElement> {
         use gpui_kit::{AnimationExt as _, SpringAnimation};
         let sidebar = &self.config.sidebar;
         let counts = sidebar.show_mention_counts;
-        badge_element(badge, counts, sidebar.show_unread_dots)?;
-        let key = badge_key(id, badge, counts);
+        let shown = badge_element(badge, counts, sidebar.show_unread_dots).map(|_| badge);
+        let (badge, leaving) = self.outgoing(&format!("badge-{id}"), shown)?;
+        let key = if leaving {
+            format!("badge-{id}-out")
+        } else {
+            badge_key(id, badge, counts)
+        };
         let mentions = (badge.mentions > 0 && counts).then_some(badge.mentions);
         // A box as tall as the largest badge, so the row never moves while one grows in it.
         Some(
@@ -245,9 +249,10 @@ impl Shell {
                 .with_spring(
                     SharedString::from(key),
                     SpringAnimation::new(crate::theme::paced(CHIP_SPRING))
-                        .to(true)
-                        .from(false),
+                        .to(!leaving)
+                        .from(leaving),
                     move |d, phase| {
+                        let t = phase.0.clamp(0., 1.);
                         let pop = 0.5 + 0.5 * phase.0.max(0.);
                         let badge = match mentions {
                             Some(count) => count_badge(count)
@@ -256,8 +261,10 @@ impl Shell {
                                 .rounded(px(9. * pop)),
                             None => unread_dot().size(px(8. * pop)).rounded(px(4. * pop)),
                         };
-                        d.min_w(px(if mentions.is_some() { 18. } else { 8. }))
-                            .child(badge.opacity(phase.0.clamp(0., 1.)))
+                        // Leaving, its room closes with it.
+                        let room = if mentions.is_some() { 18. } else { 8. };
+                        d.min_w(px(if leaving { room * t } else { room }))
+                            .child(badge.opacity(t))
                     },
                 )
                 .into_any_element(),
@@ -1052,6 +1059,7 @@ impl Shell {
                 let key = SharedString::from(format!("sidebar-header-{inst}-{space}"));
                 let target = Target::Space(inst, space);
                 let open = target.clone();
+                let header_hot = self.is_hovered("space-header");
                 let element = div()
                     .id("space-header")
                     .flex()
@@ -1067,12 +1075,21 @@ impl Shell {
                     .font_weight(FontWeight::BOLD)
                     .text_size(theme::body_size())
                     .text_color(theme::accent_highlight())
-                    .hover(|d| d.text_color(theme::accent()))
-                    .child(div().min_w_0().truncate().child(name))
-                    .child(
-                        icon(assets::CHEVRON_DOWN, 18., theme::accent_highlight())
-                            .group_hover("space-header", |s| s.text_color(theme::accent())),
-                    )
+                    .on_hover(self.track_hover("space-header", cx))
+                    .child(crate::ui::tint(
+                        div().min_w_0().truncate().child(name),
+                        "space-header-text",
+                        header_hot,
+                        theme::accent_highlight(),
+                        theme::accent(),
+                    ))
+                    .child(crate::ui::tint(
+                        icon(assets::CHEVRON_DOWN, 18., theme::accent_highlight()),
+                        "space-header-icon",
+                        header_hot,
+                        theme::accent_highlight(),
+                        theme::accent(),
+                    ))
                     .child(div().flex_1())
                     .child(self.popup_trigger())
                     .on_click(cx.listener(
@@ -1485,11 +1502,15 @@ impl Shell {
                         .rounded(theme::radius_small())
                         .cursor_pointer()
                         .hover_fill(self, theme::hover(), cx)
-                        .group("category-add")
-                        .child(
-                            icon(assets::PLUS, 16., theme::category_text())
-                                .group_hover("category-add", |s| s.text_color(theme::accent())),
-                        )
+                        .child(crate::ui::tint(
+                            icon(assets::PLUS, 16., theme::category_text()),
+                            format!("category-add-{id}-icon"),
+                            self.is_hovered(&crate::ui::fill_key(
+                                &SharedString::from(format!("category-add-{id}")).into(),
+                            )),
+                            theme::category_text(),
+                            theme::accent(),
+                        ))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.run_action(
@@ -1500,8 +1521,10 @@ impl Shell {
                             );
                         }))
                 });
+                let row_key = SharedString::from(format!("category-{id}"));
+                let row_hot = self.is_hovered(&row_key);
                 let element = div()
-                    .id(SharedString::from(format!("category-{id}")))
+                    .id(row_key.clone())
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -1512,15 +1535,22 @@ impl Shell {
                     .cursor_pointer()
                     .text_size(theme::secondary_size())
                     .text_color(theme::category_text())
-                    .group(CATEGORY_ROW)
-                    .hover(|d| d.text_color(theme::accent()))
-                    .child(div().min_w_0().truncate().child(name.clone()))
+                    .on_hover(self.track_hover(row_key.clone(), cx))
+                    .child(crate::ui::tint(
+                        div().min_w_0().truncate().child(name.clone()),
+                        format!("{row_key}-text"),
+                        row_hot,
+                        theme::category_text(),
+                        theme::accent(),
+                    ))
                     // The chevron turns to point right as the category folds, and back.
-                    .child(crate::ui::chevron(
-                        icon(assets::CHEVRON_DOWN, 14., theme::category_text())
-                            .group_hover(CATEGORY_ROW, |s| s.text_color(theme::accent())),
+                    .child(crate::ui::chevron_tinted(
+                        |c| icon(assets::CHEVRON_DOWN, 14., c),
                         format!("category-chevron-{id}"),
                         !collapsed,
+                        row_hot,
+                        theme::category_text(),
+                        theme::accent(),
                     ))
                     .child(div().flex_1())
                     .children(self.badge(&format!("category-{id}"), badge))

@@ -208,8 +208,15 @@ impl Shell {
                             .cursor_pointer()
                             .text_size(theme::caption_size())
                             .text_color(theme::text_tertiary())
-                            .hover(|d| d.text_color(theme::accent()).underline())
-                            .child("Don't show again")
+                            .hover(|d| d.underline())
+                            .on_hover(self.track_hover("unencrypted-never", cx))
+                            .child(crate::ui::tint(
+                                div().child("Don't show again"),
+                                "unencrypted-never-text",
+                                self.is_hovered("unencrypted-never"),
+                                theme::text_tertiary(),
+                                theme::accent(),
+                            ))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.set_warn_unencrypted(WarnUnencrypted::Never, cx);
                                 close(this, cx);

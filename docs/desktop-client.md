@@ -69,7 +69,8 @@ Testing on the developer's PC needs a scratch server and its own config dir; see
   (`Action::is_negative`); only `is_destructive` ones are confirmed.
 - **Motion (2026-11-10):** one rail pill springs between servers. Pages, settings tabs and the sidebar's
   list fade in where they are, without sliding (`theme::enter`, `theme::FADE` = 120 ms). The main page
-  crossfades: the page that left is drawn under the new one while it fades out (`Shell::leaving`), except
+  dips: the page that left is drawn while it fades out (`Shell::leaving`), then the new one fades in
+  (`theme::enter_after_dip`), so the two never show at once; except
   voice pages (they hold share video) and one result page to another (they share a search field).
   Popups opened by a click (network, volume, profile) go through `modal::popup`. Right-click menus
   keep their own placement.

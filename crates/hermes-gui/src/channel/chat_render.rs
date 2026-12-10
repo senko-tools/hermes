@@ -29,7 +29,10 @@ impl Shell {
         let title = s
             .and_then(|s| s.channel(channel).map(|c| view::channel_title(s, c)))
             .unwrap_or_default();
-        let typing = s.and_then(|s| self.typing_line(s, channel));
+        let typing = self.outgoing(
+            &format!("typing-{channel}"),
+            s.and_then(|s| self.typing_line(s, channel)),
+        );
         let at_end = view.list.is_scrolled_to_end() != Some(false);
         // How many messages are below what shows, when all of them are loaded.
         let below = view
@@ -44,10 +47,17 @@ impl Shell {
             SharedString::from("Jump to present")
         };
         let jump_news = live && below > 0;
+        let jump_present = self.outgoing(
+            &format!("jump-present-{channel}"),
+            (!at_end || !live).then_some((jump_label, jump_news)),
+        );
         // The first new message and how many there are, while the divider is off screen and was
         // not seen yet. My own messages never make a divider (`rows::build`).
-        let first_unread = rows::first_new(&view.rows)
-            .filter(|_| !view.unread_jump_done && !view.divider_seen.get());
+        let first_unread = self.outgoing(
+            &format!("jump-unread-{channel}"),
+            rows::first_new(&view.rows)
+                .filter(|_| !view.unread_jump_done && !view.divider_seen.get()),
+        );
         let selected_count = view.selected.len();
         let can_send = s.is_some_and(|s| view::can(s, channel, Permissions::SEND_MESSAGES));
         // A previewed server (#96): who it is shown as, and whether they could open this.
@@ -160,7 +170,7 @@ impl Shell {
                 .min_h_0()
                 .child(self.selection_list_marker())
                 .child(messages)
-                .children(first_unread.map(|(first, count)| {
+                .children(first_unread.map(|((first, count), leaving)| {
                     let (jump_inst, jump_channel) = key.clone();
                     div()
                         .absolute()
@@ -184,15 +194,18 @@ impl Shell {
                             })
                             .render(self, cx),
                         )
-                        // It drops in from the top edge.
-                        .with_animation(
-                            "jump-unread-in",
-                            gpui_kit::Animation::new(theme::fade() * 2)
-                                .with_easing(gpui_kit::ease_out_quint()),
-                            move |d, t| d.opacity(t).top(px(8. * t + below_notices)),
-                        )
+                        // It drops in from the top edge, and goes back up.
+                        .map(|d| {
+                            crate::ui::in_out(
+                                d,
+                                "jump-unread-in",
+                                leaving,
+                                theme::fade() * 2,
+                                move |d, t| d.opacity(t).top(px(8. * t + below_notices)),
+                            )
+                        })
                 }))
-                .when(!at_end || !live, |d| {
+                .when_some(jump_present, |d, ((jump_label, jump_news), leaving)| {
                     // A small tab on the message box's top edge, out of the way of the messages.
                     d.child(
                         div()
@@ -232,16 +245,19 @@ impl Shell {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.jump_to_present(&jump_key, window, cx);
                             }))
-                            // It rises out of the message box.
-                            .with_animation(
-                                "jump-present-in",
-                                gpui_kit::Animation::new(theme::fade() * 2)
-                                    .with_easing(gpui_kit::ease_out_quint()),
-                                |d, t| d.opacity(t).bottom(px(-6. * (1. - t))),
-                            ),
+                            // It rises out of the message box, and sinks back.
+                            .map(|d| {
+                                crate::ui::in_out(
+                                    d,
+                                    "jump-present-in",
+                                    leaving,
+                                    theme::fade() * 2,
+                                    |d, t| d.opacity(t).bottom(px(-6. * (1. - t))),
+                                )
+                            }),
                     )
                 })
-                .children(typing.map(|text| {
+                .children(typing.map(|(text, leaving)| {
                     div()
                         .absolute()
                         .bottom(px(2.))
@@ -257,13 +273,12 @@ impl Shell {
                         .text_color(theme::text_secondary())
                         .child(typing_dots("typing-dots", theme::text_secondary()))
                         .child(text)
-                        // It fades in when someone starts.
-                        .with_animation(
-                            "typing-in",
-                            gpui_kit::Animation::new(theme::fade())
-                                .with_easing(gpui_kit::ease_out_quint()),
-                            |d, t| d.opacity(t),
-                        )
+                        // It fades in when someone starts, and out when they stop.
+                        .map(|d| {
+                            crate::ui::in_out(d, "typing-in", leaving, theme::fade(), |d, t| {
+                                d.opacity(t)
+                            })
+                        })
                 }))
                 .into_any_element()
         };

@@ -980,10 +980,15 @@ impl Shell {
                     .border_color(theme::border())
                     .cursor_pointer()
                     .hover_fill(self, theme::hover(), cx)
-                    .hover(|d| d.text_color(theme::accent()))
                     .text_size(theme::caption_size())
                     .text_color(theme::text_secondary())
-                    .child(label)
+                    .child(crate::ui::tint(
+                        div().child(label),
+                        format!("search-suggest-{n}-text"),
+                        self.is_hovered(&crate::ui::fill_key(&("search-suggest", n).into())),
+                        theme::text_secondary(),
+                        theme::accent(),
+                    ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.complete_filter(&complete_key, suggestion.clone(), window, cx);
                     }))
