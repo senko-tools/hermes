@@ -38,7 +38,7 @@ pub use switch::*;
 pub use text::*;
 
 /// The spring every hover and choice follows.
-fn spring(to: f32) -> gpui_kit::SpringAnimation<f32> {
+pub fn spring(to: f32) -> gpui_kit::SpringAnimation<f32> {
     gpui_kit::SpringAnimation::new(theme::paced(crate::hover::HOVER_SPRING)).to(to)
 }
 

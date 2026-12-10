@@ -1720,6 +1720,16 @@ impl Shell {
         } else {
             theme::channel_text()
         };
+        let rest_icon = if connected {
+            theme::success()
+        } else {
+            theme::icon_color()
+        };
+        let hover_to = if !lit_still && self.is_hovered(&row_key) {
+            1.
+        } else {
+            0.
+        };
         let element = bare_row(row_key.clone(), selected, theme::ROW_HEIGHT)
             .relative()
             .overflow_hidden()
@@ -1738,17 +1748,11 @@ impl Shell {
             .when(strong && !muted, |d| {
                 d.text_color(theme::text()).font_weight(FontWeight::MEDIUM)
             })
-            // Plain, unread and mention rows brighten their text and icon under the pointer; the
-            // open one and the voice channel I am in stay as they are (their tint may deepen).
-            // The hover is always attached (lit rows "hover" to their own colour): gpui keeps a
-            // stale hover for a row whose hover style comes and goes, and the row that was open
-            // stayed accent after another one opened.
-            .hover(move |d| {
-                d.text_color(if lit_still {
-                    rest_text
-                } else {
-                    theme::accent()
-                })
+            // Plain, unread and mention rows turn their text and icon accent under the pointer,
+            // on the hover spring both ways; the open one and the voice channel I am in stay as
+            // they are (their tint may deepen). Inside a block the pill notes the hover.
+            .when(block.is_none(), |d| {
+                d.on_hover(self.track_hover(row_key.clone(), cx))
             })
             // Inside a highlighted block: a pill of the block's own hue beside the bar, the text
             // where it was.
@@ -1759,21 +1763,33 @@ impl Shell {
                     .on_hover(self.track_hover(row_key.clone(), cx))
                     .child(self.block_hover_pill(&row_key, block))
             })
+            .child(icon(glyph, theme::ROW_ICON, rest_icon).with_spring(
+                SharedString::from(format!("{row_key}-icon")),
+                crate::ui::spring(hover_to),
+                move |i, t| {
+                    let t = t.clamp(0., 1.);
+                    i.when(t > 0.001, |i| {
+                        i.text_color(theme::mix(rest_icon, theme::accent(), t))
+                    })
+                },
+            ))
             .child(
-                icon(
-                    glyph,
-                    theme::ROW_ICON,
-                    if connected {
-                        theme::success()
-                    } else {
-                        theme::icon_color()
-                    },
-                )
-                .when(!lit_still, |i| {
-                    i.group_hover(CHANNEL_ROW, |s| s.text_color(theme::accent()))
-                }),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(name.clone())
+                    .with_spring(
+                        SharedString::from(format!("{row_key}-text")),
+                        crate::ui::spring(hover_to),
+                        move |d, t| {
+                            let t = t.clamp(0., 1.);
+                            d.when(t > 0.001, |d| {
+                                d.text_color(theme::mix(rest_text, theme::accent(), t))
+                            })
+                        },
+                    ),
             )
-            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
             .children(timer.map(|text| {
                 div()
                     .flex_shrink_0()

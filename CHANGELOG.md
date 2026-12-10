@@ -62,6 +62,7 @@ How to write it:
 - Buttons in dialogs, cards and pages are all the same button now, and pressing one no longer nudges its text
 - Rows and buttons that light up under the pointer (search results, friends, accounts, emoji, suggestions, quick reactions, the user panel) fade out again instead of switching off at once
 - Popups share one look: the same corners, border and shadow
+- Channel names and icons in the sidebar fade to the accent colour under the pointer and back, menus and notices open over the same short time as other popups, Escape plays the share picker and unencrypted-chat popup out, and the code block's expand arrow turns smoothly
 - Removing an account says that it deletes this device's encryption keys, saved messages, notes and drafts, and offers Sign out instead
 - Signing out, signing out other devices and changing your password say that direct messages sent meanwhile can't be read on those devices; signing out a device from Settings now asks first
 - When this device's keys can't be saved, are gone from the credential store or can't be opened, Hermes says so plainly instead of blaming a damaged file or the device
