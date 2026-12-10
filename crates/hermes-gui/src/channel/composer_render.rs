@@ -254,12 +254,7 @@ impl Shell {
                             .gap(px(4.))
                             .child(
                                 crate::ui::icon_button(self, "composer-attach", assets::ATTACH, cx)
-                                    .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(
-                                            attach_tip.clone(),
-                                        )
-                                        .build(window, cx)
-                                    })
+                                    .tooltip(crate::ui::tip(attach_tip.clone()))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.pick_files(pick_key.clone(), cx);
                                     })),
@@ -269,14 +264,11 @@ impl Shell {
                             .child(
                                 crate::ui::icon_button(self, "composer-preview", assets::EYE, cx)
                                     .when(preview_on, |d| d.bg(theme::selected()))
-                                    .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(if preview_on {
-                                            "Hide the formatted preview"
-                                        } else {
-                                            "Show it formatted while you write"
-                                        })
-                                        .build(window, cx)
-                                    })
+                                    .tooltip(crate::ui::tip(if preview_on {
+                                        "Hide the formatted preview"
+                                    } else {
+                                        "Show it formatted while you write"
+                                    }))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.set_config(
                                             |c| c.buffer.composer_preview = !preview_on,
@@ -287,10 +279,7 @@ impl Shell {
                             .child({
                                 let key = emoji_key.clone();
                                 crate::ui::icon_button(self, "composer-emoji", assets::EMOJI, cx)
-                                    .tooltip(|window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new("Emoji")
-                                            .build(window, cx)
-                                    })
+                                    .tooltip(crate::ui::tip("Emoji"))
                                     .on_click(cx.listener(
                                         move |this, event: &gpui_kit::ClickEvent, window, cx| {
                                             this.open_emoji_picker(

@@ -2095,11 +2095,7 @@ impl Shell {
             .on_hover(self.track_hover(id, cx))
             .on_click(click)
             // Leave names itself as it grows; the others say what they do.
-            .when(!grows, |d| {
-                d.tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                })
-            })
+            .when(!grows, |d| d.tooltip(crate::ui::tip(tip)))
             .with_spring(
                 id,
                 SpringAnimation::new(crate::theme::paced(TOGGLE_SPRING)).to(on),

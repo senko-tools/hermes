@@ -42,6 +42,15 @@ pub fn spring(to: f32) -> gpui_kit::SpringAnimation<f32> {
     gpui_kit::SpringAnimation::new(theme::paced(crate::hover::HOVER_SPRING)).to(to)
 }
 
+/// What an element says when the pointer rests on it: `.tooltip(ui::tip("Copy"))`. One look
+/// for every tooltip in the app.
+pub fn tip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::AnyView + 'static {
+    let text = text.into();
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+}
+
 /// Plays something that appears in place in over `time`, or, while it is `leaving` (see
 /// `Shell::outgoing`), out again: the same steps backwards and a quarter quicker. `draw(e, t)`
 /// shows it at `t`, 0 gone to 1 there.

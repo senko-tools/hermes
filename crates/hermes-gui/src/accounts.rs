@@ -135,9 +135,7 @@ impl Shell {
                 .opacity(0.)
                 .group_hover(group, |s| s.opacity(1.))
                 .child(self.account_mark(inst, 14.))
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                })
+                .tooltip(crate::ui::tip(tip))
                 .into_any_element(),
         )
     }

@@ -349,17 +349,11 @@ impl Shell {
                     .px(px(2.))
                     .min_w_0()
                     // Long names end in "…"; the whole of both shows here.
-                    .tooltip({
-                        let full = SharedString::from(if source.detail.is_empty() {
-                            source.title.to_string()
-                        } else {
-                            format!("{} · {}", source.title, source.detail)
-                        });
-                        move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(full.clone())
-                                .build(window, cx)
-                        }
-                    })
+                    .tooltip(crate::ui::tip(if source.detail.is_empty() {
+                        source.title.to_string()
+                    } else {
+                        format!("{} · {}", source.title, source.detail)
+                    }))
                     .child(
                         div()
                             .truncate()

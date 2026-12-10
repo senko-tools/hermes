@@ -110,7 +110,5 @@ pub fn tip_button(
     tip: &'static str,
     cx: &Context<Shell>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    icon_button(shell, id, glyph, cx).tooltip(move |window, cx| {
-        gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
-    })
+    icon_button(shell, id, glyph, cx).tooltip(crate::ui::tip(tip))
 }

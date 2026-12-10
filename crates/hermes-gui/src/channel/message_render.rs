@@ -319,9 +319,7 @@ impl Shell {
                 .text_color(theme::text_tertiary())
                 .child(div().relative().child(time).child(time_record))
                 .when(edited_here, |d| d.child("·").child(EDITED))
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(time_tip.clone()).build(window, cx)
-                });
+                .tooltip(crate::ui::tip(time_tip));
             let lock = crate::encryption::lock_mark(
                 msg.lock,
                 s.channel_encrypted(channel)
@@ -332,10 +330,7 @@ impl Shell {
                     // Why it cannot be read, under the pointer.
                     let why = SharedString::from(msg.content.clone());
                     mark.id(SharedString::from(format!("lock-{id}")))
-                        .tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(why.clone())
-                                .build(window, cx)
-                        })
+                        .tooltip(crate::ui::tip(why))
                         .into_any_element()
                 } else {
                     mark.into_any_element()
@@ -570,9 +565,7 @@ impl Shell {
             let tip = time_tip(msg, self.utc_offset);
             let time = div()
                 .id(SharedString::from(format!("gutter-time-{id}")))
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                })
+                .tooltip(crate::ui::tip(tip))
                 .pt(px(3.))
                 .text_size(theme::caption_size())
                 .text_color(rgba(0))

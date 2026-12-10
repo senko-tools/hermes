@@ -582,14 +582,11 @@ impl Shell {
                         cx,
                     )
                     .block_mouse_except_scroll()
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(if expanded {
-                            "Show less"
-                        } else {
-                            "Show all"
-                        })
-                        .build(window, cx)
-                    })
+                    .tooltip(crate::ui::tip(if expanded {
+                        "Show less"
+                    } else {
+                        "Show all"
+                    }))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

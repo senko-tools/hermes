@@ -916,13 +916,7 @@ impl Shell {
                         theme::text()
                     })
                     .when(picture.is_none(), |d| d.child(initials(&name)))
-                    .tooltip({
-                        let name = SharedString::from(tip);
-                        move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(name.clone())
-                                .build(window, cx)
-                        }
-                    })
+                    .tooltip(crate::ui::tip(tip))
                     .on_hover(self.track_hover(format!("rail-{inst_key}-{id}"), cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_pages(cx);
@@ -2348,9 +2342,7 @@ impl Shell {
                 d.cursor_pointer().hover_fill(self, theme::hover(), cx)
             })
             .child(glyph)
-            .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-            })
+            .tooltip(crate::ui::tip(tip))
             .on_click(cx.listener(|this, _, _, cx| {
                 for inst in this.core.instance_ids() {
                     let status = this.core.status(&inst);

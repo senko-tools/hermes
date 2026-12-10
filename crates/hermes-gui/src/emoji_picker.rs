@@ -195,9 +195,7 @@ impl Shell {
                             .hover_fill(self, theme::hover(), cx)
                             .hover(|d| d.opacity(1.))
                     })
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
-                    })
+                    .tooltip(crate::ui::tip(name))
                     .child(face)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let recent = this.recent_emoji();
@@ -251,12 +249,7 @@ impl Shell {
                                             .cursor_pointer()
                                             .text_size(px(22.))
                                             .hover_fill(this, theme::hover(), cx)
-                                            .tooltip(move |window, cx| {
-                                                gpui_kit::component::tooltip::Tooltip::new(format!(
-                                                    ":{name}:"
-                                                ))
-                                                .build(window, cx)
-                                            })
+                                            .tooltip(crate::ui::tip(format!(":{name}:")))
                                             .child(emoji.clone())
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.pick_emoji(pick.clone(), window, cx);
