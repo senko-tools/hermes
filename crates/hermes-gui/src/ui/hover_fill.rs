@@ -57,6 +57,18 @@ pub fn tint<E: Styled + IntoElement + 'static>(
     })
 }
 
+/// `element` shows while `on` (its parent is under the pointer), fading in and out on the hover
+/// spring: a pencil or a shade that only shows under the pointer.
+pub fn fade_on<E: Styled + IntoElement + 'static>(
+    element: E,
+    key: impl Into<SharedString>,
+    on: bool,
+) -> gpui_kit::SpringAnimationElement<E> {
+    element.with_spring(key.into(), spring(if on { 1. } else { 0. }), |e, t| {
+        e.opacity(t.clamp(0., 1.))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     /// Background hovers fade both ways through `hover_fill`. These few cannot reach the shell
@@ -96,8 +108,8 @@ mod tests {
         assert!(found.is_empty(), "use ui::HoverFill instead: {found:#?}");
     }
 
-    /// Text and border colours that change under the pointer spring both ways too (`ui::tint`,
-    /// `Shell::track_hover`). The profile card's pencils still show on a group hover.
+    /// Text and border colours, and what shows under the pointer, spring both ways too
+    /// (`ui::tint`, `ui::fade_on`, `Shell::track_hover`).
     #[test]
     fn colour_hovers_fade_out_too() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -111,9 +123,7 @@ mod tests {
                     continue;
                 }
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                if !name.ends_with(".rs")
-                    || ["user_menu.rs", "hover_fill.rs"].contains(&name.as_str())
-                {
+                if !name.ends_with(".rs") || name == "hover_fill.rs" {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();
@@ -121,7 +131,10 @@ mod tests {
                     // (Not the other guard's own pattern.)
                     let hover = (line.contains(".hover(") || line.contains("group_hover("))
                         && !line.contains("line.contains(");
-                    if hover && (line.contains("text_color(") || line.contains("border_color(")) {
+                    let snaps = line.contains("text_color(")
+                        || line.contains("border_color(")
+                        || line.contains("opacity(");
+                    if hover && snaps {
                         found.push(format!("{}:{}", path.display(), n + 1));
                     }
                 }

@@ -7,7 +7,8 @@ use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Entity, Pixels, Point, SharedString, Subscription, Window, div,
+    AnimationExt as _, AnyElement, Context, Entity, Pixels, Point, SharedString, Subscription,
+    Window, div,
 };
 use hermes_client_core::proto::id::Id;
 use hermes_client_core::{InstanceId, view};
@@ -181,8 +182,10 @@ impl Shell {
             .enumerate()
             .map(|(n, (name, face))| {
                 let on = !searching && picker.tab == n;
+                let id = gpui_kit::ElementId::from(("emoji-tab", n));
+                let hot = self.is_hovered(&crate::ui::fill_key(&id));
                 div()
-                    .id(("emoji-tab", n))
+                    .id(id)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -190,13 +193,14 @@ impl Shell {
                     .rounded(theme::radius_small())
                     .cursor_pointer()
                     .when(on, |d| d.bg(theme::selected()))
-                    .when(!on, |d| {
-                        d.opacity(0.7)
-                            .hover_fill(self, theme::hover(), cx)
-                            .hover(|d| d.opacity(1.))
-                    })
+                    .hover_fill(self, theme::hover(), cx)
                     .tooltip(crate::ui::tip(name))
-                    .child(face)
+                    // Dim at rest, full under the pointer or chosen, on the hover spring.
+                    .child(div().child(face).with_spring(
+                        SharedString::from(format!("emoji-tab-{n}-face")),
+                        crate::ui::spring(if hot || on { 1. } else { 0. }),
+                        |d, t| d.opacity(0.7 + 0.3 * t.clamp(0., 1.)),
+                    ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let recent = this.recent_emoji();
                         if let Some(p) = &mut this.emoji_picker {

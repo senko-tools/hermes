@@ -43,15 +43,15 @@ impl Shell {
                     )
                     .icon(icon(assets::LAN_DISCONNECT, 16., Severity::Info.color()))
                     .button(
-                        Button::new("account-resume")
-                            .cursor_pointer()
-                            .label("Resume")
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        crate::ui::Button::new("account-resume", "Resume")
+                            .on_click(move |this, _, cx| {
                                 if let Err(err) = this.core.set_paused(&resume, false) {
                                     this.error(format!("could not resume: {err}"), cx);
                                 }
                                 cx.notify();
-                            })),
+                            })
+                            .render(self, cx)
+                            .occlude(),
                     ),
                 );
             }
@@ -106,14 +106,14 @@ impl Shell {
             )
             .icon(icon(assets::LAN_DISCONNECT, 16., color))
             .button(
-                Button::new("connection-retry")
-                    .cursor_pointer()
-                    .label("Reconnect")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                crate::ui::Button::new("connection-retry", "Reconnect")
+                    .on_click(move |this, _, cx| {
                         if let Err(err) = this.core.set_online(&retry, true) {
                             this.error(format!("could not reconnect: {err}"), cx);
                         }
-                    })),
+                    })
+                    .render(self, cx)
+                    .occlude(),
             ),
         )
     }

@@ -111,12 +111,11 @@ impl Shell {
                     .gap(px(10.))
                     .child("The picture could not be loaded")
                     .child(
-                        gpui_kit::component::button::Button::new("viewer-retry")
-                            .cursor_pointer()
-                            .label("Try again")
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        crate::ui::Button::new("viewer-retry", "Try again")
+                            .on_click(move |this, _, cx| {
                                 this.open_image(inst.clone(), attachment.clone(), cx);
-                            })),
+                            })
+                            .render(self, cx),
                     )
                     .into_any_element()
             }

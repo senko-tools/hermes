@@ -223,12 +223,11 @@ impl Shell {
                     .child("Sign in with a Hermes address, or paste an invite link."),
             )
             .child(
-                gpui_kit::component::button::Button::new("welcome-add")
-                    .cursor_pointer()
-                    .label("Add an account")
-                    .on_click(cx.listener(|this, _, window, cx| {
+                crate::ui::Button::new("welcome-add", "Add an account")
+                    .on_click(|this, window, cx| {
                         this.open_add_instance(String::new(), window, cx);
-                    })),
+                    })
+                    .render(self, cx),
             )
     }
 
@@ -404,12 +403,11 @@ impl Shell {
         let bar = self.account_bar(&inst);
         let mark = self.account_hover_mark(
             &inst,
-            crate::sidebar::ACCOUNT_ROW,
+            self.is_hovered(&crate::ui::fill_key(&element_id.clone().into())),
             format!("person-mark-{inst}-{id}-{}", kind_key(kind)),
         );
         let element = div()
             .id(element_id)
-            .group(crate::sidebar::ACCOUNT_ROW)
             .relative()
             .flex()
             .flex_shrink_0()

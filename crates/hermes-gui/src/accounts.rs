@@ -115,28 +115,31 @@ impl Shell {
         }
     }
 
-    /// The account a row belongs to, shown on its right while the row (hover group `group`) is
-    /// under the pointer: my small picture there, its tooltip naming the account. Nothing with
-    /// one account.
+    /// The account a row belongs to, shown on its right while the row is under the pointer
+    /// (`hot`), fading in and out: my small picture there, its tooltip naming the account.
+    /// Nothing with one account.
     pub fn account_hover_mark(
         &self,
         inst: &str,
-        group: &'static str,
+        hot: bool,
         id: impl Into<SharedString>,
     ) -> Option<AnyElement> {
         if !self.several_accounts() {
             return None;
         }
+        let id = id.into();
         let tip = SharedString::from(format!("As {}", self.core.account_label(inst)));
         Some(
-            div()
-                .id(id.into())
-                .flex_shrink_0()
-                .opacity(0.)
-                .group_hover(group, |s| s.opacity(1.))
-                .child(self.account_mark(inst, 14.))
-                .tooltip(crate::ui::tip(tip))
-                .into_any_element(),
+            crate::ui::fade_on(
+                div()
+                    .id(id.clone())
+                    .flex_shrink_0()
+                    .child(self.account_mark(inst, 14.))
+                    .tooltip(crate::ui::tip(tip)),
+                format!("{id}-in"),
+                hot,
+            )
+            .into_any_element(),
         )
     }
 

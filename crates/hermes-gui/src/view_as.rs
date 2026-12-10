@@ -2,7 +2,6 @@
 //! (`InstanceStore::view_as`); here it is started and stopped, announced by a notice that stays
 //! until it is stopped, and anything that would act with my own permissions is refused.
 
-use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Window};
 use hermes_client_core::InstanceId;
@@ -102,12 +101,12 @@ impl Shell {
                 ),
             )
             .button(
-                Button::new("view-as-stop")
-                    .cursor_pointer()
-                    .label("Stop")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                crate::ui::Button::new("view-as-stop", "Stop")
+                    .on_click(move |this, _, cx| {
                         this.stop_view_as(inst.clone(), space, cx);
-                    })),
+                    })
+                    .render(self, cx)
+                    .occlude(),
             ),
         )
     }

@@ -1085,7 +1085,7 @@ impl Shell {
         let bar = self.account_bar(&line.inst);
         let mark = self.account_hover_mark(
             &line.inst,
-            crate::sidebar::ACCOUNT_ROW,
+            self.is_hovered(&format!("result-{n}-wrap")),
             SharedString::from(format!("result-mark-{n}")),
         );
         let row = result_row(self, n, line, cx);
@@ -1093,7 +1093,8 @@ impl Shell {
             return row;
         }
         div()
-            .group(crate::sidebar::ACCOUNT_ROW)
+            .id(("result-wrap", n))
+            .on_hover(self.track_hover(format!("result-{n}-wrap"), cx))
             .relative()
             .flex()
             .items_center()

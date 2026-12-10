@@ -6,7 +6,6 @@ use crate::ui::HoverFill as _;
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
@@ -414,20 +413,20 @@ impl Shell {
                 },
             ))
             .button(
-                Button::new("call-join")
-                    .cursor_pointer()
+                crate::ui::Button::new("call-join", "Join")
                     .primary()
-                    .label("Join")
-                    .on_click(cx.listener(|this, _, window, cx| this.answer_call(window, cx))),
+                    .on_click(|this, window, cx| this.answer_call(window, cx))
+                    .render(self, cx)
+                    .occlude(),
             )
             .button(
-                Button::new("call-dismiss")
-                    .cursor_pointer()
-                    .label("Dismiss")
-                    .on_click(cx.listener(|this, _, _, cx| {
+                crate::ui::Button::new("call-dismiss", "Dismiss")
+                    .on_click(|this, _, cx| {
                         this.stop_ringing();
                         cx.notify();
-                    })),
+                    })
+                    .render(self, cx)
+                    .occlude(),
             ),
         )
     }

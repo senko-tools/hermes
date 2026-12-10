@@ -28,7 +28,7 @@ mod text;
 pub use button::*;
 pub use chip::*;
 pub use dropdown::*;
-pub use hover_fill::{HoverFill, fill_key, tint};
+pub use hover_fill::{HoverFill, fade_on, fill_key, tint};
 pub use icon_button::*;
 pub use list_row::*;
 pub use nav::*;

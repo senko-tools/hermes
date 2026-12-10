@@ -6,7 +6,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{RopeExt as _, Sizable as _};
 use gpui_kit::prelude::*;
@@ -707,9 +706,6 @@ fn new_messages_divider() -> AnyElement {
         )
         .into_any_element()
 }
-
-/// The hover group of a picture in the chat: its size shows under the mouse.
-const IMAGE_GROUP: &str = "chat-image";
 
 /// What a reply shows of the message it answers: the message itself when it is loaded (it may
 /// have been edited since), else the excerpt sent with the reply. An empty excerpt also means a

@@ -20,7 +20,6 @@ use hermes_client_core::{Core, CoreEvent, CoreEvents, InstanceId};
 use tokio::runtime::Handle;
 
 use crate::notice::{Notice, Severity};
-use gpui_kit::component::button::Button;
 
 use crate::add_instance::AddInstance;
 use crate::assets::{self, icon};
@@ -1783,10 +1782,10 @@ impl Shell {
                  update.",
             )
             .button(
-                Button::new("newer-server-check")
-                    .cursor_pointer()
-                    .label("Check for update")
-                    .on_click(cx.listener(|this, _, _, cx| this.check_for_update_now(cx))),
+                crate::ui::Button::new("newer-server-check", "Check for update")
+                    .on_click(|this, _, cx| this.check_for_update_now(cx))
+                    .render(self, cx)
+                    .occlude(),
             )
             .dismiss(
                 crate::ui::tip_button(self, "newer-server-dismiss", assets::CLOSE, "Not now", cx)

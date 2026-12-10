@@ -101,8 +101,6 @@ fn status_line(status: &ConnStatus) -> String {
 
 /// The hover group of channel rows.
 const CHANNEL_ROW: &str = "channel-row";
-/// The hover group of rows that show their account on hover (#100).
-pub const ACCOUNT_ROW: &str = "account-row";
 
 /// A row without a hover look: the caller gives it one (gpui allows one per element).
 fn bare_row(id: impl Into<SharedString>, selected: bool, height: f32) -> Stateful<Div> {
@@ -1607,13 +1605,12 @@ impl Shell {
                 let avatar = self.dm_avatar(&inst, peer);
                 let (open_inst, accept_inst) = (inst.clone(), inst);
                 let element = crate::ui::list_row(self, format!("request-{id}"), selected, 44., cx)
-                    .group(ACCOUNT_ROW)
                     .children(self.account_bar(&open_inst))
                     .child(avatar)
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .children(self.account_hover_mark(
                         &open_inst,
-                        ACCOUNT_ROW,
+                        self.is_hovered(&format!("request-{id}-hover")),
                         format!("request-account-{open_inst}-{id}"),
                     ))
                     .child(
@@ -1667,7 +1664,6 @@ impl Shell {
                     && !(badge.unread || badge.mentions > 0);
                 let element =
                     crate::ui::list_row(self, format!("dm-{inst}-{id}"), selected, 44., cx)
-                        .group(ACCOUNT_ROW)
                         .children(self.account_bar(&inst))
                         .when(badge.unread || badge.mentions > 0, |d| {
                             d.text_color(theme::text())
@@ -1687,7 +1683,7 @@ impl Shell {
                         })
                         .children(self.account_hover_mark(
                             &inst,
-                            ACCOUNT_ROW,
+                            self.is_hovered(&format!("dm-{inst}-{id}-hover")),
                             format!("dm-account-{inst}-{id}"),
                         ))
                         .children(self.badge(&format!("dm-{id}"), badge))

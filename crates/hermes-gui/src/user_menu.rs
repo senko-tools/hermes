@@ -897,21 +897,22 @@ impl Shell {
                     .id("profile-banner")
             }))
             .when(mine, |d| {
+                let hot = self.is_hovered("profile-banner-edit");
                 d.cursor_pointer()
-                    .group("profile-banner-edit")
+                    .on_hover(self.track_hover("profile-banner-edit", cx))
                     .child(note_part(parts.clone(), ProfilePart::Banner))
                     // A shade and a pencil in the corner, under the pointer only.
+                    .child(crate::ui::fade_on(
+                        div().absolute().inset_0().bg(HOVER_SHADE),
+                        "profile-banner-shade",
+                        hot,
+                    ))
                     .child(
                         div()
                             .absolute()
-                            .inset_0()
-                            .group_hover("profile-banner-edit", |d| d.bg(HOVER_SHADE)),
-                    )
-                    .child(
-                        pencil_badge("profile-banner-edit")
-                            .absolute()
                             .top(px(8.))
-                            .right(px(8.)),
+                            .right(px(8.))
+                            .child(pencil_badge("profile-banner-pencil", hot)),
                     )
                     .on_click(
                         cx.listener(|this, event: &gpui_kit::ClickEvent, window, cx| {
@@ -927,16 +928,18 @@ impl Shell {
             .child(avatar)
             .when(mine, |d| {
                 // Over the banner: the picture alone takes the pointer there, not the banner too.
+                let hot = self.is_hovered("profile-avatar-edit");
                 d.occlude()
                     .cursor_pointer()
-                    .group("profile-avatar-edit")
+                    .on_hover(self.track_hover("profile-avatar-edit", cx))
                     .child(note_part(parts.clone(), ProfilePart::Avatar))
                     // On the picture's corner, half over the banner.
                     .child(
-                        pencil_badge("profile-avatar-edit")
+                        div()
                             .absolute()
                             .top(px(0.))
-                            .right(px(0.)),
+                            .right(px(0.))
+                            .child(pencil_badge("profile-avatar-pencil", hot)),
                     )
                     .on_click(
                         cx.listener(|this, event: &gpui_kit::ClickEvent, window, cx| {
@@ -949,7 +952,7 @@ impl Shell {
         // status menu. It sits over the picture's corner but is not part of it.
         let presence_dot = mine.then(|| {
             let dot = crate::images::presence_dot_size(CARD_AVATAR);
-            let group = "profile-presence";
+            let hot = self.is_hovered("profile-presence");
             div()
                 .id("profile-presence")
                 .occlude()
@@ -957,10 +960,10 @@ impl Shell {
                 .bottom(px(-1.))
                 .right(px(-1.))
                 .size(px(dot))
-                .group(group)
+                .on_hover(self.track_hover("profile-presence", cx))
                 .cursor_pointer()
                 .child(crate::images::presence_dot(presence, dot, theme::sidebar()))
-                .child(
+                .child(crate::ui::fade_on(
                     div()
                         .absolute()
                         .top(px(2.))
@@ -971,18 +974,11 @@ impl Shell {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .group_hover(group, |d| {
-                            d.bg(theme::mix(theme::status(presence), BLACK, 0.3))
-                        })
-                        .child(
-                            crate::assets::icon(
-                                crate::assets::PENCIL,
-                                11.,
-                                theme::alpha(WHITE, 0.),
-                            )
-                            .group_hover(group, |s| s.text_color(WHITE)),
-                        ),
-                )
+                        .bg(theme::mix(theme::status(presence), BLACK, 0.3))
+                        .child(crate::assets::icon(crate::assets::PENCIL, 11., WHITE)),
+                    "profile-presence-pencil",
+                    hot,
+                ))
                 .child(note_part(parts.clone(), ProfilePart::Presence))
                 .on_click(
                     cx.listener(|this, event: &gpui_kit::ClickEvent, window, cx| {
@@ -1117,10 +1113,11 @@ impl Shell {
         fill: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let group = SharedString::from(format!("profile-text-{field:?}"));
+        let key = SharedString::from(format!("profile-text-{field:?}"));
+        let hot = self.is_hovered(&key);
         div()
-            .id(group.clone())
-            .group(group.clone())
+            .id(key.clone())
+            .on_hover(self.track_hover(key.clone(), cx))
             .flex()
             .items_center()
             .gap(px(6.))
@@ -1128,14 +1125,11 @@ impl Shell {
             .when(fill, |d| d.flex_1())
             .cursor_text()
             .child(div().min_w_0().when(fill, |d| d.flex_1()).child(shown))
-            .child(
-                crate::assets::icon(
-                    crate::assets::PENCIL,
-                    12.,
-                    theme::alpha(theme::text_tertiary(), 0.),
-                )
-                .group_hover(group, |s| s.text_color(theme::text_tertiary())),
-            )
+            .child(crate::ui::fade_on(
+                crate::assets::icon(crate::assets::PENCIL, 12., theme::text_tertiary()),
+                format!("{key}-pencil"),
+                hot,
+            ))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit_profile_field(field, window, cx);
             }))
@@ -1213,20 +1207,24 @@ fn field_input(input: &FieldInput, size: Pixels, bold: bool) -> AnyElement {
     }
 }
 
-/// A small round pencil that shows over a picture of my card while the pointer is on `group`.
-fn pencil_badge(group: &'static str) -> gpui_kit::Div {
-    div()
-        .size(px(22.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme::alpha(theme::sidebar(), 0.))
-        .group_hover(group, |d| d.bg(theme::sidebar()))
-        .child(
-            crate::assets::icon(crate::assets::PENCIL, 12., theme::alpha(theme::text(), 0.))
-                .group_hover(group, |s| s.text_color(theme::text())),
-        )
+/// A small round pencil that shows over a picture of my card while the pointer is on it (`on`).
+fn pencil_badge(key: &'static str, on: bool) -> impl IntoElement {
+    crate::ui::fade_on(
+        div()
+            .size(px(22.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::sidebar())
+            .child(crate::assets::icon(
+                crate::assets::PENCIL,
+                12.,
+                theme::text(),
+            )),
+        key,
+        on,
+    )
 }
 
 /// Notes where its parent (a part of my card) is painted, for its menu to open beside it.

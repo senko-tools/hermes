@@ -23,7 +23,7 @@ impl Shell {
                     .rounded(theme::row_radius())
                     .overflow_hidden()
                     .cursor_pointer()
-                    .group(IMAGE_GROUP)
+                    .on_hover(self.track_hover(format!("image-{}-hover", a.id), cx))
                     .child(self.images.attachment_marker(inst, a))
                     .child({
                         let picture = img(image.shown(self.animating()))
@@ -52,7 +52,7 @@ impl Shell {
                         }
                     })
                     // What opening or saving it downloads, under the mouse.
-                    .child(
+                    .child(crate::ui::fade_on(
                         div()
                             .absolute()
                             .bottom(px(6.))
@@ -63,10 +63,10 @@ impl Shell {
                             .bg(gpui_kit::hsla(0., 0., 0., 0.65))
                             .text_size(theme::caption_size())
                             .text_color(gpui_kit::rgb(0xffffff))
-                            .opacity(0.)
-                            .group_hover(IMAGE_GROUP, |s| s.opacity(1.))
                             .child(view::human_size(a.size)),
-                    )
+                        format!("image-{}-size", a.id),
+                        self.is_hovered(&format!("image-{}-hover", a.id)),
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_image(open_inst.clone(), attachment.clone(), cx);
