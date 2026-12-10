@@ -77,7 +77,7 @@ mod tests {
         "notice.rs",
         "cards.rs",
         "updater_window.rs",
-        "sidebar.rs",
+        "rows.rs",
         "hover_fill.rs",
     ];
 
