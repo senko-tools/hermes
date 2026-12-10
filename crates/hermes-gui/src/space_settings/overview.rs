@@ -108,16 +108,20 @@ impl Shell {
             .child(setting_below(
                 "Server name",
                 "",
-                div()
-                    .w_full()
-                    .child(Input::new(&page.name).disabled(!editable)),
+                div().w_full().child(
+                    crate::ui::TextField::new(&page.name)
+                        .disabled(!editable)
+                        .render(self, cx),
+                ),
             ))
             .child(setting_below(
                 "Description",
                 "Shown on invite pages.",
-                div()
-                    .w_full()
-                    .child(Input::new(&page.description).disabled(!editable)),
+                div().w_full().child(
+                    crate::ui::TextField::new(&page.description)
+                        .disabled(!editable)
+                        .render(self, cx),
+                ),
             ))
             // What the icon may be, under the fields rather than squeezed under the icon.
             .when(editable, |d| {

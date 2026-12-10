@@ -4,8 +4,7 @@
 //! The network steps are plain async functions ([`probe`], [`preview`], [`submit`]), so tests can
 //! call them directly.
 
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt as _, AnyElement, Context, Entity, SharedString, Subscription, Window, div,
@@ -430,7 +429,12 @@ impl Shell {
             Step::Address => {
                 body.push(heading("Add an account").into_any_element());
                 body.push(paragraph("Paste an invite link or an address.").into_any_element());
-                body.push(Input::new(&dialog_state.address).large().into_any_element());
+                body.push(
+                    crate::ui::TextField::new(&dialog_state.address)
+                        .large()
+                        .render(self, cx)
+                        .into_any_element(),
+                );
                 body.extend(
                     dialog_state.error.clone().map(|e| {
                         error_line(self, "add-instance-error-0", e, cx).into_any_element()
@@ -555,13 +559,15 @@ impl Shell {
                         .into_any_element(),
                 );
                 body.push(
-                    Input::new(&dialog_state.username)
+                    crate::ui::TextField::new(&dialog_state.username)
                         .large()
+                        .render(self, cx)
                         .into_any_element(),
                 );
                 body.push(
-                    Input::new(&dialog_state.password)
+                    crate::ui::TextField::new(&dialog_state.password)
                         .large()
+                        .render(self, cx)
                         .into_any_element(),
                 );
                 if !can_register {

@@ -24,6 +24,7 @@ mod radio;
 mod segmented;
 mod switch;
 mod text;
+mod text_field;
 
 pub use button::*;
 pub use chip::*;
@@ -36,6 +37,7 @@ pub use radio::*;
 pub use segmented::*;
 pub use switch::*;
 pub use text::*;
+pub use text_field::TextField;
 
 /// The spring every hover and choice follows.
 pub fn spring(to: f32) -> gpui_kit::SpringAnimation<f32> {

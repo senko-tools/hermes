@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use gpui_kit::component::RopeExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt as _, AnyElement, Context, Entity, Pixels, Point, SharedString, Subscription,
@@ -290,7 +290,7 @@ impl Shell {
                         this.close_emoji_picker(cx);
                     }
                 }))
-                .child(Input::new(&picker.input))
+                .child(crate::ui::TextField::new(&picker.input).render(self, cx))
                 .child(div().flex().gap(px(2.)).children(tabs))
                 .child(grid),
         ))

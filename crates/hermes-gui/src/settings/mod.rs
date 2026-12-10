@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 
 use gpui_kit::AnimationExt as _;
 use gpui_kit::component::IndexPath;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
@@ -395,7 +395,7 @@ impl Shell {
                 .flex_col()
                 .w_full()
                 .gap(px(8.))
-                .child(Input::new(input))
+                .child(crate::ui::TextField::new(input).render(self, cx))
                 .child(chips)
                 .child(
                     // The text wraps in its column; "Codes" stays after its last line.

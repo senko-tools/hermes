@@ -163,9 +163,11 @@ impl Shell {
             let name_row = setting_below(
                 "Name",
                 "",
-                div()
-                    .w_full()
-                    .child(Input::new(&draft.name).disabled(!editable)),
+                div().w_full().child(
+                    crate::ui::TextField::new(&draft.name)
+                        .disabled(!editable)
+                        .render(self, cx),
+                ),
             );
             let color_text = draft.color.read(cx).value().to_string();
             let parsed = parse_color(&color_text);
@@ -213,7 +215,11 @@ impl Shell {
                         .flex_col()
                         .w_full()
                         .gap(px(8.))
-                        .child(Input::new(&draft.color).disabled(!editable))
+                        .child(
+                            crate::ui::TextField::new(&draft.color)
+                                .disabled(!editable)
+                                .render(self, cx),
+                        )
                         .child(div().flex().flex_wrap().gap(px(6.)).children(swatches)),
                 ),
             ));

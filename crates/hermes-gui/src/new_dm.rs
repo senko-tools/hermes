@@ -1,8 +1,7 @@
 //! "New message": start a DM or group DM with people I share a space with (PLAN.md section
 //! 15.1).
 
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Subscription, Window, div};
 use hermes_client_core::InstanceId;
@@ -115,7 +114,7 @@ impl Shell {
                 .child(paragraph(
                     "Names of your friends and people you share a server with, separated by commas (name or name#1234).",
                 ))
-                .child(Input::new(&state.input).large())
+                .child(crate::ui::TextField::new(&state.input).large().render(self, cx))
                 .children(state.error.clone().map(|e| error_line(self, "new-dm-error", e, cx)))
                 .child(
                     div()

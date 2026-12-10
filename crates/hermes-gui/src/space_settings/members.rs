@@ -72,7 +72,7 @@ impl Shell {
         let search = div()
             .w(px(240.))
             .max_w_full()
-            .child(Input::new(&page.member_query))
+            .child(crate::ui::TextField::new(&page.member_query).render(self, cx))
             .into_any_element();
         let mut parts = vec![if rows.is_empty() {
             muted("Nobody matches.")

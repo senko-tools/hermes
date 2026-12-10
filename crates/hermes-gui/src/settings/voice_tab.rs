@@ -144,7 +144,10 @@ impl Shell {
             rows.push(setting_fit(
                 "Push-to-talk key",
                 &crate::ptt::hint(&v.ptt_key),
-                sized(SLIDER_W, Input::new(&page.ptt_key)),
+                sized(
+                    SLIDER_W,
+                    crate::ui::TextField::new(&page.ptt_key).render(self, cx),
+                ),
             ));
             rows.push(setting_fit(
                 "Release delay",

@@ -2,8 +2,7 @@
 //! keys to this device from another one or with that key, and answering another device of mine
 //! that asks for them.
 
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div};
 use hermes_client_core::InstanceId;
@@ -383,7 +382,7 @@ impl Shell {
                     .child(paragraph(
                         "To check you kept it, type its last 4 characters.",
                     ))
-                    .child(Input::new(typed).large())
+                    .child(crate::ui::TextField::new(typed).large().render(self, cx))
                     .children(
                         error
                             .clone()
@@ -409,7 +408,7 @@ impl Shell {
                     "Your older messages open on this device, and your backup follows it from \
                      now on.",
                 ))
-                .child(Input::new(typed).large())
+                .child(crate::ui::TextField::new(typed).large().render(self, cx))
                 .children(
                     error
                         .clone()

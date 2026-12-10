@@ -29,7 +29,8 @@ A one-page map. The desktop client's own guide is `desktop-client.md`; encryptio
   `track_hover` (`ui::fill_key` names a fill's hover), and what only shows under the pointer (a
   pencil, a shade) uses `ui::fade_on`; never a colour or opacity `.hover`/`group_hover`. Two tests
   refuse them. The keyboard focus ring is a layer that fades too (`Shell::focus_shown`, set each
-  frame). `ui::back_link` is the "‹ Back" line. Popups draw their card with
+  frame). Text boxes are `ui::TextField` (label, hint, a focus ring that fades); a test refuses a
+  bare kit `Input`. `ui::back_link` is the "‹ Back" line. Popups draw their card with
   `modal::popup_card`.
 - **What appears in place plays out too:** `Shell::outgoing(key, now)` keeps the last value a moment
   after it goes, and `ui::in_out` plays its animation backwards while it is leaving (badges, typing

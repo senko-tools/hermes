@@ -4,8 +4,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div};
 use hermes_client_core::gateway::ConnStatus;
@@ -670,7 +669,11 @@ impl Shell {
                             .render(self, cx),
                     ),
             )
-            .children(page.input.as_ref().map(|input| Input::new(input).large()))
+            .children(
+                page.input
+                    .as_ref()
+                    .map(|input| crate::ui::TextField::new(input).large().render(self, cx)),
+            )
             .children(self.search_aids(&key, page, cx));
 
         let mut list: Vec<AnyElement> = Vec::new();

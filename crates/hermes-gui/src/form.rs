@@ -1,9 +1,8 @@
 //! A small dialog with a few fields (PLAN.md section 15.4): create space, create channel, edit
 //! channel, ban, nickname, invite, profile. What happens on submit depends on its [`Purpose`].
 
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div};
 use hermes_client_core::proto::api::{
@@ -1759,10 +1758,11 @@ fn render_field(shell: &Shell, i: usize, field: &Field, cx: &mut Context<Shell>)
     };
     let column = div().flex().flex_col().gap(px(6.));
     match field {
-        Field::Text { label, hint, input } => column
-            .child(name_line(label))
-            .child(Input::new(input).large())
-            .children(hint_line(hint))
+        Field::Text { label, hint, input } => crate::ui::TextField::new(input)
+            .label(SharedString::from(label.clone()))
+            .hint(SharedString::from(hint.clone()))
+            .large()
+            .render(shell, cx)
             .into_any_element(),
         Field::Choice {
             label,

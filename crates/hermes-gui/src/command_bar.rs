@@ -1,7 +1,7 @@
 //! The command bar (PLAN.md section 15.1, Ctrl+K): fuzzy search over channels, DMs, users and
 //! actions.
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt as _, AnyElement, Context, Entity, Subscription, Window, deferred, div,
@@ -407,7 +407,7 @@ impl Shell {
                             .border_color(theme::border())
                             .shadow_lg()
                             .on_click(|_, _, cx| cx.stop_propagation())
-                            .child(Input::new(&bar.input))
+                            .child(crate::ui::TextField::new(&bar.input).render(self, cx))
                             .child(
                                 div()
                                     .id("command-bar-rows")

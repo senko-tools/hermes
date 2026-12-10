@@ -26,9 +26,10 @@ impl Shell {
                 .flex_shrink_0()
                 .mb(px(4.))
                 .child(
-                    Input::new(&page.search)
+                    crate::ui::TextField::new(&page.search)
                         .prefix(icon(assets::SEARCH, 16., theme::text_tertiary()))
-                        .cleanable(true),
+                        .cleanable()
+                        .render(self, cx),
                 )
                 .into_any_element(),
         ];
