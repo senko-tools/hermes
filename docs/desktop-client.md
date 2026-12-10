@@ -10,7 +10,7 @@ Reasons and history are in `docs/DECISIONS.md` (2026-11-07 entries), encryption 
 Testing on the developer's PC needs a scratch server and its own config dir; see "How the window was tested".
 
 ## How it is built
-- **One root view**, `Shell` in `src/shell.rs`, owns the state. Each feature's module adds `impl Shell` blocks.
+- **One root view**, `Shell` in `src/shell/` (state in `mod.rs`, drawing in `render.rs`), owns the state. Each feature's module adds `impl Shell` blocks.
 - **Async:** `main` owns a tokio runtime and keeps it entered on the UI thread, because `Core` calls
   `tokio::spawn`. `Shell::run(cx, work, then)` runs `work` on tokio and `then` on the UI thread, with the window.
 - **Plain logic without UI:** `tree`, `rows`, `markup`, `menu_entries`, `collapsed`,

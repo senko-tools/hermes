@@ -1,0 +1,686 @@
+//! Each form, opened with its fields filled in.
+
+use super::*;
+
+impl Shell {
+    pub fn open_form_create_space(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(Purpose::CreateSpace(inst), "Create a server", "Create")
+            .text("A server is a home for your group, with its own channels, roles and members.");
+        self.close_later("form", |s| s.form = None, cx);
+        let built = Self::fields(form, window, cx).text("Name", "e.g. Friends", "");
+        self.finish(built);
+    }
+
+    /// Join a server with an invite someone sent: on the account it is for, or adding that
+    /// account first.
+    pub fn open_form_join_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = Form::new(Purpose::JoinServer, "Join a server", "Join")
+            .text("Paste the invite link someone sent you.");
+        self.close_later("form", |s| s.form = None, cx);
+        let built = Self::fields(form, window, cx).text("Invite link", "https://…/invite/…", "");
+        self.finish(built);
+    }
+
+    pub fn open_form_create_channel(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        parent: Option<Id>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let roles: Vec<(Id, String)> = {
+            let store = self.core.store();
+            store
+                .instance(&inst)
+                .and_then(|s| s.spaces.get(&space))
+                .map(|st| {
+                    st.roles
+                        .iter()
+                        .filter(|r| !r.is_everyone())
+                        .map(|r| (r.id, r.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let form = Form::new(
+            Purpose::CreateChannel {
+                inst,
+                space,
+                parent,
+                roles: roles.iter().map(|(id, _)| *id).collect(),
+            },
+            "Create a channel",
+            "Create",
+        );
+        let mut fields = Self::fields(form, window, cx)
+            .text("Name", "e.g. general", "")
+            .choice(
+                "Kind",
+                "Voice channels also have a text chat.",
+                &["Text", "Voice"],
+                "Text",
+            )
+            .check(
+                "Private channel",
+                "Only the roles you tick below (and administrators) can see it.",
+                false,
+            );
+        for (_, role) in roles {
+            fields = fields.check(&format!("Allow {role}"), "", false);
+        }
+        self.finish(fields);
+    }
+
+    pub fn open_form_create_category(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(
+            Purpose::CreateCategory { inst, space },
+            "Create a category",
+            "Create",
+        )
+        .text("Categories group channels in the sidebar. Drag channels onto it afterwards.");
+        let fields = Self::fields(form, window, cx).text("Name", "e.g. Games", "");
+        self.finish(fields);
+    }
+
+    /// The categories of the space `channel` is in: `(id, name)`, in their order.
+    pub(super) fn categories_of(&self, inst: &str, channel: Id) -> Vec<(Id, String)> {
+        let store = self.core.store();
+        let Some(s) = store.instance(inst) else {
+            return Vec::new();
+        };
+        let Some(space) = s.space_of(channel) else {
+            return Vec::new();
+        };
+        hermes_client_core::view::channel_tree(s, space)
+            .into_iter()
+            .filter(|c| c.kind == ChannelKind::Category)
+            .map(|c| (c.id, c.name))
+            .collect()
+    }
+
+    pub fn open_form_edit_channel(
+        &mut self,
+        inst: InstanceId,
+        channel: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let c = {
+            let store = self.core.store();
+            store
+                .instance(&inst)
+                .and_then(|s| s.channel(channel).cloned())
+        };
+        let Some(c) = c else { return };
+        let max_slowmode = self.limits(&inst).max_slowmode_secs;
+        let title = match c.kind {
+            ChannelKind::Category => "Edit category",
+            ChannelKind::GroupDm => "Rename group",
+            _ => "Edit channel",
+        };
+        let categories = if matches!(c.kind, ChannelKind::Text | ChannelKind::Voice) {
+            self.categories_of(&inst, channel)
+        } else {
+            Vec::new()
+        };
+        let form = Form::new(
+            Purpose::EditChannel {
+                inst: inst.clone(),
+                channel,
+                categories: categories.iter().map(|(id, _)| *id).collect(),
+                // As the choice shows it: a category I cannot see shows as "None", and leaving
+                // that as it is must not take the channel out of it.
+                parent: c
+                    .parent_id
+                    .filter(|p| categories.iter().any(|(id, _)| id == p)),
+            },
+            title,
+            "Save",
+        );
+        let mut fields =
+            Self::fields(form, window, cx).text("Name", "", c.name.clone().unwrap_or_default());
+        if matches!(c.kind, ChannelKind::Text | ChannelKind::Voice) {
+            let slow = SLOWMODE
+                .iter()
+                .find(|(_, v)| *v == c.slowmode_secs)
+                .map_or("Off", |(l, _)| *l);
+            fields = fields
+                .text(
+                    "Topic",
+                    "What is this channel about?",
+                    c.topic.clone().unwrap_or_default(),
+                )
+                .choice(
+                    "Slow mode",
+                    "How long members wait between messages.",
+                    &labels_up_to(&SLOWMODE, max_slowmode.max(c.slowmode_secs)),
+                    slow,
+                );
+        }
+        if c.kind == ChannelKind::Voice {
+            fields = fields
+                .text_hint(
+                    "User limit",
+                    "People with Move members can always join.",
+                    "0 = no limit",
+                    c.user_limit.unwrap_or(0).to_string(),
+                )
+                .text(
+                    "Bitrate (kbit/s)",
+                    "64",
+                    c.bitrate
+                        .map_or_else(|| "64".to_owned(), |b| (b / 1000).to_string()),
+                );
+        }
+        if matches!(c.kind, ChannelKind::Text | ChannelKind::Voice) {
+            // Option 0 is "None", then the categories.
+            let current = categories
+                .iter()
+                .position(|(id, _)| Some(*id) == c.parent_id)
+                .map_or(0, |i| i + 1);
+            let mut options = vec![NO_CATEGORY];
+            options.extend(categories.iter().map(|(_, name)| name.as_str()));
+            fields = fields.choice_at("Category", "The group it shows under.", &options, current);
+        }
+        self.finish(fields);
+    }
+
+    pub fn open_form_ban(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        user: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = {
+            let store = self.core.store();
+            store
+                .instance(&inst)
+                .map(|s| s.display_name(Some(space), user))
+                .unwrap_or_default()
+        };
+        let form = Form::new(
+            Purpose::Ban { inst, space, user },
+            format!("Ban {name}?"),
+            "Ban",
+        )
+        .text("They are removed from the server and cannot rejoin until unbanned.")
+        .danger();
+        let fields = Self::fields(form, window, cx)
+            .text("Reason (optional)", "Shown in the ban list", "")
+            .choice(
+                "Delete their recent messages",
+                "",
+                &labels(&BAN_DELETE),
+                BAN_DELETE[0].0,
+            )
+            .choice("How long", "", &labels(&BAN_LENGTH), BAN_LENGTH[0].0);
+        self.finish(fields);
+    }
+
+    pub fn open_form_nickname(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        user: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = {
+            let store = self.core.store();
+            store
+                .instance(&inst)
+                .and_then(|s| s.member(space, user))
+                .and_then(|m| m.nickname.clone())
+                .unwrap_or_default()
+        };
+        let form = Form::new(
+            Purpose::Nickname { inst, space, user },
+            "Change nickname",
+            "Save",
+        )
+        .text("A nickname is only used in this server. Leave it empty to remove it.");
+        let fields = Self::fields(form, window, cx).text("Nickname", "", current);
+        self.finish(fields);
+    }
+
+    pub fn open_form_jump_to_date(
+        &mut self,
+        inst: InstanceId,
+        channel: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let today = hermes_client_core::time::format(
+            hermes_client_core::now_ms(),
+            "%Y-%m-%d",
+            self.utc_offset,
+        );
+        let form = Form::new(
+            Purpose::JumpToDate { inst, channel },
+            "Jump to a date",
+            "Go",
+        )
+        .text("The channel shows its messages from the start of that day.");
+        let fields = Self::fields(form, window, cx).text_hint(
+            "Date",
+            "Year-month-day.",
+            "2026-11-19",
+            today,
+        );
+        self.finish(fields);
+    }
+
+    pub fn open_form_invite(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let limits = self.limits(&inst);
+        let form = Form::new(
+            Purpose::CreateInvite { inst, space },
+            "Create an invite link",
+            "Create and copy",
+        );
+        let offered = labels_up_to(&INVITE_EXPIRY, limits.invite_max_secs);
+        // The server's own default when it is offered, else the longest offered below it.
+        let default = INVITE_EXPIRY
+            .iter()
+            .filter(|(l, v)| *v != 0 && *v <= limits.invite_default_secs && offered.contains(l))
+            .max_by_key(|(_, v)| *v)
+            .map_or("Never", |(l, _)| *l);
+        let fields = Self::fields(form, window, cx)
+            .choice("Expires after", "", &offered, default)
+            .choice("Max uses", "", &labels(&INVITE_USES), "No limit");
+        self.finish(fields);
+    }
+
+    pub fn open_form_username(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = {
+            let store = self.core.store();
+            store
+                .instance(&inst)
+                .and_then(|s| s.me.as_ref().map(|m| m.user.username.clone()))
+                .unwrap_or_default()
+        };
+        let form = Form::new(Purpose::ChangeUsername(inst), "Change username", "Change").text(
+            "Your display name stays as it is. The # number stays too, unless someone with the \
+                 new name already has it.",
+        );
+        let fields = Self::fields(form, window, cx)
+            .text("New username", "letters a-z, digits, _ and .", current)
+            .password("Current password");
+        self.finish(fields);
+    }
+
+    /// Asks for `name#1234`; with several instances, also which of them.
+    pub fn open_form_add_friend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let instances = self.core.instance_ids();
+        if instances.is_empty() {
+            self.error("Add an account first", cx);
+            return;
+        }
+        let form = Form::new(Purpose::AddFriend, "Add a friend", "Send request")
+            .text("Ask them for their whole name: it is on their user panel, like name#1234.");
+        let mut fields = Self::fields(form, window, cx).text("Name", "name#1234", "");
+        if instances.len() > 1 {
+            // Each account as its name and server (#100); the one in use first chosen.
+            let labels: Vec<String> = instances
+                .iter()
+                .map(|i| self.core.account_label(i))
+                .collect();
+            let options: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let chosen = self
+                .default_account()
+                .and_then(|d| instances.iter().position(|i| *i == d))
+                .unwrap_or(0);
+            fields = fields.choice_at("As", "", &options, chosen);
+        }
+        self.finish(fields);
+    }
+
+    pub fn open_form_password(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(Purpose::ChangePassword(inst), "Change password", "Change").text(
+            "Your other devices are signed out afterwards, and can't read direct messages \
+                 sent to you before they sign in again.",
+        );
+        let fields = Self::fields(form, window, cx)
+            .password("Current password")
+            .password("New password")
+            .password("New password again");
+        self.finish(fields);
+    }
+
+    pub fn open_form_quick_reactions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.config.buffer.quick_reactions.clone();
+        let form = Form::new(Purpose::QuickReactions, "Quick reactions", "Save")
+            .text("The reactions offered first, separated by spaces.");
+        let fields = Self::fields(form, window, cx).text("Reactions", "", current);
+        self.finish(fields);
+    }
+
+    pub fn open_form_quiet_hours(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (from, to) = (
+            self.config.notifications.quiet_from.clone(),
+            self.config.notifications.quiet_to.clone(),
+        );
+        let form = Form::new(Purpose::QuietHours, "Quiet hours", "Save")
+            .text("No notifications between these times, like 22:00 and 07:00. Empty: none.");
+        let fields = Self::fields(form, window, cx)
+            .text("From", "22:00", from)
+            .text("Until", "07:00", to);
+        self.finish(fields);
+    }
+
+    pub fn open_form_keywords(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.config.notifications.keywords.clone();
+        let form = Form::new(Purpose::Keywords, "Words that notify me", "Save")
+            .text("Messages with these words notify like a mention. Separate them with spaces.");
+        let fields = Self::fields(form, window, cx).text("Words", "", current);
+        self.finish(fields);
+    }
+
+    pub fn open_form_note(
+        &mut self,
+        inst: InstanceId,
+        user: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.core.note(&inst, user).unwrap_or_default();
+        let form = Form::new(Purpose::Note { inst, user }, "Personal note", "Save")
+            .text("Only you see this, and only on this device.");
+        let fields = Self::fields(form, window, cx).text("Note", "", current);
+        self.finish(fields);
+    }
+
+    pub fn open_form_rename_device(
+        &mut self,
+        inst: InstanceId,
+        session: Id,
+        current: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(
+            Purpose::RenameDevice { inst, session },
+            "Name this device",
+            "Save",
+        )
+        .text("Only you see it, in this list. Empty goes back to what the device says it is.");
+        let fields = Self::fields(form, window, cx).text("Name", "Work laptop", current);
+        self.finish(fields);
+    }
+
+    pub fn open_form_local_name(
+        &mut self,
+        inst: InstanceId,
+        user: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.core.local_name(&inst, user).unwrap_or_default();
+        let form = Form::new(
+            Purpose::LocalName { inst, user },
+            "Name them for me",
+            "Save",
+        )
+        .text("Shown instead of their name, only to you. Empty goes back to theirs.");
+        let fields = Self::fields(form, window, cx).text("Name", "", current);
+        self.finish(fields);
+    }
+
+    pub fn open_form_login_code(
+        &mut self,
+        sign_in: SignIn,
+        restore: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let purpose = Purpose::LoginCode { sign_in, restore };
+        let form = Form::new(purpose, "Two-factor login", "Sign in")
+            .text("Enter the six digits your authenticator shows for this account.");
+        let fields = Self::fields(form, window, cx).text("Code", "123456", "");
+        self.finish(fields);
+    }
+
+    /// Asks whether to bring back an account that waits to be deleted on `deletes_at`.
+    pub fn open_form_restore_account(
+        &mut self,
+        sign_in: SignIn,
+        deletes_at: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let date = hermes_client_core::time::short_date(deletes_at, self.utc_offset);
+        let purpose = Purpose::RestoreAccount(sign_in);
+        let form = Form::new(purpose, "Restore your account?", "Restore").text(format!(
+            "This account is scheduled for deletion on {date}. Restoring it brings back your \
+             servers, roles and friends."
+        ));
+        let fields = Self::fields(form, window, cx);
+        self.finish(fields);
+    }
+
+    pub fn open_form_two_factor_begin(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(
+            Purpose::TwoFactorBegin(inst),
+            "Two-factor login",
+            "Continue",
+        )
+        .text("Signing in will also need a code from an authenticator app.");
+        let fields = Self::fields(form, window, cx).password("Your password");
+        self.finish(fields);
+    }
+
+    pub(super) fn open_form_two_factor_confirm(
+        &mut self,
+        inst: InstanceId,
+        secret: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(
+            Purpose::TwoFactorConfirm(inst),
+            "Add it to your authenticator",
+            "Turn on",
+        )
+        .text(format!(
+            "Add an account by hand with this key, then enter the code it shows. If you lose \
+                 the authenticator, an administrator has to turn this off for you.\n\n{secret}"
+        ));
+        let fields = Self::fields(form, window, cx).text("Code", "123456", "");
+        self.finish(fields);
+    }
+
+    pub fn open_form_two_factor_disable(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(
+            Purpose::TwoFactorDisable(inst),
+            "Turn off two-factor login",
+            "Turn off",
+        )
+        .danger();
+        let fields = Self::fields(form, window, cx)
+            .password("Your password")
+            .text("Code from your authenticator", "123456", "");
+        self.finish(fields);
+    }
+
+    pub fn open_form_delete_account(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = match self.deletion_grace_days(&inst) {
+            0 => "This cannot be undone. Your name, picture and devices go, and you leave every \
+                  server. Servers you own have to be given away or deleted first."
+                .to_owned(),
+            days => format!(
+                "You are signed out everywhere and others see a deactivated account. You can \
+                 restore it by signing in within {}; after that it is gone for good. Servers \
+                 you own have to be given away or deleted first.",
+                if days == 1 {
+                    "a day".to_owned()
+                } else {
+                    format!("{days} days")
+                }
+            ),
+        };
+        let form = Form::new(
+            Purpose::DeleteAccount(inst),
+            "Delete your account?",
+            "Delete account",
+        )
+        .text(text)
+        .danger();
+        let fields = Self::fields(form, window, cx)
+            .password("Your password")
+            .check("Also delete all my messages", "", false);
+        self.finish(fields);
+    }
+
+    /// Picks the roles to view a server as; `@everyone` is always counted.
+    pub fn open_form_view_as_roles(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let roles: Vec<(Id, String)> = {
+            let store = self.core.store();
+            store
+                .instance(&inst)
+                .and_then(|s| s.spaces.get(&space))
+                .map(|st| {
+                    st.roles
+                        .iter()
+                        .filter(|r| !r.is_everyone())
+                        .map(|r| (r.id, r.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let form = Form::new(
+            Purpose::ViewAsRoles {
+                inst,
+                space,
+                roles: roles.iter().map(|(id, _)| *id).collect(),
+            },
+            "View server as",
+            "View",
+        )
+        .text(
+            "See the server as someone with these roles (and @everyone) sees it. Only this \
+             window changes, and nothing can be changed until you stop.",
+        );
+        let mut fields = Self::fields(form, window, cx);
+        for (_, name) in &roles {
+            fields = fields.check(name, "", false);
+        }
+        self.finish(fields);
+    }
+
+    /// `messages_go`: the server's config deletes the account's messages too.
+    pub fn open_form_admin_delete_user(
+        &mut self,
+        inst: InstanceId,
+        user: Id,
+        handle: String,
+        messages_go: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let days = self.deletion_grace_days(&inst);
+        let messages = if messages_go {
+            "Their messages are deleted too."
+        } else {
+            "Their messages stay, under a nameless account."
+        };
+        let text = if days == 0 {
+            format!("This cannot be undone. {messages}")
+        } else {
+            format!(
+                "They are signed out everywhere and can restore the account by signing in \
+                 within {days} days, unless you delete it now. {messages}"
+            )
+        };
+        let form = Form::new(
+            Purpose::AdminDeleteUser {
+                inst,
+                user,
+                handle: handle.clone(),
+            },
+            format!("Delete {handle}?"),
+            "Delete account",
+        )
+        .text(text)
+        .danger();
+        let mut fields =
+            Self::fields(form, window, cx).text("Type their name to confirm", &handle, "");
+        if days > 0 {
+            fields = fields.check("Delete now, without the grace period", "", false);
+        }
+        self.finish(fields);
+    }
+
+    pub fn open_form_report(
+        &mut self,
+        inst: InstanceId,
+        channel: Id,
+        message: Id,
+        excerpt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(
+            Purpose::Report {
+                inst,
+                channel,
+                message,
+                excerpt,
+            },
+            "Report this message",
+            "Report",
+        )
+        .text("The moderators see your reason and the words of this message, even if it is encrypted.");
+        let fields = Self::fields(form, window, cx).text("What is wrong with it?", "", "");
+        self.finish(fields);
+    }
+}

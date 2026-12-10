@@ -1,0 +1,635 @@
+//! What submitting each form does.
+
+use super::*;
+
+/// The roles whose "Allow …" checkbox is ticked: checkbox `n` (field `3 + n`) is `roles[n]`.
+pub(super) fn ticked_roles(form: &Form, roles: &[Id]) -> Vec<Id> {
+    roles
+        .iter()
+        .enumerate()
+        .filter(|(n, _)| form.checked(3 + n))
+        .map(|(_, id)| *id)
+        .collect()
+}
+
+/// The category picked in the edit form: option 0 is "None", option `n` is `categories[n - 1]`.
+pub(super) fn chosen_category(selected: Option<usize>, categories: &[Id]) -> Option<Id> {
+    selected
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|n| categories.get(n))
+        .copied()
+}
+
+/// Text channel names are lowercase with dashes (`My Room` → `my-room`); voice channel names
+/// keep their spelling.
+pub fn channel_name(name: &str, voice: bool) -> String {
+    if voice {
+        return name.trim().to_owned();
+    }
+    let mut out = String::new();
+    for c in name.trim().chars() {
+        if c.is_whitespace() || c == '-' {
+            if !out.ends_with('-') {
+                out.push('-');
+            }
+        } else {
+            out.extend(c.to_lowercase());
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
+impl Shell {
+    pub(super) fn form_done(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
+        match result {
+            Ok(text) => {
+                self.close_later("form", |s| s.form = None, cx);
+                if !text.is_empty() {
+                    self.info(text, cx);
+                }
+            }
+            Err(err) => {
+                if let Some(form) = &mut self.form {
+                    form.busy = false;
+                    form.error = Some(err);
+                } else {
+                    self.error(err, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn submit_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.form.take() else { return };
+        if form.busy {
+            self.cancel_closing("form");
+            self.form = Some(form);
+            return;
+        }
+        let result = self.start_submit(&form, window, cx);
+        self.cancel_closing("form");
+        self.form = Some(form);
+        let form = self.form.as_mut().expect("just put back");
+        match result {
+            Ok(()) => form.busy = true,
+            Err(problem) => form.error = Some(problem),
+        }
+        cx.notify();
+    }
+
+    /// Starts the request of a submitted form, or says what to fix first.
+    pub(super) fn start_submit(
+        &mut self,
+        form: &Form,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let core = self.core.clone();
+        match form.purpose.clone() {
+            Purpose::JoinServer => {
+                let text = form.required(0, "an invite link", cx)?;
+                let link = hermes_client_core::address::InviteLink::parse(&text)
+                    .map_err(|e| e.to_string())?;
+                // Several accounts there (#100): the one in use, else one that is connected.
+                let on_host: Vec<InstanceId> = self
+                    .config
+                    .instances
+                    .iter()
+                    .filter(|e| e.url == link.host)
+                    .map(|e| e.id.clone())
+                    .collect();
+                let account = self
+                    .default_account()
+                    .filter(|d| on_host.contains(d))
+                    .or_else(|| {
+                        on_host
+                            .iter()
+                            .find(|i| {
+                                self.core.status(i)
+                                    == hermes_client_core::gateway::ConnStatus::Connected
+                            })
+                            .cloned()
+                    })
+                    .or_else(|| on_host.first().cloned());
+                match account {
+                    Some(inst) => {
+                        let code = link.code.clone();
+                        self.form_call(cx, async move {
+                            let joined = core.join_invite(&inst, &code).await?;
+                            Ok(format!("Joined {}", joined.space.name))
+                        });
+                    }
+                    // An address without an account here yet: adding it joins too.
+                    None => {
+                        self.close_later("form", |s| s.form = None, cx);
+                        self.run(cx, async {}, move |this, (), window, cx| {
+                            this.open_add_instance(text.clone(), window, cx);
+                        });
+                    }
+                }
+            }
+            Purpose::CreateSpace(inst) => {
+                let name = form.required(0, "a name", cx)?;
+                self.form_call(cx, async move {
+                    let space = core.rest(&inst)?.create_space(&name).await?;
+                    Ok(format!("Created {}", space.space.name))
+                });
+            }
+            Purpose::CreateCategory { inst, space } => {
+                let name = form.required(0, "a name", cx)?;
+                self.form_call(cx, async move {
+                    core.rest(&inst)?
+                        .create_channel(
+                            space,
+                            &CreateChannelRequest {
+                                kind: ChannelKind::Category,
+                                name: name.clone(),
+                                parent_id: None,
+                                topic: None,
+                                bitrate: None,
+                                user_limit: None,
+                            },
+                        )
+                        .await?;
+                    Ok(format!("Created category {name}"))
+                });
+            }
+            Purpose::CreateChannel {
+                inst,
+                space,
+                parent,
+                roles,
+            } => {
+                let voice = form.selected(1) == "Voice";
+                let name = channel_name(&form.required(0, "a name", cx)?, voice);
+                let kind = if voice {
+                    ChannelKind::Voice
+                } else {
+                    ChannelKind::Text
+                };
+                let private = form.checked(2);
+                // The roles ticked for a private channel: the checkboxes are the roles as the
+                // form listed them, which roles added, removed or moved since cannot shift.
+                let allowed = ticked_roles(form, &roles);
+                self.form_call(cx, async move {
+                    let rest = core.rest(&inst)?;
+                    let channel = rest
+                        .create_channel(
+                            space,
+                            &CreateChannelRequest {
+                                kind,
+                                name: name.clone(),
+                                parent_id: parent,
+                                topic: None,
+                                bitrate: None,
+                                user_limit: None,
+                            },
+                        )
+                        .await?;
+                    if private {
+                        // @everyone has the space's ID.
+                        rest.set_override(
+                            channel.id,
+                            space,
+                            &OverrideRequest {
+                                allow: Permissions::empty(),
+                                deny: Permissions::VIEW_CHANNEL,
+                            },
+                        )
+                        .await?;
+                        for role in allowed {
+                            rest.set_override(
+                                channel.id,
+                                role,
+                                &OverrideRequest {
+                                    allow: Permissions::VIEW_CHANNEL,
+                                    deny: Permissions::empty(),
+                                },
+                            )
+                            .await?;
+                        }
+                    }
+                    Ok(format!(
+                        "Created {}{name}",
+                        if kind == ChannelKind::Voice { "" } else { "#" }
+                    ))
+                });
+            }
+            Purpose::EditChannel {
+                inst,
+                channel,
+                categories,
+                parent,
+            } => {
+                let kind = {
+                    let store = self.core.store();
+                    store
+                        .instance(&inst)
+                        .and_then(|s| s.channel(channel))
+                        .map(|c| c.kind)
+                };
+                let kind = kind.ok_or("the channel is gone")?;
+                let name = form.required(0, "a name", cx)?;
+                let mut req = UpdateChannelRequest {
+                    name: Some(if kind.is_private() || kind == ChannelKind::Category {
+                        name
+                    } else {
+                        channel_name(&name, kind == ChannelKind::Voice)
+                    }),
+                    ..UpdateChannelRequest::default()
+                };
+                if matches!(kind, ChannelKind::Text | ChannelKind::Voice) {
+                    let topic = form.value(1, cx);
+                    req.topic = Some((!topic.is_empty()).then_some(topic));
+                    req.slowmode_secs = lookup(&SLOWMODE, form.selected(2));
+                }
+                if kind == ChannelKind::Voice {
+                    let limit: u32 = form
+                        .value(3, cx)
+                        .parse()
+                        .map_err(|_| "the user limit must be a number (0 = no limit)")?;
+                    req.user_limit = Some((limit > 0).then_some(limit));
+                    let kbit: u32 = form
+                        .value(4, cx)
+                        .parse()
+                        .map_err(|_| "the bitrate must be a number, like 64")?;
+                    if !(8..=510).contains(&kbit) {
+                        return Err("the bitrate must be between 8 and 510 kbit/s".into());
+                    }
+                    req.bitrate = Some(kbit * 1000);
+                }
+                if matches!(kind, ChannelKind::Text | ChannelKind::Voice) {
+                    let at = if kind == ChannelKind::Voice { 5 } else { 3 };
+                    // Sent only when it changed, so saving the topic does not move a channel
+                    // someone else moved meanwhile.
+                    let chosen = chosen_category(form.selected_index(at), &categories);
+                    if chosen != parent {
+                        let gone = chosen.is_some_and(|id| {
+                            !self
+                                .categories_of(&inst, channel)
+                                .iter()
+                                .any(|(c, _)| *c == id)
+                        });
+                        if gone {
+                            return Err("That category was deleted: pick another.".into());
+                        }
+                        req.parent_id = Some(chosen);
+                    }
+                }
+                self.form_call(cx, async move {
+                    core.rest(&inst)?.update_channel(channel, &req).await?;
+                    Ok("Saved".to_owned())
+                });
+            }
+            Purpose::Ban { inst, space, user } => {
+                let reason = form.value(0, cx);
+                let req = BanRequest {
+                    reason: (!reason.is_empty()).then_some(reason),
+                    delete_messages_hours: lookup(&BAN_DELETE, form.selected(1)).filter(|h| *h > 0),
+                    duration_hours: lookup(&BAN_LENGTH, form.selected(2)).filter(|h| *h > 0),
+                };
+                self.form_call(cx, async move {
+                    core.rest(&inst)?.ban(space, user, &req).await?;
+                    Ok("Banned".to_owned())
+                });
+            }
+            Purpose::Nickname { inst, space, user } => {
+                let nick = form.value(0, cx);
+                let me = self.core.store().instance(&inst).and_then(|s| s.me_id()) == Some(user);
+                let req = UpdateMemberRequest {
+                    nickname: Some((!nick.is_empty()).then_some(nick)),
+                    role_ids: None,
+                };
+                self.form_call(cx, async move {
+                    core.rest(&inst)?
+                        .update_member(space, (!me).then_some(user), &req)
+                        .await?;
+                    Ok("Nickname changed".to_owned())
+                });
+            }
+            Purpose::CreateInvite { inst, space } => {
+                let req = CreateInviteRequest {
+                    expires_in_secs: lookup(&INVITE_EXPIRY, form.selected(0)),
+                    max_uses: lookup(&INVITE_USES, form.selected(1)).filter(|n| *n > 0),
+                };
+                let target = inst.clone();
+                self.run(
+                    cx,
+                    async move {
+                        let invite = core.rest(&target)?.create_invite(space, &req).await?;
+                        Ok::<_, CoreError>(core.invite_link(&target, &invite.code))
+                    },
+                    move |this, result, _, cx| match result {
+                        Ok(Some(link)) => {
+                            this.close_later("form", |s| s.form = None, cx);
+                            this.copy(link, "Invite link", cx);
+                            this.invite_created(inst, space, cx);
+                        }
+                        Ok(None) => this.form_done(Err("no such account".into()), cx),
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
+            }
+            Purpose::RestoreAccount(sign_in) => {
+                let SignIn {
+                    host,
+                    username,
+                    password,
+                    invite,
+                } = sign_in.clone();
+                self.run(
+                    cx,
+                    async move {
+                        let inst = core
+                            .sign_in(&host, &username, &password, None, true)
+                            .await?;
+                        if let Some(invite) = invite {
+                            let _ = core.join_invite(&inst, &invite).await;
+                        }
+                        Ok::<_, CoreError>(inst)
+                    },
+                    move |this, result, window, cx| match result {
+                        Ok(inst) => this.form_done(
+                            Ok(format!(
+                                "Account restored. Signed in to {}",
+                                this.core.server_address(&inst)
+                            )),
+                            cx,
+                        ),
+                        Err(CoreError::Rest(hermes_client_core::rest::Error::Api(api)))
+                            if api.code
+                                == hermes_client_core::proto::ErrorCode::TwoFactorRequired =>
+                        {
+                            this.close_later("form", |s| s.form = None, cx);
+                            this.open_form_login_code(sign_in, true, window, cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
+            }
+            Purpose::LoginCode { sign_in, restore } => {
+                let code = form.required(0, "the code", cx)?;
+                let SignIn {
+                    host,
+                    username,
+                    password,
+                    invite,
+                } = sign_in;
+                self.form_call(cx, async move {
+                    let inst = core
+                        .sign_in(&host, &username, &password, Some(&code), restore)
+                        .await?;
+                    if let Some(invite) = invite {
+                        let _ = core.join_invite(&inst, &invite).await;
+                    }
+                    Ok(format!("Signed in to {}", core.server_address(&inst)))
+                });
+            }
+            Purpose::JumpToDate { inst, channel } => {
+                let text = form.value(0, cx);
+                let Some((start, _)) = hermes_client_core::time::parse_day(&text, self.utc_offset)
+                else {
+                    return Err("Write the date as year-month-day, like 2026-11-19.".into());
+                };
+                self.jump_to_time(inst.clone(), channel, start, cx);
+                let done = format!("Messages from {}", text.trim());
+                self.form_call(cx, async move { Ok(done) });
+            }
+            Purpose::QuickReactions => {
+                let value = form.value(0, cx);
+                self.set_config(|c| c.buffer.quick_reactions = value, cx);
+                self.form_call(cx, async { Ok("Saved".to_owned()) });
+            }
+            Purpose::QuietHours => {
+                let (from, to) = (form.value(0, cx), form.value(1, cx));
+                self.set_config(
+                    |c| {
+                        c.notifications.quiet_from = from;
+                        c.notifications.quiet_to = to;
+                    },
+                    cx,
+                );
+                self.form_call(cx, async { Ok("Saved".to_owned()) });
+            }
+            Purpose::Keywords => {
+                let value = form.value(0, cx);
+                self.set_config(|c| c.notifications.keywords = value, cx);
+                self.form_call(cx, async { Ok("Saved".to_owned()) });
+            }
+            Purpose::Note { inst, user } => {
+                let text = form.value(0, cx);
+                self.core.set_note(&inst, user, &text);
+                cx.notify();
+                self.form_call(cx, async { Ok("Saved".to_owned()) });
+            }
+            Purpose::LocalName { inst, user } => {
+                let name = form.value(0, cx);
+                self.core.set_local_name(&inst, user, &name);
+                cx.notify();
+                self.form_call(cx, async { Ok("Saved".to_owned()) });
+            }
+            Purpose::TwoFactorBegin(inst) => {
+                let password = form.raw(0, cx);
+                if password.is_empty() {
+                    return Err("Your password is needed.".into());
+                }
+                let next = inst.clone();
+                self.run(
+                    cx,
+                    async move {
+                        core.rest(&inst)?
+                            .two_factor_begin(password)
+                            .await
+                            .map_err(CoreError::from)
+                    },
+                    move |this, result: Result<_, CoreError>, window, cx| match result {
+                        Ok(begun) => {
+                            this.close_later("form", |s| s.form = None, cx);
+                            this.open_form_two_factor_confirm(next, begun.secret, window, cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
+            }
+            Purpose::TwoFactorConfirm(inst) => {
+                let code = form.required(0, "the code", cx)?;
+                self.form_call(cx, async move {
+                    core.rest(&inst)?.two_factor_confirm(code).await?;
+                    Ok("Two-factor login is on".to_owned())
+                });
+            }
+            Purpose::TwoFactorDisable(inst) => {
+                let password = form.raw(0, cx);
+                let code = form.required(1, "the code", cx)?;
+                self.form_call(cx, async move {
+                    core.rest(&inst)?.two_factor_disable(password, code).await?;
+                    Ok("Two-factor login is off".to_owned())
+                });
+            }
+            Purpose::ViewAsRoles { inst, space, roles } => {
+                let chosen: Vec<Id> = roles
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| form.checked(*i))
+                    .map(|(_, id)| *id)
+                    .collect();
+                self.start_view_as(
+                    inst,
+                    space,
+                    hermes_client_core::store::ViewAs::Roles(chosen),
+                    window,
+                    cx,
+                );
+                // Closes the form: what changed shows in the notice.
+                self.form_call(cx, async { Ok(String::new()) });
+            }
+            Purpose::AdminDeleteUser { inst, user, handle } => {
+                let typed = form.value(0, cx);
+                if typed.trim_start_matches('@').to_lowercase() != handle.to_lowercase() {
+                    return Err(format!("Type {handle} to confirm."));
+                }
+                let now = form.checked(1);
+                self.run(
+                    cx,
+                    async move {
+                        core.rest(&inst)?.admin_delete_user(user, now).await?;
+                        Ok::<_, CoreError>(())
+                    },
+                    move |this, result, _, cx| match result {
+                        Ok(()) => {
+                            this.form_done(Ok(format!("{handle} is deleted")), cx);
+                            this.load_admin(cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
+            }
+            Purpose::DeleteAccount(inst) => {
+                let password = form.raw(0, cx);
+                if password.is_empty() {
+                    return Err("Your password is needed.".into());
+                }
+                let delete_messages = form.checked(1);
+                let done = match self.deletion_grace_days(&inst) {
+                    0 => "Your account has been deleted".to_owned(),
+                    days => format!(
+                        "Your account will be deleted. Sign in within {days} days to restore it."
+                    ),
+                };
+                self.form_call(cx, async move {
+                    core.rest(&inst)?
+                        .delete_account(password, delete_messages)
+                        .await?;
+                    core.remove_instance(&inst).await?;
+                    Ok(done)
+                });
+            }
+            Purpose::Report {
+                inst,
+                channel,
+                message,
+                excerpt,
+            } => {
+                let reason = form.required(0, "a reason", cx)?;
+                self.form_call(cx, async move {
+                    core.rest(&inst)?
+                        .report(channel, message, reason, excerpt)
+                        .await?;
+                    Ok("Reported to the moderators".to_owned())
+                });
+            }
+            Purpose::RenameDevice { inst, session } => {
+                let name = form.value(0, cx);
+                let patch = hermes_client_core::proto::api::SessionPatch {
+                    label: Some((!name.is_empty()).then_some(name)),
+                    device: None,
+                };
+                self.run(
+                    cx,
+                    async move {
+                        core.rest(&inst)?.update_session(session, &patch).await?;
+                        Ok::<(), CoreError>(())
+                    },
+                    |this, result, _, cx| {
+                        let ok = result.is_ok();
+                        this.form_done(
+                            result
+                                .map(|()| "Saved".to_owned())
+                                .map_err(|e| e.to_string()),
+                            cx,
+                        );
+                        if ok {
+                            this.load_sessions(cx);
+                        }
+                    },
+                );
+            }
+            Purpose::ChangePassword(inst) => {
+                let (current, new, again) = (form.raw(0, cx), form.raw(1, cx), form.raw(2, cx));
+                if current.is_empty() || new.is_empty() {
+                    return Err("Please fill in both passwords.".into());
+                }
+                if new != again {
+                    return Err("The new passwords are not the same.".into());
+                }
+                self.form_call(cx, async move {
+                    core.rest(&inst)?
+                        .change_password(&hermes_client_core::proto::api::ChangePasswordRequest {
+                            current_password: current,
+                            new_password: new,
+                        })
+                        .await?;
+                    Ok("Password changed; other devices were signed out".to_owned())
+                });
+            }
+            Purpose::ChangeUsername(inst) => {
+                let username = form.required(0, "a username", cx)?;
+                let current_password = form.raw(1, cx);
+                if current_password.is_empty() {
+                    return Err("Your password is needed to change the username.".into());
+                }
+                self.form_call(cx, async move {
+                    let me = core
+                        .rest(&inst)?
+                        .change_username(&hermes_client_core::proto::api::ChangeUsernameRequest {
+                            username,
+                            current_password,
+                        })
+                        .await?;
+                    Ok(format!("You are now {}", me.user.handle()))
+                });
+            }
+            Purpose::AddFriend => {
+                let handle = form.required(0, "a name", cx)?;
+                let ids = self.core.instance_ids();
+                let inst = form
+                    .selected_index(1)
+                    .and_then(|n| ids.get(n))
+                    .or_else(|| ids.first())
+                    .cloned()
+                    .unwrap_or_default();
+                self.form_call(cx, async move {
+                    let added = core.rest(&inst)?.add_friend(&handle).await?;
+                    Ok(match added.kind {
+                        hermes_client_core::proto::models::RelationshipKind::Friend => {
+                            format!("You and {} are friends", added.user.name())
+                        }
+                        _ => format!("Friend request sent to {}", added.user.handle()),
+                    })
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn form_call(
+        &self,
+        cx: &mut Context<Self>,
+        work: impl std::future::Future<Output = Result<String, CoreError>> + Send + 'static,
+    ) {
+        self.run(cx, work, |this, result, _, cx| {
+            this.form_done(result.map_err(|e| e.to_string()), cx);
+        });
+    }
+}

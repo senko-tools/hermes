@@ -15,6 +15,8 @@ A one-page map. The desktop client's own guide is `desktop-client.md`; encryptio
   - `net`: name lookups, and Happy Eyeballs for the gateway and voice (the family that won goes first next time).
   - Feature `testing`: `testing::fixtures`, a store for tests without a server.
 - `hermes-gui`: the desktop client; `hermes-tui`: the terminal client; `hermes-audio`; `hermes-voicebot`.
+  In `hermes-gui`, big parts are folders with one file per part (`shell/`, `sidebar/`, `voice/`,
+  `form/`, ...): `mod.rs` holds the state and its first lines say what each file does.
 
 ## Rules
 - **Settings are changed in code:** `Shell::set_config(|c| ..., cx)` / `Core::update_config`. A switch
