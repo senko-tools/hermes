@@ -132,11 +132,9 @@ impl Shell {
                 .overflow_hidden()
                 .with_spring(
                     "members-width",
-                    gpui_kit::SpringAnimation::new(theme::paced(gpui_kit::SpringConfig::new(
-                        420., 32., 1.,
-                    )))
-                    .to(if open { 1. } else { 0. })
-                    .from(0.),
+                    gpui_kit::SpringAnimation::new(theme::paced(theme::SPRING_SOFT))
+                        .to(if open { 1. } else { 0. })
+                        .from(0.),
                     move |d, t: f32| d.w(px(width * t.clamp(0., 1.2))),
                 )
                 .child(

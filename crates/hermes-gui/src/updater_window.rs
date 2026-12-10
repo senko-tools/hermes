@@ -113,7 +113,7 @@ fn with_shell(
 
 impl Render for UpdaterView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::{AnimationExt as _, SpringAnimation, SpringConfig};
+        use gpui_kit::{AnimationExt as _, SpringAnimation};
         let failed = matches!(self.stage, Stage::Failed(_));
         let done = matches!(self.stage, Stage::UpToDate);
         let (shell, main) = (self.shell.clone(), self.main);
@@ -249,10 +249,8 @@ impl Render for UpdaterView {
                             })
                             .with_spring(
                                 "update-bar",
-                                SpringAnimation::new(theme::paced(SpringConfig::new(
-                                    300., 34., 1.,
-                                )))
-                                .to(fraction(&self.stage)),
+                                SpringAnimation::new(theme::paced(theme::SPRING_SLIDE))
+                                    .to(fraction(&self.stage)),
                                 |d, phase| d.w(relative(phase.clamp(0., 1.))),
                             ),
                     ),

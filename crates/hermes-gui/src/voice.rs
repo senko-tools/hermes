@@ -1975,7 +1975,7 @@ impl Look {
 }
 
 /// A little bouncy: a toggle overshoots once and settles in about a quarter second.
-const TOGGLE_SPRING: gpui_kit::SpringConfig = gpui_kit::SpringConfig::new(420., 24., 1.);
+const TOGGLE_SPRING: gpui_kit::SpringConfig = theme::SPRING_TOGGLE;
 
 /// Taller than the voice panel ever is: it opens towards this.
 const VOICE_PANEL_MAX: f32 = 200.;

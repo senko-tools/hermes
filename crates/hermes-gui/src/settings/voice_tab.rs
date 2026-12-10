@@ -274,10 +274,8 @@ impl Shell {
                     // Blending, so it does not flicker.
                     .with_spring(
                         "meter-open",
-                        gpui_kit::SpringAnimation::new(crate::theme::paced(
-                            gpui_kit::SpringConfig::new(260., 34., 1.),
-                        ))
-                        .to(self.meter_open),
+                        gpui_kit::SpringAnimation::new(crate::theme::paced(theme::SPRING_SLIDE))
+                            .to(self.meter_open),
                         |d, phase| {
                             d.bg(theme::mix(
                                 theme::text_tertiary(),

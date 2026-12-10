@@ -510,8 +510,7 @@ fn rail_morph(
     element
         .with_spring(
             SharedString::from(format!("{id}-shape")),
-            SpringAnimation::new(crate::theme::paced(SpringConfig::new(380., 30., 1.)))
-                .to(selected || hovered),
+            SpringAnimation::new(crate::theme::paced(theme::SPRING_SOFT)).to(selected || hovered),
             move |d, phase| {
                 let shape = phase.0.clamp(0., 1.2);
                 let radius = px(theme::RAIL_ICON / 2. + (14. - theme::RAIL_ICON / 2.) * shape);
@@ -571,7 +570,7 @@ fn rail_mark_height(selected: bool, hovered: bool, unread: bool) -> f32 {
 
 /// An icon's own pill at the rail's edge, springing between the heights above.
 fn rail_mark(id: &str, height: f32) -> impl IntoElement {
-    use gpui_kit::{AnimationExt as _, SpringAnimation, SpringConfig};
+    use gpui_kit::{AnimationExt as _, SpringAnimation};
     div()
         .absolute()
         .left(px(-(theme::RAIL_WIDTH - theme::RAIL_ICON) / 2.))
@@ -580,7 +579,7 @@ fn rail_mark(id: &str, height: f32) -> impl IntoElement {
         .bg(theme::text())
         .with_spring(
             SharedString::from(format!("{id}-mark")),
-            SpringAnimation::new(crate::theme::paced(SpringConfig::new(420., 30., 1.))).to(height),
+            SpringAnimation::new(crate::theme::paced(theme::SPRING_SOFT)).to(height),
             |d, h| {
                 let h = h.max(0.);
                 d.h(px(h))
@@ -614,7 +613,7 @@ fn rail_slot_top(slot: f32, scroll: f32) -> f32 {
 /// The bar at the rail's edge beside the selected icon. One bar for the whole rail: it springs
 /// from the icon selected before to the new one.
 fn rail_pill(slot: Option<f32>, last: f32, scroll: f32) -> AnyElement {
-    use gpui_kit::{AnimationExt as _, SpringAnimation, SpringConfig};
+    use gpui_kit::{AnimationExt as _, SpringAnimation};
     let servers_top = RAIL_TOP + theme::RAIL_ICON + RAIL_GAP + RAIL_SEPARATOR;
     div()
         .absolute()
@@ -625,8 +624,7 @@ fn rail_pill(slot: Option<f32>, last: f32, scroll: f32) -> AnyElement {
         .bg(theme::accent())
         .with_spring(
             "rail-pill",
-            SpringAnimation::new(crate::theme::paced(SpringConfig::new(300., 28., 1.)))
-                .to(slot.unwrap_or(last)),
+            SpringAnimation::new(crate::theme::paced(theme::SPRING_SLIDE)).to(slot.unwrap_or(last)),
             move |d, at| {
                 let top = rail_slot_top(at, scroll) + 8.;
                 // Hidden while nothing is selected, or while its server is scrolled out of view.

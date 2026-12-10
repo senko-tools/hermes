@@ -420,10 +420,8 @@ pub fn display_size(a: &Attachment) -> (f32, f32) {
 fn reaction_count(key: &str, count: u32) -> impl IntoElement {
     div().relative().child(count.to_string()).with_spring(
         SharedString::from(format!("react-count-{key}")),
-        gpui_kit::SpringAnimation::new(crate::theme::paced(gpui_kit::SpringConfig::new(
-            420., 30., 1.,
-        )))
-        .to(count as f32),
+        gpui_kit::SpringAnimation::new(crate::theme::paced(crate::theme::SPRING_SOFT))
+            .to(count as f32),
         move |d, shown| {
             let behind = (count as f32 - shown).abs().min(1.);
             d.top(px(-5. * behind)).opacity(1. - 0.6 * behind)

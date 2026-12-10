@@ -783,7 +783,7 @@ impl Shell {
                                     .with_spring(
                                         "profile-speaking",
                                         gpui_kit::SpringAnimation::new(crate::theme::paced(
-                                            gpui_kit::SpringConfig::new(420., 24., 1.),
+                                            theme::SPRING_TOGGLE,
                                         ))
                                         .to(speaking),
                                         |d, phase| {

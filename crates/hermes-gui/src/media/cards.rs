@@ -237,10 +237,8 @@ fn play_button(
             .size(px(side))
             .with_spring(
                 SharedString::from(format!("{id}-glyph")),
-                gpui_kit::SpringAnimation::new(crate::theme::paced(gpui_kit::SpringConfig::new(
-                    520., 32., 1.,
-                )))
-                .to(playing),
+                gpui_kit::SpringAnimation::new(crate::theme::paced(crate::theme::SPRING_SOFT))
+                    .to(playing),
                 move |d, phase| {
                     let t = phase.0.clamp(0., 1.);
                     let layer = |glyph: &'static str, weight: f32| {
