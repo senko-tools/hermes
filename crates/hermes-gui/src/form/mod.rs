@@ -1,5 +1,6 @@
 //! A small dialog with a few fields (PLAN.md section 15.4): create space, create channel, edit
 //! channel, ban, nickname, invite, profile. What happens on submit depends on its [`Purpose`].
+//! Parts: `fields` (building them), `open` (each form), `submit`, `render`.
 
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, InputState};
