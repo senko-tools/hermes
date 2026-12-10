@@ -501,21 +501,9 @@ impl Shell {
             *from,
             CARD_WIDTH,
             self.viewport,
-            div()
-                .id("accounts-card")
-                .occlude()
-                .flex()
-                .flex_col()
+            crate::modal::popup_card("accounts-card", CARD_WIDTH)
                 .gap(px(2.))
-                .w(px(CARD_WIDTH))
                 .p(px(6.))
-                .rounded(theme::row_radius())
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
-                .shadow_lg()
-                .font_family(theme::font())
-                .text_size(theme::secondary_size())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_accounts_card(cx)))
                 .child(
                     div()

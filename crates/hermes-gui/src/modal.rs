@@ -344,6 +344,25 @@ pub(crate) fn hug(from: PopupFrom, width: Pixels, viewport: Size<Pixels>, scale:
     }
 }
 
+/// The card a [`popup`] shows: `width` wide, the theme's large corners, the sidebar's fill, a
+/// border and a shadow, in the secondary text size. Callers add padding, gap and content.
+pub fn popup_card(id: &'static str, width: f32) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .occlude()
+        .flex()
+        .flex_col()
+        .w(px(width))
+        .rounded(theme::radius_large())
+        .bg(theme::sidebar())
+        .border_1()
+        .border_color(theme::border())
+        .shadow_lg()
+        .font_family(theme::font())
+        .text_color(theme::text())
+        .text_size(theme::secondary_size())
+}
+
 /// A popup opened by a click (the share menu, the network details, a profile, a volume menu):
 /// `card`, `width` wide, sits beside what was clicked (see [`hug`]) and fades in as it slides
 /// out from it a little.

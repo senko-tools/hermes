@@ -273,22 +273,9 @@ impl Shell {
             picker.from,
             WIDTH,
             self.viewport,
-            div()
-                .id("emoji-picker")
-                .occlude()
-                .flex()
-                .flex_col()
+            crate::modal::popup_card("emoji-picker", WIDTH)
                 .gap(px(8.))
-                .w(px(WIDTH))
                 .p(px(12.))
-                .rounded(theme::radius_large())
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
-                .shadow_lg()
-                .font_family(theme::font())
-                .text_color(theme::text())
-                .text_size(theme::secondary_size())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     if let Some(picker) = &this.emoji_picker
                         && !crate::modal::closing("emoji-picker-in")

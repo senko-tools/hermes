@@ -57,22 +57,9 @@ impl Shell {
             *from,
             WIDTH,
             self.viewport,
-            div()
-                .id("sign-out")
-                .occlude()
-                .flex()
-                .flex_col()
+            crate::modal::popup_card("sign-out", WIDTH)
                 .gap(px(10.))
-                .w(px(WIDTH))
                 .p(px(12.))
-                .rounded(theme::row_radius())
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
-                .shadow_lg()
-                .font_family(theme::font())
-                .text_color(theme::text())
-                .text_size(theme::secondary_size())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_sign_out(cx)))
                 .child(
                     div()

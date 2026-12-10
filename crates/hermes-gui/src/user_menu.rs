@@ -1050,22 +1050,9 @@ impl Shell {
             card.at,
             CARD_WIDTH,
             self.viewport,
-            div()
-                .id("profile-card")
-                .occlude()
+            crate::modal::popup_card("profile-card", CARD_WIDTH)
                 .relative()
-                .flex()
-                .flex_col()
-                .w(px(CARD_WIDTH))
                 .overflow_hidden()
-                .rounded(theme::radius_large())
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
-                .shadow_lg()
-                .font_family(theme::font())
-                .text_color(theme::text())
-                .text_size(theme::secondary_size())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     // A menu of the card is open: that press closes the menu, not the card.
                     if this.menu.is_some() && !crate::modal::closing("menu") {

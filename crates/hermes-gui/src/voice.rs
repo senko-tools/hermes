@@ -849,24 +849,11 @@ impl Shell {
             at,
             420.,
             self.viewport,
-            div()
-                .id("network")
-                .occlude()
-                .flex()
-                .flex_col()
+            crate::modal::popup_card("network", 420.)
                 .gap(px(12.))
-                .w(px(420.))
                 .max_h(self.viewport.height - px(16.))
                 .overflow_y_scroll()
                 .p(px(14.))
-                .rounded(theme::radius_large())
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
-                .shadow_lg()
-                .font_family(theme::font())
-                .text_color(theme::text())
-                .text_size(theme::secondary_size())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     if this.network_open.is_some() && !crate::modal::closing("network-in") {
                         this.note_dismissed(crate::modal::PopupKey::Network);
@@ -1774,21 +1761,9 @@ impl Shell {
             menu.at,
             240.,
             self.viewport,
-            div()
-                .id("volume-menu")
-                .occlude()
-                .flex()
-                .flex_col()
+            crate::modal::popup_card("volume-menu", 240.)
                 .gap(px(8.))
-                .w(px(240.))
                 .p(px(10.))
-                .rounded(theme::row_radius())
-                .bg(theme::sidebar())
-                .border_1()
-                .border_color(theme::border())
-                .font_family(theme::font())
-                .text_color(theme::text())
-                .text_size(theme::secondary_size())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.close_later("volume-menu-in", |s| s.volume_menu = None, cx);
                     cx.notify();
