@@ -58,6 +58,7 @@ How to write it:
 - Your name at the bottom left: when you are signed out, a click opens sign-in; its menu has Add an account and, last, Sign out, and only offers what works (no statuses or Copy username while signed out)
 - Signing out asks first in a small card beside what you clicked (your name's menu, a server's menu, Settings)
 - Signing in to an address as someone else says it replaces the account signed in there, and that account's session is ended properly instead of left behind
+- Messages that are not encrypted, or that this device can't read, say so in a word or two beside their time ("not encrypted", "no key", "unverified") instead of a small lock, and start their own group so the word always shows
 
 ### Fixed
 - Text and buttons in the built-in themes meet the WCAG AA contrast guideline: darker red buttons in Dark, a deeper gold accent, green and amber in Light, a lighter error red in Neko

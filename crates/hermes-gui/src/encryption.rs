@@ -22,18 +22,39 @@ pub struct KeysDialog {
     keys: Option<Result<ConversationKeys, String>>,
 }
 
-/// The small mark next to a message's time, in a conversation that is encrypted.
+/// The word or two beside a message's time when its encryption is not the normal case, in muted
+/// text like "edited". `None`: nothing to say (encrypted as expected, or a plain chat).
+pub fn lock_label(lock: MessageLock, private: bool) -> Option<&'static str> {
+    match lock {
+        // Encrypted is the normal case. Unencrypted chats say so above the composer.
+        MessageLock::Sealed => None,
+        MessageLock::NotForThisDevice => Some("no key"),
+        MessageLock::Tampered => Some("unverified"),
+        // In clear where everything is encrypted, or a DM message from before encryption (or a
+        // server's forgery): either way, not encrypted.
+        MessageLock::Unsealed => Some("not encrypted"),
+        MessageLock::Plain if private => Some("not encrypted"),
+        MessageLock::Plain => None,
+    }
+}
+
+/// `lock_label` drawn: caption size, the time's muted colour; "unverified" alone keeps a hint of
+/// warning, since it may mean someone changed the message.
 pub fn lock_mark(lock: MessageLock, private: bool) -> Option<Div> {
-    let (name, color) = match lock {
-        // Encrypted is the normal case: no mark. Unencrypted chats say so above the composer.
-        MessageLock::Sealed => return None,
-        MessageLock::NotForThisDevice | MessageLock::Tampered => (assets::LOCK, theme::warning()),
-        MessageLock::Unsealed => (assets::LOCK_OPEN, theme::danger()),
-        // A message in a DM that is not encrypted: from before encryption, or a server's forgery.
-        MessageLock::Plain if private => (assets::LOCK_OPEN, theme::warning()),
-        MessageLock::Plain => return None,
+    let label = lock_label(lock, private)?;
+    let color = if lock == MessageLock::Tampered {
+        theme::mix(theme::text_tertiary(), theme::warning(), 0.5)
+    } else {
+        theme::text_tertiary()
     };
-    Some(div().flex_shrink_0().child(icon(name, 12., color)))
+    Some(
+        div()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_size(theme::caption_size())
+            .text_color(color)
+            .child(label),
+    )
 }
 
 impl Shell {

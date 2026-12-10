@@ -45,7 +45,8 @@ alone (`remote_file.rs`): media plays while it downloads. Clients from before th
 sealed as one block (and compressed ones) are still opened whole.
 
 The server refuses plain DMs (`privacy.require_dm_encryption`, on by default). Clients refuse to send in clear,
-and mark a DM message that is not encrypted with an open lock: an old one, or one the server made up.
+and mark a DM message that is not encrypted with "not encrypted" beside its time: an old one, or one the server made up.
+A message this device has no key for says "no key", one whose signature fails says "unverified".
 
 A picture also gets a small preview (at most 400 px), encrypted and stored beside it, so that showing it in the
 chat does not mean downloading all of it. A reaction is sealed with a key derived from its message's key. The same
@@ -73,7 +74,7 @@ Two rules decide who gets keys. A server sets them (only its owner); a channel m
   closed to them too.
 
 Changing a rule never takes back keys someone already has. Messages from before channels were encrypted stay readable,
-with an open lock. A server may turn the requirement off with `privacy.require_channel_encryption`.
+marked "not encrypted". A server may turn the requirement off with `privacy.require_channel_encryption`.
 
 ## Searching
 

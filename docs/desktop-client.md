@@ -174,7 +174,9 @@ Testing on the developer's PC needs a scratch server and its own config dir; see
   once). Minimized windows and windows without a picture get a card with its own lighter face and a border. A click selects, Share (or a double click) saves
   `voice.share_screen` and starts; the footer holds resolution, frame rate, preference and a Share sound switch (as in Settings).
 - **Unencrypted chats (2026-11-18):** encrypted is the normal case and shows no mark (messages lost
-  their grey lock). A chat the server can read has an amber note above its composer, always, and
+  their grey lock). Unusual ones carry a muted word after the time, like "edited" (2026-12-10:
+  `encryption::lock_label`: "not encrypted", "no key", "unverified"; the reason for "no key" is its tooltip), and a
+  change of mark starts a new group (`view::is_grouped`). A chat the server can read has an amber note above its composer, always, and
   opening one shows a popup (`unencrypted.rs`) as `privacy.warn_unencrypted` says: `every`, `first`
   (default; the chats seen are in `privacy.warned_unencrypted`) or `never`. The popup's "Show this:"
   choices and the Privacy setting write the same value in `config.toml`; it never goes to the server.

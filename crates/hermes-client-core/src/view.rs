@@ -482,9 +482,11 @@ pub fn member_groups(store: &InstanceStore, space: Id, channel: Option<Id>) -> V
 }
 
 /// Whether `message` continues `prev`'s group: same author, within `minutes`, not a reply,
-/// neither a system message.
+/// neither a system message, and encrypted the same way (an unreadable or unencrypted message
+/// starts its own group, so its mark shows and it never sits under a real name it can't prove).
 pub fn is_grouped(prev: &Message, message: &Message, minutes: u32) -> bool {
     prev.author.id == message.author.id
+        && prev.lock == message.lock
         && prev.kind == MessageKind::Default
         && message.kind == MessageKind::Default
         && message.reply_to.is_none()
@@ -1458,6 +1460,10 @@ mod tests {
         assert!(is_grouped(&at(0, &a), &at(7, &a), 7));
         assert!(!is_grouped(&at(0, &a), &at(8, &a), 7));
         assert!(!is_grouped(&at(0, &a), &at(1, &b), 7));
+        // A message that can't be read starts its own group, so its mark shows.
+        let mut unreadable = at(1, &a);
+        unreadable.lock = hermes_proto::e2ee::MessageLock::NotForThisDevice;
+        assert!(!is_grouped(&at(0, &a), &unreadable, 7));
     }
 
     #[test]

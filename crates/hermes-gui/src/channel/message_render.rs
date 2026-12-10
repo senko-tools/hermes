@@ -361,8 +361,17 @@ impl Shell {
                         .gap(px(8.))
                         .items_baseline()
                         .child(author)
-                        .child(time)
-                        .children(lock)
+                        // "12:30 · edited · no key": the lock's word reads like the edited mark.
+                        .child(
+                            div()
+                                .flex()
+                                .items_baseline()
+                                .gap(px(4.))
+                                .text_size(theme::caption_size())
+                                .text_color(theme::text_tertiary())
+                                .child(time)
+                                .when_some(lock, |d, lock| d.child("·").child(lock)),
+                        )
                         .into_any_element(),
                 );
             }
