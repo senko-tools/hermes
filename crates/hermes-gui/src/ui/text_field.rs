@@ -133,7 +133,7 @@ mod tests {
                 }
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 if !name.ends_with(".rs")
-                    || ["text_field.rs", "user_menu.rs"].contains(&name.as_str())
+                    || ["text_field.rs", "editing.rs"].contains(&name.as_str())
                 {
                     continue;
                 }
