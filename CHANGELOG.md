@@ -59,6 +59,10 @@ How to write it:
 - Signing out asks first in a small card beside what you clicked (your name's menu, a server's menu, Settings)
 - Signing in to an address as someone else says it replaces the account signed in there, and that account's session is ended properly instead of left behind
 - Messages that are not encrypted, or that this device can't read, say so in a word or two beside their time ("not encrypted", "no key", "unverified") instead of a small lock, and start their own group so the word always shows
+- Removing an account says that it deletes this device's encryption keys, saved messages, notes and drafts, and offers Sign out instead
+- Signing out, signing out other devices and changing your password say that direct messages sent meanwhile can't be read on those devices; signing out a device from Settings now asks first
+- When this device's keys can't be saved, are gone from the credential store or can't be opened, Hermes says so plainly instead of blaming a damaged file or the device
+- An encrypted channel message that can't be read yet says why: waiting for a member to share keys, waiting for approval, or written before this device and never shared
 
 ### Fixed
 - Text and buttons in the built-in themes meet the WCAG AA contrast guideline: darker red buttons in Dark, a deeper gold accent, green and amber in Light, a lighter error red in Neko

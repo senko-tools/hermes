@@ -39,6 +39,9 @@ const STORED_NAME: &str = "encrypted.bin";
 
 pub const NOT_FOR_THIS_DEVICE: &str =
     "Encrypted before this device was signed in, so it cannot be read here.";
+/// The reason on encrypted messages while this device's keys can't be opened (a locked keyring).
+pub const KEYS_LOCKED: &str =
+    "This device's keys can't be opened right now: unlock your keyring and restart Hermes.";
 pub const TAMPERED: &str = "This encrypted message could not be verified, so it is not shown.";
 /// How soon someone's devices are asked for again when a message names an unknown one.
 const UNKNOWN_DEVICE_RETRY_MS: i64 = 5_000;
@@ -112,11 +115,27 @@ impl Core {
                 None
             }
         };
-        let identity = keep(&slot)?.and_then(|secret| Identity::from_secret(&secret));
+        // A key that cannot be saved lives only until Hermes closes: say so, once.
+        let not_saved = |what: &str, err: &dyn std::fmt::Display| {
+            tracing::error!("could not keep this device's {what}: {err}");
+            static TOLD: AtomicBool = AtomicBool::new(false);
+            if !TOLD.swap(true, Ordering::Relaxed) {
+                self.emit(CoreEvent::Error(format!(
+                    "This device's encryption keys could not be saved ({err}). Messages may not \
+                     be readable here after Hermes restarts; check your credential store."
+                )));
+            }
+        };
+        // Keys that were here and are gone from the credential store (cleared, or a new user
+        // profile) while their files stay: new keys are made, and the old files can't be opened.
+        let mut missing = false;
+        let identity = keep(&slot)?;
+        missing |= had_keys && identity.is_none();
+        let identity = identity.and_then(|secret| Identity::from_secret(&secret));
         let identity = identity.unwrap_or_else(|| {
             let identity = Identity::generate();
             if let Err(err) = tokens.set(inst, &slot, &identity.to_secret()) {
-                tracing::error!("could not keep this device's encryption key: {err}");
+                not_saved("encryption key", &err);
             }
             identity
         });
@@ -127,12 +146,14 @@ impl Core {
                 .join(format!("{}-{me}.json", safe_file_name(inst)))
         });
         let ring_slot = format!("e2ee-ring-{me}");
-        let wrap = keep(&ring_slot)?
+        let wrap = keep(&ring_slot)?;
+        missing |= had_keys && wrap.is_none();
+        let wrap = wrap
             .and_then(|secret| e2ee::decode_key(&secret).ok())
             .unwrap_or_else(|| {
                 let wrap = e2ee::new_channel_key();
                 if let Err(err) = tokens.set(inst, &ring_slot, &e2ee::encode_key(&wrap)) {
-                    tracing::error!("could not keep this device's channel key ring: {err}");
+                    not_saved("channel key ring", &err);
                 }
                 wrap
             });
@@ -148,7 +169,7 @@ impl Core {
             .unwrap_or_else(|| {
                 let key = e2ee::new_channel_key();
                 if let Err(err) = tokens.set(inst, &index_slot, &e2ee::encode_key(&key)) {
-                    tracing::error!("could not keep this device's search index key: {err}");
+                    not_saved("search index key", &err);
                 }
                 key
             });
@@ -160,7 +181,14 @@ impl Core {
         });
         let directory = Directory::load_sealed(path, wrap.clone());
         let ring = crate::channel_keys::KeyRing::load(ring_path, wrap);
-        if directory.damaged() || ring.damaged() {
+        if missing {
+            self.emit(CoreEvent::Error(
+                "This device's encryption keys are gone from the credential store, so new ones \
+                 were made. Older encrypted messages can't be read here; the people you write to \
+                 see a new device."
+                    .to_owned(),
+            ));
+        } else if directory.damaged() || ring.damaged() {
             self.emit(CoreEvent::Error(
                 "A file holding this device's encryption records was damaged and has been set \
                  aside. Compare numbers with the people you write to."
@@ -384,7 +412,8 @@ impl Core {
             return;
         };
         let Some(keys) = self.account_keys(inst) else {
-            refuse(message, MessageLock::NotForThisDevice, NOT_FOR_THIS_DEVICE);
+            // Signed in but no keys: the credential store could not be read.
+            refuse(message, MessageLock::NotForThisDevice, KEYS_LOCKED);
             return;
         };
         let author = message.author.id;
@@ -430,11 +459,8 @@ impl Core {
                     .key_for_reading(inst, &keys, message.channel_id, epoch)
                     .await;
                 let Some(key) = key else {
-                    refuse(
-                        message,
-                        MessageLock::NotForThisDevice,
-                        crate::channel_keys::WAITING_FOR_KEYS,
-                    );
+                    let why = self.waiting_reason(inst, &keys, message.channel_id).await;
+                    refuse(message, MessageLock::NotForThisDevice, why);
                     return;
                 };
                 e2ee::open_channel_message(author, message.channel_id, &sender, &envelope, &key)

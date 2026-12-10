@@ -399,6 +399,7 @@ impl Shell {
         out.extend(self.render_time_codes(cx));
         out.extend(self.render_space_info(cx));
         out.extend(self.render_confirm(cx));
+        out.extend(self.render_confirm_revoke(cx));
         out.extend(self.render_sign_out(cx));
         out.extend(self.render_accounts_card(cx));
         out
@@ -424,6 +425,33 @@ impl Shell {
                 }
                 cx.notify();
             }));
+        // Removing an account deletes its keys: signing out keeps them, so it is offered too
+        // while the account is signed in.
+        let sign_out_instead = match (target, action) {
+            (Target::Instance(inst), Action::RemoveInstance)
+                if self.core.status(inst) != hermes_client_core::gateway::ConnStatus::LoggedOut =>
+            {
+                let target = target.clone();
+                Some(
+                    Button::new("confirm-sign-out")
+                        .cursor_pointer()
+                        .label("Sign out instead")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_later("confirm", |s| s.confirm = None, cx);
+                            this.run_action(target.clone(), Action::LogOut, window, cx);
+                            cx.notify();
+                        }))
+                        .large(),
+                )
+            }
+            _ => None,
+        };
+        let title = match (target, action) {
+            (Target::Instance(inst), Action::RemoveInstance) => {
+                format!("Remove {}?", self.core.account_label(inst))
+            }
+            _ => "Are you sure?".to_owned(),
+        };
         Some(dialog(
             "confirm",
             420.,
@@ -431,7 +459,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(heading("Are you sure?"))
+                .child(heading(title))
                 .child(paragraph(text))
                 .child(
                     div()
@@ -439,6 +467,7 @@ impl Shell {
                         .justify_end()
                         .gap(px(8.))
                         .child(cancel.large())
+                        .children(sign_out_instead)
                         .child(ok.large()),
                 ),
         ))
@@ -449,11 +478,11 @@ impl Shell {
         let store = self.core.store();
         let s = target.inst().and_then(|i| store.instance(i));
         match (target, action) {
-            (Target::Instance(inst), _) => {
-                format!(
-                    "{} is removed from this client, with its saved sign-in.",
-                    self.core.account_label(inst)
-                )
+            (Target::Instance(_), _) => {
+                "Its sign-in and this device's encryption keys are deleted, \
+                  with saved messages, notes and drafts. Encrypted messages you received can't be \
+                  read here again."
+                    .into()
             }
             (Target::Space(_, space), Action::DeleteSpace) => format!(
                 "{} and everything in it are deleted for everyone. This cannot be undone.",

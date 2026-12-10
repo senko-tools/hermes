@@ -203,6 +203,7 @@ mod chat_tab;
 mod hint;
 mod notifications_tab;
 mod page;
+pub use page::REVOKE_DIALOG;
 mod privacy_tab;
 mod render;
 mod search;

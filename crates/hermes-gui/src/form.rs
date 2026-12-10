@@ -770,8 +770,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let form = Form::new(Purpose::ChangePassword(inst), "Change password", "Change")
-            .text("Your other devices are signed out afterwards.");
+        let form = Form::new(Purpose::ChangePassword(inst), "Change password", "Change").text(
+            "Your other devices are signed out afterwards, and can't read direct messages \
+                 sent to you before they sign in again.",
+        );
         let fields = Self::fields(form, window, cx)
             .password("Current password")
             .password("New password")

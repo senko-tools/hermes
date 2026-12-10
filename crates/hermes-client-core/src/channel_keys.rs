@@ -32,7 +32,13 @@ const REQUEST_EVERY_MS: i64 = 30_000;
 const SERVE_JITTER_MS: u64 = 1500;
 
 pub const WAITING_FOR_KEYS: &str =
-    "Encrypted. This will show once someone in the channel has shared its keys with this device.";
+    "Encrypted. This will show once another member is online to share the keys with this device.";
+/// The channel needs someone who manages the server to approve each new device.
+pub const WAITING_FOR_APPROVAL: &str =
+    "Encrypted. This will show once someone who manages the server approves this device.";
+/// The channel does not give new devices what was written before them: it never shows.
+pub const HISTORY_HIDDEN: &str =
+    "Written before this device could read the channel, and it doesn't share earlier messages.";
 
 /// A channel's keys, encrypted on disk with a key from the OS credential store. They do not go in
 /// the store itself: Windows credentials hold far too little.
@@ -536,6 +542,22 @@ impl Core {
             self.request_keys(inst, keys, channel).await;
         }
         key
+    }
+
+    /// Why a message of `channel` can't be read yet, from the channel's rules: whether its keys
+    /// will come on their own, wait for an approval, or never come (earlier messages hidden).
+    pub(crate) async fn waiting_reason(
+        &self,
+        inst: &str,
+        keys: &AccountKeys,
+        channel: Id,
+    ) -> &'static str {
+        let max_age = self.inner.channel_state_max_age_ms;
+        match self.channel_state(inst, keys, channel, max_age).await {
+            Ok(state) if !state.policy.new_members_read_history => HISTORY_HIDDEN,
+            Ok(state) if state.policy.handover == KeyHandover::Approved => WAITING_FOR_APPROVAL,
+            _ => WAITING_FOR_KEYS,
+        }
     }
 
     /// Tells the channel this device lacks its keys.

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The id of the dialog that asks before signing devices out.
+pub const REVOKE_DIALOG: &str = "revoke-dialog";
+
 impl Shell {
     /// Moves the level meter at [`METER_FPS`] while it shows, redrawing only when the bar would
     /// visibly move: a window redraw is what costs, not the meter.
@@ -797,6 +800,75 @@ impl Shell {
             out.push_str(&format!("config dir: {}\n", paths.dir.display()));
         }
         out
+    }
+
+    /// Asks before signing devices out: they stop getting new direct messages.
+    pub(super) fn ask_revoke_sessions(&mut self, ids: Vec<Id>, cx: &mut Context<Self>) {
+        self.cancel_closing(REVOKE_DIALOG);
+        self.confirm_revoke = Some(ids);
+        cx.notify();
+    }
+
+    pub fn render_confirm_revoke(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ids = self.confirm_revoke.as_ref()?;
+        let (title, text) = if ids.len() == 1 {
+            (
+                "Sign out this device?".to_owned(),
+                "It can sign in again, but direct messages sent to you meanwhile can't be read \
+                  there.",
+            )
+        } else {
+            (
+                format!("Sign out {} other devices?", ids.len()),
+                "They can sign in again, but direct messages sent to you meanwhile can't be read \
+                  there.",
+            )
+        };
+        let close = |this: &mut Shell, cx: &mut Context<Shell>| {
+            this.close_later(REVOKE_DIALOG, |s| s.confirm_revoke = None, cx);
+            cx.notify();
+        };
+        let cancel = crate::ui::button(
+            self,
+            "revoke-cancel",
+            "Cancel",
+            crate::ui::ButtonKind::Secondary,
+            true,
+            move |this, _, cx| close(this, cx),
+            cx,
+        );
+        let ok = crate::ui::button(
+            self,
+            "revoke-ok",
+            "Sign out",
+            crate::ui::ButtonKind::Danger,
+            true,
+            move |this, _, cx| {
+                if let Some(ids) = this.confirm_revoke.clone() {
+                    this.revoke_sessions(ids, cx);
+                }
+                close(this, cx);
+            },
+            cx,
+        );
+        Some(crate::modal::dialog(
+            REVOKE_DIALOG,
+            420.,
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(crate::modal::heading(title))
+                .child(crate::modal::paragraph(text))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(cancel)
+                        .child(ok),
+                ),
+        ))
     }
 
     pub(super) fn revoke_sessions(&mut self, ids: Vec<Id>, cx: &mut Context<Self>) {

@@ -88,7 +88,10 @@ impl Shell {
                             div()
                                 .text_size(theme::caption_size())
                                 .text_color(theme::text_tertiary())
-                                .child("You can sign in again any time."),
+                                .child(
+                                    "You can sign in again any time. Direct messages sent to you \
+                                     meanwhile can't be read on this device.",
+                                ),
                         ),
                 )
                 .child(

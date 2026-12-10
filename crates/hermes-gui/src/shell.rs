@@ -250,6 +250,8 @@ pub struct Shell {
     pub profile_cache: HashMap<(InstanceId, Id), crate::user_menu::FetchedProfile>,
     /// A destructive menu action waiting for confirmation.
     pub confirm: Option<(Target, Action)>,
+    /// Signed-in devices to sign out, waiting for "Sign out" in the dialog (Settings › Account).
+    pub confirm_revoke: Option<Vec<Id>>,
     pub add_instance: Option<AddInstance>,
     pub form: Option<Form>,
     /// The settings page, over the whole window.
@@ -524,6 +526,7 @@ impl Shell {
             profile: None,
             profile_cache: HashMap::new(),
             confirm: None,
+            confirm_revoke: None,
             add_instance: None,
             form: None,
             settings: None,

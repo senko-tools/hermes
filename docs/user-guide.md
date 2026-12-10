@@ -102,6 +102,17 @@ DMs and channels marked encrypted are end-to-end encrypted: the server stores on
 New devices and new members get keys as described in [e2ee.md](e2ee.md). Server owners choose
 per server whether new members can read earlier messages (*Server settings → Encryption*).
 
+**Keys live on your devices, not on the server.** Each device you sign in on makes its own keys.
+What that means for you:
+- A new device, or a reinstall, can't read direct messages from before it was signed in.
+- Direct messages sent while a device is signed out can't be read there later.
+- *Remove* an account (in *Settings → Account*) deletes that device's keys, with your saved
+  messages, notes and drafts; *Sign out* keeps them.
+- Uninstalling and choosing to delete your data deletes the keys too.
+
+Messages that are not the usual case say so beside their time: *not encrypted*, *no key* (this
+device can't read it; hover it for why) or *unverified* (its signature did not check out).
+
 Messages this device cannot read yet show as made-up text whose characters slowly change. To
 keep them still, turn off *Settings → Chat → Animate unreadable messages* (reduced motion in
 Windows keeps them still too).

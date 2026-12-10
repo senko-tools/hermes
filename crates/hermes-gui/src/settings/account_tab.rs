@@ -525,7 +525,7 @@ impl Shell {
                             "Sign out",
                             ButtonKind::Secondary,
                             true,
-                            move |this, _, cx| this.revoke_sessions(vec![id], cx),
+                            move |this, _, cx| this.ask_revoke_sessions(vec![id], cx),
                             cx,
                         )
                         .into_any_element()
@@ -568,7 +568,7 @@ impl Shell {
                 "Sign out all others",
                 ButtonKind::Danger,
                 true,
-                move |this, _, cx| this.revoke_sessions(others.clone(), cx),
+                move |this, _, cx| this.ask_revoke_sessions(others.clone(), cx),
                 cx,
             )
             .into_any_element()
