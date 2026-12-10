@@ -4,9 +4,8 @@
 //! The network steps are plain async functions ([`probe`], [`preview`], [`submit`]), so tests can
 //! call them directly.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt as _, AnyElement, Context, Entity, SharedString, Subscription, Window, div,
@@ -415,19 +414,15 @@ impl Shell {
     pub fn render_add_instance(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog_state = self.add_instance.as_ref()?;
         let busy = dialog_state.busy;
-        let cancel = Button::new("add-cancel")
-            .cursor_pointer()
-            .large()
-            .label("Cancel")
-            .on_click(cx.listener(|this, _, _, cx| {
+        let cancel = crate::ui::Button::new("add-cancel", "Cancel")
+            .on_click(|this, _, cx| {
                 this.close_later("add-instance", |s| s.add_instance = None, cx);
                 cx.notify();
-            }));
-        let back = Button::new("add-back")
-            .cursor_pointer()
-            .large()
-            .label("Back")
-            .on_click(cx.listener(|this, _, window, cx| this.add_instance_back(window, cx)));
+            })
+            .render(self, cx);
+        let back = crate::ui::Button::new("add-back", "Back")
+            .on_click(|this, window, cx| this.add_instance_back(window, cx))
+            .render(self, cx);
         let mut body: Vec<AnyElement> = Vec::new();
         let buttons = div().flex().items_center().gap(px(8.));
         let spacer = || div().flex_1();
@@ -441,14 +436,12 @@ impl Shell {
                         error_line(self, "add-instance-error-0", e, cx).into_any_element()
                     }),
                 );
-                let go = Button::new("add-go")
-                    .cursor_pointer()
-                    .large()
-                    .primary()
-                    .label(if busy { "Connecting…" } else { "Continue" })
-                    .disabled(busy)
-                    .when(busy, |b| b.cursor_default())
-                    .on_click(cx.listener(|this, _, _, cx| this.submit_address(cx)));
+                let go =
+                    crate::ui::Button::new("add-go", if busy { "Connecting…" } else { "Continue" })
+                        .primary()
+                        .disabled(busy)
+                        .on_click(|this, _, cx| this.submit_address(cx))
+                        .render(self, cx);
                 body.push(
                     buttons
                         .child(spacer())
@@ -497,19 +490,21 @@ impl Shell {
                         error_line(self, "add-instance-error-1", e, cx).into_any_element()
                     }),
                 );
-                let trust = Button::new("add-trust")
-                    .cursor_pointer()
-                    .large()
-                    .label(if changed.is_some() {
+                let trust = crate::ui::Button::new(
+                    "add-trust",
+                    if changed.is_some() {
                         "Trust the new one"
                     } else {
                         "Trust it"
-                    })
-                    .when(changed.is_some(), |b| b.danger())
-                    .when(changed.is_none(), |b| b.primary())
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.trust_certificate(window, cx)),
-                    );
+                    },
+                )
+                .kind(if changed.is_some() {
+                    crate::ui::ButtonKind::Danger
+                } else {
+                    crate::ui::ButtonKind::Primary
+                })
+                .on_click(|this, window, cx| this.trust_certificate(window, cx))
+                .render(self, cx);
                 body.push(
                     buttons
                         .child(back)
@@ -617,19 +612,18 @@ impl Shell {
                         error_line(self, "add-instance-error-2", e, cx).into_any_element()
                     }),
                 );
-                let go = Button::new("add-submit")
-                    .cursor_pointer()
-                    .large()
-                    .primary()
-                    .loading(busy)
-                    .label(match (busy, tab) {
+                let go = crate::ui::Button::new(
+                    "add-submit",
+                    match (busy, tab) {
                         (true, _) => "Please wait…",
                         (false, Tab::SignIn) => "Sign in",
                         (false, Tab::Register) => "Create account",
-                    })
-                    .disabled(busy)
-                    .when(busy, |b| b.cursor_default())
-                    .on_click(cx.listener(|this, _, _, cx| this.submit_account(cx)));
+                    },
+                )
+                .primary()
+                .disabled(busy)
+                .on_click(|this, _, cx| this.submit_account(cx))
+                .render(self, cx);
                 body.push(
                     buttons
                         .child(back)

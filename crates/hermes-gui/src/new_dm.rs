@@ -1,9 +1,8 @@
 //! "New message": start a DM or group DM with people I share a space with (PLAN.md section
 //! 15.1).
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Subscription, Window, div};
 use hermes_client_core::InstanceId;
@@ -124,25 +123,13 @@ impl Shell {
                         .justify_end()
                         .gap(px(8.))
                         .child(
-                            Button::new("new-dm-cancel")
-                                .cursor_pointer()
-                                .large()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            crate::ui::Button::new("new-dm-cancel", "Cancel").on_click(|this, _, cx| {
                                     this.close_later("new-dm", |s| s.new_dm = None, cx);
                                     cx.notify();
-                                })),
+                                }).render(self, cx),
                         )
                         .child(
-                            Button::new("new-dm-go")
-                                .cursor_pointer()
-                                .large()
-                                .primary()
-                                .loading(state.busy)
-                                .label(if state.busy { "Please wait…" } else { "Open" })
-                                .disabled(state.busy)
-                                .when(state.busy, |b| b.cursor_default())
-                                .on_click(cx.listener(|this, _, _, cx| this.submit_new_dm(cx))),
+                            crate::ui::Button::new("new-dm-go", if state.busy { "Please wait…" } else { "Open" }).primary().disabled(state.busy).on_click(|this, _, cx| this.submit_new_dm(cx)).render(self, cx),
                         ),
                 ),
         ))

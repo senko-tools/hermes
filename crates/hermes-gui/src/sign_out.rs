@@ -2,7 +2,6 @@
 //! menu, the button in Settings) instead of a dialog over the whole window.
 
 use crate::menu_entries::{Action, Target};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, Window, div};
 use hermes_client_core::InstanceId;
@@ -43,18 +42,16 @@ impl Shell {
             .map(|e| format!("@{} on {}", e.username, self.core.server_address(inst)))
             .unwrap_or_else(|| inst.to_string());
         let target = Target::Instance(inst.clone());
-        let cancel = Button::new("sign-out-cancel")
-            .cursor_pointer()
-            .label("Cancel")
-            .on_click(cx.listener(|this, _, _, cx| this.close_sign_out(cx)));
-        let ok = Button::new("sign-out-ok")
-            .cursor_pointer()
-            .label("Sign out")
+        let cancel = crate::ui::Button::new("sign-out-cancel", "Cancel")
+            .on_click(|this, _, cx| this.close_sign_out(cx))
+            .render(self, cx);
+        let ok = crate::ui::Button::new("sign-out-ok", "Sign out")
             .danger()
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(move |this, window, cx| {
                 this.close_sign_out(cx);
                 this.run_action(target.clone(), Action::LogOut, window, cx);
-            }));
+            })
+            .render(self, cx);
         Some(crate::modal::popup(
             POPUP,
             *from,

@@ -88,12 +88,11 @@ impl Shell {
                 .text_color(theme::text_secondary())
                 .child("This channel could not be loaded.")
                 .child(
-                    Button::new("chat-retry")
-                        .cursor_pointer()
-                        .label("Try again")
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                    crate::ui::Button::new("chat-retry", "Try again")
+                        .on_click(move |this, window, cx| {
                             this.open_chat(retry_inst.clone(), retry_channel, window, cx);
-                        })),
+                        })
+                        .render(self, cx),
                 )
                 .into_any_element()
         } else if !loaded {
@@ -167,26 +166,22 @@ impl Shell {
                         .top(px(8. + below_notices))
                         .right(px(16.))
                         .child(
-                            Button::new("jump-unread")
-                                .cursor_pointer()
-                                .label(format!(
+                            crate::ui::Button::new(
+                                "jump-unread",
+                                format!(
                                     "{count} new message{} · Jump",
                                     if count == 1 { "" } else { "s" }
-                                ))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Some(view) =
-                                        this.chats.get_mut(&(jump_inst.clone(), jump_channel))
-                                    {
-                                        view.unread_jump_done = true;
-                                    }
-                                    this.jump_to(
-                                        jump_inst.clone(),
-                                        jump_channel,
-                                        first,
-                                        window,
-                                        cx,
-                                    );
-                                })),
+                                ),
+                            )
+                            .on_click(move |this, window, cx| {
+                                if let Some(view) =
+                                    this.chats.get_mut(&(jump_inst.clone(), jump_channel))
+                                {
+                                    view.unread_jump_done = true;
+                                }
+                                this.jump_to(jump_inst.clone(), jump_channel, first, window, cx);
+                            })
+                            .render(self, cx),
                         )
                         // It drops in from the top edge.
                         .with_animation(
@@ -372,22 +367,19 @@ impl Shell {
                     .child("Ctrl+click to add · Shift+click for a range"),
             )
             .child(
-                Button::new("selection-cancel")
-                    .cursor_pointer()
-                    .label("Cancel")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                crate::ui::Button::new("selection-cancel", "Cancel")
+                    .on_click(move |this, _, cx| {
                         if let Some(view) = this.chats.get_mut(&cancel_key) {
                             view.clear_selection();
                         }
                         cx.notify();
-                    })),
+                    })
+                    .render(self, cx),
             )
             .child(
-                Button::new("selection-delete")
-                    .cursor_pointer()
+                crate::ui::Button::new("selection-delete", "Delete")
                     .danger()
-                    .label("Delete")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(move |this, _, cx| {
                         // Only what still exists and I may still delete.
                         let selectable = selectable_messages(this, &delete_key.0, delete_key.1);
                         if let Some(view) = this.chats.get_mut(&delete_key) {
@@ -402,7 +394,8 @@ impl Shell {
                             }
                         }
                         cx.notify();
-                    })),
+                    })
+                    .render(self, cx),
             )
             .into_any_element()
     }

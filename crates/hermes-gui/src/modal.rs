@@ -2,8 +2,6 @@
 //! no state of ours, so these draw from the shell's state like everything else.
 
 use gpui_kit::AnimationExt as _;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, Bounds, Context, Div, Pixels, Point, SharedString, Size, anchored,
@@ -408,23 +406,21 @@ impl Shell {
     fn render_confirm(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (target, action) = self.confirm.as_ref()?;
         let text = self.confirm_text(target, *action);
-        let cancel = Button::new("confirm-cancel")
-            .cursor_pointer()
-            .label("Cancel")
-            .on_click(cx.listener(|this, _, _, cx| {
+        let cancel = crate::ui::Button::new("confirm-cancel", "Cancel")
+            .on_click(|this, _, cx| {
                 this.close_later("confirm", |s| s.confirm = None, cx);
                 cx.notify();
-            }));
-        let ok = Button::new("confirm-ok")
-            .cursor_pointer()
-            .label(action.label())
+            })
+            .render(self, cx);
+        let ok = crate::ui::Button::new("confirm-ok", action.label())
             .danger()
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_click(|this, window, cx| {
                 if let Some((target, action)) = this.confirm.take() {
                     this.run_action(target, action, window, cx);
                 }
                 cx.notify();
-            }));
+            })
+            .render(self, cx);
         // Removing an account deletes its keys: signing out keeps them, so it is offered too
         // while the account is signed in.
         let sign_out_instead = match (target, action) {
@@ -433,15 +429,13 @@ impl Shell {
             {
                 let target = target.clone();
                 Some(
-                    Button::new("confirm-sign-out")
-                        .cursor_pointer()
-                        .label("Sign out instead")
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                    crate::ui::Button::new("confirm-sign-out", "Sign out instead")
+                        .on_click(move |this, window, cx| {
                             this.close_later("confirm", |s| s.confirm = None, cx);
                             this.run_action(target.clone(), Action::LogOut, window, cx);
                             cx.notify();
-                        }))
-                        .large(),
+                        })
+                        .render(self, cx),
                 )
             }
             _ => None,
@@ -466,9 +460,9 @@ impl Shell {
                         .flex()
                         .justify_end()
                         .gap(px(8.))
-                        .child(cancel.large())
+                        .child(cancel)
                         .children(sign_out_instead)
-                        .child(ok.large()),
+                        .child(ok),
                 ),
         ))
     }

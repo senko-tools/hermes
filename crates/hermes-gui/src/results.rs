@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div};
@@ -658,20 +657,16 @@ impl Shell {
                             .child(scope),
                     )
                     .child(
-                        Button::new("results-refresh")
-                            .cursor_pointer()
-                            .label("Refresh")
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        crate::ui::Button::new("results-refresh", "Refresh")
+                            .on_click(move |this, _, cx| {
                                 this.load_results(refresh_key.clone(), false, cx);
-                            })),
+                            })
+                            .render(self, cx),
                     )
                     .child(
-                        Button::new("results-close")
-                            .cursor_pointer()
-                            .label("Close")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.close_results(window, cx)),
-                            ),
+                        crate::ui::Button::new("results-close", "Close")
+                            .on_click(|this, window, cx| this.close_results(window, cx))
+                            .render(self, cx),
                     ),
             )
             .children(page.input.as_ref().map(|input| Input::new(input).large()))
@@ -740,17 +735,20 @@ impl Shell {
                 if state.has_more() {
                     let more_key = key.clone();
                     list.push(
-                        Button::new("results-more")
-                            .cursor_pointer()
-                            .label(if state.loading_more {
+                        crate::ui::Button::new(
+                            "results-more",
+                            if state.loading_more {
                                 "Loading…"
                             } else {
                                 "Load more"
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.load_results(more_key.clone(), true, cx);
-                            }))
-                            .into_any_element(),
+                            },
+                        )
+                        .disabled(state.loading_more)
+                        .on_click(move |this, _, cx| {
+                            this.load_results(more_key.clone(), true, cx);
+                        })
+                        .render(self, cx)
+                        .into_any_element(),
                     );
                 }
             }

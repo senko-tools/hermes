@@ -1,7 +1,6 @@
 //! What a person's right-click menu does beyond the plain actions: their profile card, how I hear
 //! them in voice, and the voice moderation (server mute and deafen, moving and disconnecting).
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -834,12 +833,10 @@ impl Shell {
                 .gap(px(8.))
                 .child(
                     div().flex_1().child(
-                        Button::new("profile-message")
-                            .cursor_pointer()
+                        crate::ui::Button::new("profile-message", SharedString::from("Message"))
                             .primary()
-                            .w_full()
-                            .label(SharedString::from("Message"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .full_width()
+                            .on_click(move |this, window, cx| {
                                 this.close_later("profile-card-in", |s| s.profile = None, cx);
                                 this.run_action(
                                     Target::Member(message_inst.clone(), None, user),
@@ -847,27 +844,19 @@ impl Shell {
                                     window,
                                     cx,
                                 );
-                            })),
+                            })
+                            .render(self, cx),
                     ),
                 )
                 .when(in_voice.is_some(), |d| {
                     d.child(
-                        Button::new("profile-volume")
-                            .cursor_pointer()
-                            .label(SharedString::from("Volume\u{2026}"))
-                            .on_click(cx.listener(
-                                move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                                    this.close_later("profile-card-in", |s| s.profile = None, cx);
-                                    let at = this.popup_from(event.position());
-                                    this.open_volume_menu(
-                                        volume_inst.clone(),
-                                        user,
-                                        at,
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            )),
+                        crate::ui::Button::new("profile-volume", "Volume…")
+                            .on_click(move |this, window, cx| {
+                                this.close_later("profile-card-in", |s| s.profile = None, cx);
+                                let at = this.popup_from(window.mouse_position());
+                                this.open_volume_menu(volume_inst.clone(), user, at, window, cx);
+                            })
+                            .render(self, cx),
                     )
                 })
         });

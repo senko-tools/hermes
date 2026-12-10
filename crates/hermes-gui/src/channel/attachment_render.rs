@@ -262,14 +262,13 @@ impl Shell {
                     && hermes_client_core::view::can_restart_channel_key(s, channel))
                 .then(|| {
                     let target = Target::Channel(inst.clone(), channel);
-                    Button::new(("pending-new-key", local_id as usize))
-                        .cursor_pointer()
+                    crate::ui::Button::new(format!("pending-new-key-{local_id}"), "Start a new key")
                         .small()
-                        .label("Start a new key")
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(move |this, _, cx| {
                             this.confirm = Some((target.clone(), Action::RestartChannelKey));
                             cx.notify();
-                        }))
+                        })
+                        .render(self, cx)
                 });
                 line = line
                     .child(
@@ -278,27 +277,25 @@ impl Shell {
                             .child(reason.clone()),
                     )
                     .child(
-                        Button::new(("pending-retry", local_id as usize))
-                            .cursor_pointer()
+                        crate::ui::Button::new(format!("pending-retry-{local_id}"), "Retry")
                             .small()
-                            .label("Retry")
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(move |this, _, cx| {
                                 if let Err(err) =
                                     this.core.retry_message(&retry_inst, channel, local_id)
                                 {
                                     this.error(err.to_string(), cx);
                                 }
-                            })),
+                            })
+                            .render(self, cx),
                     )
                     .child(
-                        Button::new(("pending-discard", local_id as usize))
-                            .cursor_pointer()
+                        crate::ui::Button::new(format!("pending-discard-{local_id}"), "Delete")
                             .small()
                             .danger()
-                            .label("Delete")
-                            .on_click(cx.listener(move |this, _, _, _| {
+                            .on_click(move |this, _, _| {
                                 this.core.discard_message(&discard_inst, channel, local_id);
-                            })),
+                            })
+                            .render(self, cx),
                     )
                     .children(restart);
             }

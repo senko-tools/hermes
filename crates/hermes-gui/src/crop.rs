@@ -4,8 +4,6 @@
 
 use std::sync::Arc;
 
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -793,22 +791,22 @@ impl Shell {
                     .justify_end()
                     .gap(px(8.))
                     .child(
-                        Button::new("crop-cancel")
-                            .cursor_pointer()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        crate::ui::Button::new("crop-cancel", "Cancel")
+                            .on_click(|this, _, cx| {
                                 this.close_later("crop", |s| s.crop = None, cx);
                                 cx.notify();
-                            })),
+                            })
+                            .render(self, cx),
                     )
                     .child(
-                        Button::new("crop-save")
-                            .cursor_pointer()
-                            .primary()
-                            .disabled(saving)
-                            .loading(saving)
-                            .label(if saving { "Saving…" } else { "Save" })
-                            .on_click(cx.listener(|this, _, _, cx| this.save_crop(cx))),
+                        crate::ui::Button::new(
+                            "crop-save",
+                            if saving { "Saving…" } else { "Save" },
+                        )
+                        .primary()
+                        .disabled(saving)
+                        .on_click(|this, _, cx| this.save_crop(cx))
+                        .render(self, cx),
                     ),
             );
         Some(dialog("crop", area_w + 40., card))

@@ -3,8 +3,6 @@
 //! come from each release (CHANGELOG.md), read by `hermes_client_core::update::parse_notes`:
 //! headings, and `-` lists nested by indent.
 
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, div};
 use hermes_client_core::update::{NoteLine, ReleaseNotes};
@@ -118,29 +116,34 @@ impl Shell {
             versions = versions.child(version_block(notes));
         }
         let page = update.url.clone();
-        let release_page = Button::new("update-notes-page")
-            .cursor_pointer()
-            .label(if self_update {
+        let release_page = crate::ui::Button::new(
+            "update-notes-page",
+            if self_update {
                 "Release page"
             } else {
                 "Open the release page"
-            })
-            .when(!self_update, |b| b.primary())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Err(err) = crate::open::url(&page) {
-                    this.error(format!("could not open the browser: {err}"), cx);
-                }
-            }));
+            },
+        )
+        .kind(if self_update {
+            crate::ui::ButtonKind::Secondary
+        } else {
+            crate::ui::ButtonKind::Primary
+        })
+        .on_click(move |this, _, cx| {
+            if let Err(err) = crate::open::url(&page) {
+                this.error(format!("could not open the browser: {err}"), cx);
+            }
+        })
+        .render(self, cx);
         let (version, url) = (update.version.clone(), update.url.clone());
         let start = self_update.then(|| {
-            Button::new("update-notes-start")
-                .cursor_pointer()
+            crate::ui::Button::new("update-notes-start", "Update")
                 .primary()
-                .label("Update")
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(move |this, window, cx| {
                     close(this, cx);
                     this.start_update(version.clone(), url.clone(), window, cx);
-                }))
+                })
+                .render(self, cx)
         });
         Some(dialog(
             POPUP,
@@ -167,14 +170,12 @@ impl Shell {
                         .justify_end()
                         .gap(px(8.))
                         .child(
-                            Button::new("update-notes-close")
-                                .cursor_pointer()
-                                .label("Not now")
-                                .large()
-                                .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                            crate::ui::Button::new("update-notes-close", "Not now")
+                                .on_click(move |this, _, cx| close(this, cx))
+                                .render(self, cx),
                         )
-                        .child(release_page.large())
-                        .children(start.map(|b| b.large())),
+                        .child(release_page)
+                        .children(start),
                 ),
         ))
     }

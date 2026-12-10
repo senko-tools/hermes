@@ -1910,13 +1910,13 @@ impl Shell {
             "Join voice"
         };
         Some(
-            Button::new("header-voice")
-                .cursor_pointer()
-                .label(label)
+            crate::ui::Button::new("header-voice", label)
                 .primary()
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .disabled(joining)
+                .on_click(move |this, _, cx| {
                     this.join_voice(inst.clone(), channel, cx);
-                }))
+                })
+                .render(self, cx)
                 .into_any_element(),
         )
     }

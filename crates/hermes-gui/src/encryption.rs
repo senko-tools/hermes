@@ -1,8 +1,6 @@
 //! What end-to-end encryption shows in the window (docs/e2ee.md): the dialog with a conversation's
 //! safety number, the warning about someone's new device, and the marks on messages.
 
-use gpui_kit::component::Sizable;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, div};
 use hermes_client_core::proto::e2ee::MessageLock;
@@ -122,18 +120,20 @@ impl Shell {
                 .child({
                     let (inst, channel) = (open.inst.clone(), open.channel);
                     let verified = self.core.conversation_verified(&inst, channel);
-                    Button::new("keys-verified")
-                        .cursor_pointer()
-                        .label(if verified {
+                    crate::ui::Button::new(
+                        "keys-verified",
+                        if verified {
                             "Verified: forget this"
                         } else {
                             "We compared these numbers"
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.core
-                                .set_conversation_verified(&inst, channel, !verified);
-                            cx.notify();
-                        }))
+                        },
+                    )
+                    .on_click(move |this, _, cx| {
+                        this.core
+                            .set_conversation_verified(&inst, channel, !verified);
+                        cx.notify();
+                    })
+                    .render(self, cx)
                 })
                 .children(keys.devices.iter().map(|(user, devices)| {
                     let list = devices
@@ -176,14 +176,12 @@ impl Shell {
                 .child(details)
                 .child(
                     div().flex().justify_end().child(
-                        Button::new("keys-close")
-                            .cursor_pointer()
-                            .large()
-                            .label("Close")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        crate::ui::Button::new("keys-close", "Close")
+                            .on_click(|this, _, cx| {
                                 this.close_later("keys-dialog", |s| s.keys_dialog = None, cx);
                                 cx.notify();
-                            })),
+                            })
+                            .render(self, cx),
                     ),
                 ),
         ))
@@ -238,22 +236,15 @@ impl Shell {
                      expected, someone may be listening in."
                 )))
                 .child(
-                    Button::new("new-device-compare")
-                        .cursor_pointer()
-                        .label("Compare numbers")
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    crate::ui::Button::new("new-device-compare", "Compare numbers").on_click(move |this, _, cx| {
                             this.open_keys_dialog(compare_inst.clone(), channel, cx);
-                        })),
+                        }).render(self, cx),
                 )
                 .child(
-                    Button::new("new-device-ok")
-                        .cursor_pointer()
-                        .primary()
-                        .label("OK")
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    crate::ui::Button::new("new-device-ok", "OK").primary().on_click(move |this, _, cx| {
                             this.core.acknowledge_devices(&ok_inst, channel);
                             cx.notify();
-                        })),
+                        }).render(self, cx),
                 )
                 .into_any_element(),
         )

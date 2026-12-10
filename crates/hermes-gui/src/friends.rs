@@ -2,7 +2,6 @@
 //! with, under tabs. Opening any of them opens the private messages in the main panel. The DMs
 //! themselves are in the sidebar while Friends is selected.
 
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnimationExt as _, AnyElement, Context, FontWeight, SharedString, div};
 use hermes_client_core::proto::id::Id;
@@ -319,13 +318,12 @@ impl Shell {
                     .children(tabs)
                     .child(div().flex_1())
                     .child(
-                        Button::new("add-friend")
-                            .cursor_pointer()
+                        crate::ui::Button::new("add-friend", "Add friend")
                             .primary()
-                            .label("Add friend")
-                            .on_click(cx.listener(|this, _, window, cx| {
+                            .on_click(|this, window, cx| {
                                 this.open_form_add_friend(window, cx);
-                            })),
+                            })
+                            .render(self, cx),
                     ),
             )
             // Another tab's list fades in where the last one was.

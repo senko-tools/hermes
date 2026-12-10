@@ -3,7 +3,6 @@
 //! and opening one may show a popup (`privacy.warn_unencrypted`: every time, the first time for
 //! each chat, or never). The popup's choices and the setting are the same config value.
 
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, SharedString, div};
 use hermes_client_core::InstanceId;
@@ -192,11 +191,10 @@ impl Shell {
                     .items_center()
                     .gap(px(12.))
                     .child(
-                        Button::new("unencrypted-ok")
-                            .cursor_pointer()
+                        crate::ui::Button::new("unencrypted-ok", "Got it")
                             .primary()
-                            .label("Got it")
-                            .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                            .on_click(move |this, _, cx| close(this, cx))
+                            .render(self, cx),
                     )
                     .child(
                         div()

@@ -9,8 +9,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, ObjectFit, RenderImage, SharedString, div, img};
@@ -237,14 +235,12 @@ impl Shell {
             )
             .when(remembered, |d| {
                 d.child(
-                    Button::new("share-choose-again")
-                        .cursor_pointer()
-                        .ghost()
-                        .label("Choose something else")
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    crate::ui::Button::new("share-choose-again", "Choose something else")
+                        .on_click(|this, _, cx| {
                             cx.stop_propagation();
                             this.set_config(|c| c.voice.share_restore_token.clear(), cx);
-                        })),
+                        })
+                        .render(self, cx),
                 )
             })
             .into_any_element()
@@ -627,24 +623,22 @@ impl Shell {
                     .justify_end()
                     .gap(px(8.))
                     .child(
-                        Button::new("share-cancel")
-                            .cursor_pointer()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        crate::ui::Button::new("share-cancel", "Cancel")
+                            .on_click(|this, _, cx| {
                                 cx.stop_propagation();
                                 this.close_share_picker(cx);
-                            })),
+                            })
+                            .render(self, cx),
                     )
                     .child(
-                        Button::new("share-start")
-                            .cursor_pointer()
+                        crate::ui::Button::new("share-start", "Share")
                             .primary()
-                            .label("Share")
                             .disabled(picker.sources.is_none())
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(|this, _, cx| {
                                 cx.stop_propagation();
                                 this.share_picked(cx);
-                            })),
+                            })
+                            .render(self, cx),
                     ),
             );
         let header = div()
