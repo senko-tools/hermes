@@ -53,7 +53,7 @@ fn panel_width(viewport: f32) -> f32 {
     (viewport - 2. * MARGIN).clamp(MIN_W, MAX_W)
 }
 /// The id `close_later` knows it by.
-const ID: &str = "share-picker";
+pub const ID: &str = "share-picker";
 
 /// A screen or window in the picker.
 pub struct ShareSource {

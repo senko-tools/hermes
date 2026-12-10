@@ -522,7 +522,8 @@ impl Shell {
                     .child(
                         div().relative().child(menu.view.clone()).with_animation(
                             key,
-                            gpui_kit::Animation::new(crate::theme::fade())
+                            // As long as other popups: closing waits `pop()` too.
+                            gpui_kit::Animation::new(crate::modal::pop())
                                 .with_easing(gpui_kit::ease_out_quint()),
                             move |d, t| {
                                 let t = if leaving { 1. - t } else { t };

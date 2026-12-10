@@ -559,14 +559,25 @@ impl Shell {
                     ui::icon_button_with(
                         self,
                         expand_id.clone(),
-                        move |color| {
-                            icon(assets::CHEVRON_DOWN, 18., color)
-                                .when(expanded, |i| {
-                                    i.with_transformation(gpui_kit::Transformation::rotate(
-                                        gpui_kit::radians(std::f32::consts::PI),
-                                    ))
-                                })
-                                .into_any_element()
+                        {
+                            let turn = SharedString::from(format!("{expand_id}-turn"));
+                            move |color| {
+                                // Turns over on a spring both ways, like the other chevrons.
+                                icon(assets::CHEVRON_DOWN, 18., color)
+                                    .with_spring(
+                                        turn.clone(),
+                                        gpui_kit::SpringAnimation::new(theme::paced(
+                                            crate::theme::SPRING_SOFT,
+                                        ))
+                                        .to(expanded),
+                                        |i, phase| {
+                                            i.with_transformation(gpui_kit::Transformation::rotate(
+                                                gpui_kit::radians(std::f32::consts::PI * phase.0),
+                                            ))
+                                        },
+                                    )
+                                    .into_any_element()
+                            }
                         },
                         cx,
                     )

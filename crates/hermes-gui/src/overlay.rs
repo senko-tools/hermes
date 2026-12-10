@@ -79,9 +79,11 @@ impl Shell {
             Overlay::Profile => self.profile.is_some() && !gone("profile-card-in"),
             Overlay::EmojiPicker => self.emoji_picker.is_some() && !gone("emoji-picker-in"),
             Overlay::VolumeMenu => self.volume_menu.is_some() && !gone("volume-menu-in"),
-            Overlay::SharePicker => self.share_menu.is_some(),
+            Overlay::SharePicker => self.share_menu.is_some() && !gone(crate::share_picker::ID),
             Overlay::Network => self.network_open.is_some() && !gone("network-in"),
-            Overlay::Unencrypted => self.unencrypted_popup.is_some(),
+            Overlay::Unencrypted => {
+                self.unencrypted_popup.is_some() && !gone(crate::unencrypted::POPUP)
+            }
             Overlay::SignOut => self.sign_out.is_some() && !gone(crate::sign_out::POPUP),
             Overlay::Accounts => self.accounts_card.is_some() && !gone(crate::accounts::POPUP),
             Overlay::Menu => self.menu.is_some() && !gone("menu"),
@@ -122,11 +124,9 @@ impl Shell {
             Overlay::VolumeMenu => {
                 self.close_later("volume-menu-in", |s| s.volume_menu = None, cx);
             }
-            Overlay::SharePicker => {
-                self.take_share_picker();
-            }
+            Overlay::SharePicker => self.close_share_picker(cx),
             Overlay::Network => self.close_later("network-in", |s| s.network_open = None, cx),
-            Overlay::Unencrypted => self.unencrypted_popup = None,
+            Overlay::Unencrypted => self.close_unencrypted_popup(cx),
             Overlay::SignOut => {
                 self.close_later(crate::sign_out::POPUP, |s| s.sign_out = None, cx);
             }

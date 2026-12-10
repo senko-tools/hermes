@@ -152,7 +152,7 @@ fn rail_tooltip(name: &str, in_voice: usize) -> String {
 /// The voice chip's size.
 const VOICE_CHIP: f32 = 20.;
 /// It pops in with a little overshoot when someone joins an empty voice channel.
-const CHIP_SPRING: gpui_kit::SpringConfig = gpui_kit::SpringConfig::new(520., 22., 1.);
+const CHIP_SPRING: gpui_kit::SpringConfig = theme::SPRING_POP;
 
 /// A round chip with a speaker in a rail icon's top-right corner while people are in voice there
 /// (the tooltip says how many). Accent when I am one of them; on a selected icon, which is accent

@@ -535,6 +535,12 @@ const BLACK: Rgba = Rgba {
 
 /// How long a page, tab or list takes to fade in, or out under the next one, at the snappy
 /// speed. Use [`fade`], which follows the motion speed setting.
+/// Named springs, so the same kind of motion feels the same everywhere.
+/// Soft: chevrons turning, panels opening, counts settling.
+pub const SPRING_SOFT: gpui_kit::SpringConfig = gpui_kit::SpringConfig::new(420., 32., 1.);
+/// Pop: something small appearing with a little bounce (a new reaction, a badge).
+pub const SPRING_POP: gpui_kit::SpringConfig = gpui_kit::SpringConfig::new(520., 22., 1.);
+
 pub const FADE: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// The motion speed setting as a time scale (the bits of an `f32`).

@@ -203,12 +203,8 @@ impl Notice {
             // It drops in from above as it fades in, and goes back the same way.
             .with_animation(
                 SharedString::from(format!("{key}-{}", if leaving { "out" } else { "in" })),
-                gpui_kit::Animation::new(if leaving {
-                    crate::modal::pop()
-                } else {
-                    theme::fade() * 2
-                })
-                .with_easing(gpui_kit::ease_out_quint()),
+                gpui_kit::Animation::new(crate::modal::pop())
+                    .with_easing(gpui_kit::ease_out_quint()),
                 move |d, t| {
                     let shown = if leaving { 1. - t } else { t };
                     d.opacity(shown).top(px(-6. * (1. - shown)))

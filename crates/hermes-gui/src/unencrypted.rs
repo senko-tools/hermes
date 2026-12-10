@@ -24,7 +24,7 @@ pub const WARN_CHOICES: [(WarnUnencrypted, &str); 3] = [
 const WARNED_MAX: usize = 500;
 
 /// The popup's id for `close_later`.
-const POPUP: &str = "unencrypted-popup";
+pub const POPUP: &str = "unencrypted-popup";
 
 /// How a chat is named in `privacy.warned_unencrypted`.
 fn warned_key(inst: &str, channel: Id) -> String {
@@ -49,6 +49,12 @@ impl Shell {
         };
         s.channel(channel)
             .is_some_and(|c| c.kind.has_messages() && !s.channel_encrypted(channel))
+    }
+
+    /// Closes the popup, playing its way out.
+    pub fn close_unencrypted_popup(&mut self, cx: &mut Context<Self>) {
+        self.close_later(POPUP, |s| s.unencrypted_popup = None, cx);
+        cx.notify();
     }
 
     /// A chat was opened: shows the popup when the setting asks for it.

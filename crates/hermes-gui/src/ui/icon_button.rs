@@ -8,8 +8,7 @@ use super::*;
 pub fn chevron(glyph: gpui_kit::Svg, id: String, open: bool) -> impl IntoElement + use<> {
     glyph.with_spring(
         SharedString::from(id),
-        gpui_kit::SpringAnimation::new(theme::paced(gpui_kit::SpringConfig::new(420., 32., 1.)))
-            .to(!open),
+        gpui_kit::SpringAnimation::new(theme::paced(theme::SPRING_SOFT)).to(!open),
         |d, phase| {
             d.with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
                 -std::f32::consts::FRAC_PI_2 * phase.0,

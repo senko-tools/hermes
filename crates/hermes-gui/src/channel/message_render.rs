@@ -512,11 +512,9 @@ impl Shell {
                         .child(chip)
                         .with_spring(
                             SharedString::from(format!("react-new-{id}-{}", r.emoji)),
-                            gpui_kit::SpringAnimation::new(crate::theme::paced(
-                                gpui_kit::SpringConfig::new(520., 22., 1.),
-                            ))
-                            .to(true)
-                            .from(false),
+                            gpui_kit::SpringAnimation::new(crate::theme::paced(theme::SPRING_POP))
+                                .to(true)
+                                .from(false),
                             |d, phase| {
                                 d.opacity(phase.0.clamp(0., 1.))
                                     .top(px(6. * (1. - phase.0)))
