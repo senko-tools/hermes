@@ -1,0 +1,35 @@
+# The build environment for ./build-linux.sh: everything building the desktop client needs, so
+# the system itself needs only podman or docker. Ubuntu 22.04 like the release, so the binary runs
+# wherever release builds run (glibc 2.35 or newer).
+#
+# Keep the package list in step with build-deps.sh, build.rs and the CI lists.
+FROM docker.io/library/ubuntu:22.04
+
+ARG RUST_VERSION=stable
+
+# Only what the build needs: no recommends, nothing for running Hermes (ffmpeg, the tray runtime).
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        build-essential cmake pkg-config clang libclang-dev nasm curl ca-certificates \
+        libasound2-dev libgtk-3-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+        libwayland-dev libx11-xcb-dev libpipewire-0.3-dev libspa-0.2-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# 22.04's PipeWire is older than the headers the pipewire crate needs: Ubuntu 24.04's are used,
+# while the binary links the system's library (see pipewire-headers.sh).
+COPY pipewire-headers.sh /usr/local/bin/pipewire-headers.sh
+RUN bash /usr/local/bin/pipewire-headers.sh /opt/pipewire-headers \
+    && rm -f /opt/pipewire-headers/*.deb
+ENV PKG_CONFIG_PATH=/opt/pipewire-headers/pkgconfig
+
+# Rust for every user (the build runs as the caller's user id), without docs or extra components.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION" \
+    && chmod -R a+rwX /opt/rustup /opt/cargo
+
+# Crates download into the hermes-cargo volume mounted here, not into the image. A new volume
+# takes this folder's mode, so any user id can write to it.
+RUN mkdir -m 1777 /cargo
+ENV CARGO_HOME=/cargo
+WORKDIR /src
