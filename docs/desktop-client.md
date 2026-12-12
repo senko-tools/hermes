@@ -315,11 +315,24 @@ Built on Ubuntu 22.04 (glibc 2.35), like the release. What differs from Windows,
 ## Building
 Full workspace builds can run Windows out of memory (os error 1455): use `-j 4`.
 
-Linux: `linux/build-deps.sh` installs the packages on Debian, Ubuntu, Fedora and Arch (apt, dnf,
-pacman), fetches newer PipeWire headers where the system's are older than 1.0, and checks Rust's
-version. `build.rs` fails early with one list of what is missing (CMake, pkg-config modules), and
-warns when NASM is missing, since OpenH264 then quietly builds without its assembly. Keep the
-script's lists, the check's modules and the CI package lists in step.
+Linux, two ways:
+- **`build-linux.sh`** (repo root) builds in podman or docker from `linux/Containerfile`: Ubuntu
+  22.04 like the release, build packages only, PipeWire 1.0 headers, rustup at `rust-version`.
+  The image tag is a hash of the Containerfile, `pipewire-headers.sh` and `rust-version`, so it
+  is rebuilt only when one changes, and older tags are removed. Crates go into the `hermes-cargo`
+  volume and output into `target/container` (apart from host builds: different glibc). Files are
+  owned by the caller (podman `--userns=keep-id`, docker `--user`). `-- <cmd>` runs any command
+  in it; `--clean-image` removes image and volume.
+- **`linux/build-deps.sh`** installs on the host, on Debian, Ubuntu, Fedora and Arch (apt, dnf,
+  pacman). It looks first (pkg-config modules, programs, libclang, installed packages) and installs
+  only what is missing, without recommends or weak deps. NASM is asked (default yes); ffmpeg and
+  the tray runtime only for running, so default no. `--check`, `--minimal`, `--yes`. Where PipeWire
+  is older than 1.0 it fetches newer headers and writes `PKG_CONFIG_PATH` into the checkout's
+  gitignored `.cargo/config.toml` (`[env]`, `force = false`), so no export is needed.
+
+`build.rs` fails early with one list of what is missing (CMake, pkg-config modules) and points at
+both, and warns when NASM is missing, since OpenH264 then quietly builds without its assembly.
+Keep the script's lists, the Containerfile, the check's modules and the CI package lists in step.
 
 ## Not yet checked by ear or by a person
 Real mic and speaker quality in a call, push-to-talk and the global mute key, the tray's menu, toasts and the taskbar

@@ -234,9 +234,20 @@ Requires Rust 1.99 or newer.
 cargo build --workspace
 ```
 
-On Linux, the desktop client also needs a C compiler, NASM and some system libraries. On Debian,
-Ubuntu, Fedora or Arch (and systems based on them), one script installs them and says what else is
-missing (Rust itself comes from [rustup](https://rustup.rs)):
+On Linux, the desktop client also needs a C compiler, NASM and some system libraries. The easiest
+way installs none of them: with [podman](https://podman.io) (or docker), one command builds it in a
+container and puts the program in `target/container/release/hermes`:
+
+```bash
+./build-linux.sh
+```
+
+The first run makes the build image (about 2 GB, a few minutes); later runs reuse it and the
+downloaded crates. `./build-linux.sh --clean-image` removes both again.
+
+To build without a container, on Debian, Ubuntu, Fedora or Arch (and systems based on them), one
+script installs only the packages that are missing and asks before adding anything that is only
+for running Hermes (`--check` just lists them). Rust itself comes from [rustup](https://rustup.rs):
 
 ```bash
 bash crates/hermes-gui/linux/build-deps.sh

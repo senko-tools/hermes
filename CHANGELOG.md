@@ -28,6 +28,7 @@ How to write it:
   - The tray icon has Show Hermes, Mute, Deafen and Quit, and clicking a notification opens its channel
   - Sharing your screen: on X11 the share picker lists your screens and windows; on Wayland your desktop's own dialog asks what to share, and the next share reuses that choice until you pick "Choose something else"
   - Push-to-talk and the global mute key work in every app on X11; on Wayland they go through the desktop's shortcut settings (KDE, Hyprland, GNOME 47 and later), elsewhere they work while Hermes is focused, and Settings says which
+  - Building it yourself takes one command, ./build-linux.sh, which builds in podman or docker and installs nothing else on your system; crates/hermes-gui/linux/build-deps.sh, for building without a container, now installs only what is missing and asks before adding anything that is only for running Hermes
   - The taskbar icon shows the unread count (KDE, Dash to Dock), the window asks for attention on new DMs and mentions, and "Go idle after" works
   - Sharing sends what your apps play too (through PipeWire), never the call itself, and the pointer shows in shares on X11
   - Voice goes straight to your sound server (PipeWire or PulseAudio), so pipewire-alsa is no longer needed

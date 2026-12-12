@@ -47,7 +47,8 @@ fn main() {
     std::fs::write(Path::new(&out).join("icons.rs"), code).expect("OUT_DIR is writable");
 }
 
-/// Fails with one list of what is missing, pointing at `linux/build-deps.sh`, and warns when NASM
+/// Fails with one list of what is missing, pointing at `build-linux.sh` (the container build) and
+/// `linux/build-deps.sh`, and warns when NASM
 /// is missing: OpenH264 then quietly builds without its assembly (screen sharing encodes about
 /// 3.5 times slower) instead of failing.
 fn check_linux_packages() {
@@ -98,8 +99,10 @@ fn check_linux_packages() {
     }
     if !missing.is_empty() {
         panic!(
-            "\n\nThis system lacks what building Hermes needs:\n  {}\n\nOn Debian, Ubuntu, Fedora \
-             or Arch, run this from the repository's folder, then build again:\n  {SCRIPT}\n\n",
+            "\n\nThis system lacks what building Hermes needs:\n  {}\n\nEither build in a \
+             container, which installs nothing on the system (needs podman or docker):\n  \
+             ./build-linux.sh\nor, on Debian, Ubuntu, Fedora or Arch, install only what is missing \
+             and build again:\n  {SCRIPT}\n\n",
             missing.join("\n  ")
         );
     }
