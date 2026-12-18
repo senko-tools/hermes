@@ -398,7 +398,7 @@ pub(super) fn run_hardware(
     keyframe: &AtomicBool,
     tuning: &Tuning,
 ) -> Result<(), String> {
-    use super::estimate::{ESTIMATE_FLOOR, Estimate, Verdict};
+    use super::estimate::{ESTIMATE_FLOOR, ESTIMATE_LOW_FOR, ESTIMATE_SETTLE, Estimate, Verdict};
     use crate::screen::gpu_convert::{GpuConvert, Nv12};
     use crate::screen::mf_encode::MfEncoder;
     use hermes_client_core::voice::ScreenFrame;
@@ -427,6 +427,10 @@ pub(super) fn run_hardware(
     let mut requests: std::collections::VecDeque<Instant> = std::collections::VecDeque::new();
     let mut slow_frames = 0u32;
     let mut estimate: Option<Estimate> = None;
+    // The captured picture's size, for what the next level up would need.
+    let mut input_size: Option<(u32, u32)> = None;
+    // Since when the estimate has been too low for this size (a dip alone does not count).
+    let mut low_since: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) && core.sharing_screen() {
         if core.share_watchers() == Some(0) {
             if !idle {
@@ -487,6 +491,7 @@ pub(super) fn run_hardware(
         let picture = match shot {
             Some(shot) => {
                 let input = (shot.width, shot.height);
+                input_size = Some(input);
                 let want = target(quality, preference, adapt.level(), input);
                 if convert
                     .as_ref()
@@ -501,11 +506,14 @@ pub(super) fn run_hardware(
                 }
                 let same = |t: Target| (t.fps, t.size) == (want.fps, want.size);
                 if encoder.is_none() || !current.is_some_and(same) {
-                    // What the link carried so far still holds for the new size.
-                    let start = estimate
-                        .as_ref()
-                        .map_or(want.bitrate, |e| e.bitrate().min(want.bitrate));
-                    estimate = Some(Estimate::new(start, ESTIMATE_FLOOR, want.bitrate));
+                    // What the link carried so far still holds for the new size. The estimate
+                    // may go up to what the full size needs, so it can tell when a step back
+                    // up fits; the encoder gets no more than this size needs.
+                    let top = target(quality, preference, 0, input).bitrate;
+                    let estimate = estimate
+                        .get_or_insert_with(|| Estimate::new(want.bitrate, ESTIMATE_FLOOR, top));
+                    estimate.set_ceiling(top);
+                    let start = estimate.bitrate().min(want.bitrate);
                     let created =
                         MfEncoder::new(source.device(), source.luid(), want.size, want.fps, start)?;
                     tracing::info!(
@@ -524,8 +532,8 @@ pub(super) fn run_hardware(
                     && let Some(encoder) = &encoder
                     && let Some(estimate) = estimate.as_mut()
                 {
-                    estimate.set_ceiling(want.bitrate);
-                    encoder.set_bitrate(estimate.bitrate());
+                    estimate.set_ceiling(target(quality, preference, 0, input).bitrate);
+                    encoder.set_bitrate(estimate.bitrate().min(want.bitrate));
                 }
                 current = Some(want);
                 let Some(convert) = convert.as_mut() else {
@@ -627,11 +635,30 @@ pub(super) fn run_hardware(
                 estimate.update(now, net, link_behind)
                 && let Some(encoder) = &encoder
             {
-                encoder.set_bitrate(bitrate);
+                encoder.set_bitrate(current.map_or(bitrate, |t| bitrate.min(t.bitrate)));
+            }
+            // After a step the estimate gets time to climb to the new size's bitrate.
+            if let Some(target) = current
+                && adapt.since_change(now) >= ESTIMATE_SETTLE
+            {
+                if u64::from(estimate.bitrate()) * 100 < u64::from(target.bitrate) * 45 {
+                    let since = *low_since.get_or_insert(now);
+                    behind |= now.saturating_duration_since(since) >= ESTIMATE_LOW_FOR;
+                } else {
+                    low_since = None;
+                }
             }
             if let Some(target) = current {
-                behind |= estimate.bitrate() < target.bitrate / 2;
-                roomy = u64::from(estimate.bitrate()) * 10 >= u64::from(target.bitrate) * 9;
+                // Up a level only with most of that level's bitrate in hand already, or it
+                // would fall straight back.
+                let up = match (adapt.level(), input_size) {
+                    (level @ 1.., Some(input)) => {
+                        super::target(quality, preference, level - 1, input).bitrate
+                    }
+                    _ => target.bitrate,
+                };
+                roomy = u64::from(estimate.bitrate()) * 10 >= u64::from(target.bitrate) * 9
+                    && u64::from(estimate.bitrate()) * 10 >= u64::from(up) * 6;
             }
         }
         let changed = if behind {

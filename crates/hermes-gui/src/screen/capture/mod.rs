@@ -240,6 +240,11 @@ impl Adapt {
         self.level
     }
 
+    /// How long ago the level last changed.
+    pub fn since_change(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.changed)
+    }
+
     /// The share fell behind; `true` if this steps it down.
     pub fn behind(&mut self, now: Instant) -> bool {
         self.calm_since = now;

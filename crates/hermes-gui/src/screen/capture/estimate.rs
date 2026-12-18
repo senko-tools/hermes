@@ -9,20 +9,35 @@ use hermes_client_core::voice::ShareSendStats;
 /// How often the estimate may change the bitrate.
 pub const ESTIMATE_EVERY: Duration = Duration::from_millis(500);
 /// A link this calm (acknowledgements this close to the best round trip) has room for more.
-const CALM_EXTRA: Duration = Duration::from_millis(40);
+/// Leaves room for what is not queueing: the peer delays acknowledgements up to 25 ms,
+/// mobile links jitter by tens of ms, and a frame takes a while to go out on a thin uplink.
+const CALM_EXTRA: Duration = Duration::from_millis(80);
 /// Queueing past the best round trip by this much means the link is full.
 const FULL_EXTRA: Duration = Duration::from_millis(150);
-/// Lost packets over the last half second, in percent, that count as a full link.
-const LOSSY_PERCENT: f64 = 3.0;
+/// Lost packets over the last half second, in percent, that count as a full link on their
+/// own. Radio links lose packets at random without being full; a few lost packets out of the
+/// few dozen a slow share sends in half a second say nothing.
+const LOSSY_PERCENT: f64 = 10.0;
+/// Lost packets that do count once acknowledgements also come late.
+const LOSSY_AND_SLOW_PERCENT: f64 = 3.0;
 /// The lowest bitrate the estimate goes to; below it the share steps down in size or frame
 /// rate instead.
 pub const ESTIMATE_FLOOR: u32 = 300_000;
+/// After the share changes size or frame rate, this long before the estimate may step it down
+/// for being far below the new bitrate (it climbs there in steps).
+pub const ESTIMATE_SETTLE: Duration = Duration::from_secs(6);
+/// The estimate has to stay too low for a size this long before the share steps down: the
+/// estimate swings around what the link carries, and one dip is no reason.
+pub const ESTIMATE_LOW_FOR: Duration = Duration::from_secs(3);
 /// After a cut, this long without trouble before going up again.
 const UP_AFTER: Duration = Duration::from_secs(2);
 /// Going down: to this share of what got through (or of the bitrate, if more got through).
-const DOWN: f64 = 0.85;
-/// Going up: this much more per step.
+const DOWN: f64 = 0.9;
+/// Going up: this much more per step, while below where the link was last full.
 const UP: f64 = 1.08;
+/// Near where the link was last full (or above it): only this much more per step, so the
+/// share stays close to what the link carries instead of swinging around it.
+const UP_NEAR: f64 = 1.02;
 
 /// What the estimate decided this time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +56,8 @@ pub struct Estimate {
     floor: u32,
     ceiling: u32,
     last_cut: Option<Instant>,
+    /// What got through when the link was last full.
+    full_at: Option<f64>,
     last_step: Option<Instant>,
     /// The connection's lost and sent packet counters at the last step.
     counters: Option<(u64, u64)>,
@@ -55,6 +72,7 @@ impl Estimate {
             floor,
             ceiling,
             last_cut: None,
+            full_at: None,
             last_step: None,
             counters: None,
         }
@@ -93,16 +111,37 @@ impl Estimate {
         };
         let queueing = stats.ack_delay.saturating_sub(stats.min_rtt);
         let carried = stats.acked_bits_per_sec;
-        let full = behind || lost_percent >= LOSSY_PERCENT || queueing > FULL_EXTRA;
+        // A frame waiting long alone can be one lost packet sent again (a round trip more); it
+        // means a full link only when acknowledgements come late on the whole as well.
+        let full = (behind && queueing > CALM_EXTRA)
+            || lost_percent >= LOSSY_PERCENT
+            || (lost_percent >= LOSSY_AND_SLOW_PERCENT && queueing > CALM_EXTRA)
+            || queueing > FULL_EXTRA;
         if full {
-            // What got through is the best guess of what fits; never above where it was.
+            // What got through is the best guess of what fits; never above where it was, and
+            // never below half of it in one step (right after a start little has gone out yet,
+            // which says little about the link).
+            let bitrate = f64::from(self.bitrate);
             let base = if carried > 0 {
-                (carried as f64).min(f64::from(self.bitrate))
+                (carried as f64).clamp(bitrate * 0.5, bitrate)
             } else {
-                f64::from(self.bitrate)
+                bitrate
             };
             let next = ((base * DOWN) as u32).clamp(self.floor, self.ceiling);
+            tracing::debug!(
+                "share estimate: link full ({}{:.1} % lost, acknowledged {} ms past the best \
+                 round trip, {} kbit/s carried): {} -> {} kbit/s",
+                if behind { "frames waiting, " } else { "" },
+                lost_percent,
+                queueing.as_millis(),
+                carried / 1000,
+                self.bitrate / 1000,
+                next / 1000
+            );
             self.last_cut = Some(now);
+            if carried > 0 {
+                self.full_at = Some(carried as f64);
+            }
             if next < self.bitrate {
                 self.bitrate = next;
                 return Verdict::Down(next);
@@ -114,10 +153,15 @@ impl Estimate {
             .last_cut
             .is_none_or(|at| now.saturating_duration_since(at) >= UP_AFTER);
         // Only a link that carries most of the bitrate proves it has room: a still screen
-        // sends little, and that says nothing about more.
-        let used = carried as f64 >= f64::from(self.bitrate) * 0.5;
+        // sends little, and that says nothing about more, and a link that carries less than
+        // the bitrate is already full.
+        let used = carried as f64 >= f64::from(self.bitrate) * 0.7;
         if calm && settled && used && self.bitrate < self.ceiling {
-            let next = ((f64::from(self.bitrate) * UP) as u32).clamp(self.floor, self.ceiling);
+            let near = self
+                .full_at
+                .is_some_and(|full| f64::from(self.bitrate) >= full * 0.95);
+            let step = if near { UP_NEAR } else { UP };
+            let next = ((f64::from(self.bitrate) * step) as u32).clamp(self.floor, self.ceiling);
             self.bitrate = next;
             return Verdict::Up(next);
         }
@@ -149,7 +193,7 @@ mod tests {
         // Queueing far past the round trip: down to 85 % of what got through.
         assert_eq!(
             e.update(at(0), &stats(400, 4_000_000, 0, 100), false),
-            Verdict::Down(3_400_000)
+            Verdict::Down(3_600_000)
         );
         // Not again within the half second.
         assert_eq!(
@@ -164,7 +208,12 @@ mod tests {
         // Two seconds later it creeps up.
         assert_eq!(
             e.update(at(2100), &stats(30, 3_300_000, 0, 400), false),
-            Verdict::Up(3_672_000)
+            Verdict::Up(3_888_000)
+        );
+        // Close to where the link was full (4 Mbit/s): small steps.
+        assert_eq!(
+            e.update(at(2600), &stats(30, 3_800_000, 0, 500), false),
+            Verdict::Up(3_965_760)
         );
     }
 
@@ -177,14 +226,28 @@ mod tests {
             e.update(at(0), &stats(30, 4_000_000, 0, 1000), false),
             Verdict::Up(4_320_000)
         );
-        // 5 of the next 100 packets lost.
-        assert!(matches!(
+        // 5 of the next 100 packets lost on a calm link: random loss, not a full link.
+        assert!(!matches!(
             e.update(at(500), &stats(30, 4_000_000, 5, 1100), false),
             Verdict::Down(_)
         ));
-        // Frames waiting too long.
+        // The same with late acknowledgements, or much more loss: full.
         assert!(matches!(
-            e.update(at(1000), &stats(30, 2_000_000, 5, 1200), true),
+            e.update(at(1000), &stats(150, 4_000_000, 10, 1200), false),
+            Verdict::Down(_)
+        ));
+        assert!(matches!(
+            e.update(at(1500), &stats(30, 4_000_000, 25, 1300), false),
+            Verdict::Down(_)
+        ));
+        // Frames waiting too long while acknowledgements come late.
+        assert!(matches!(
+            e.update(at(2000), &stats(120, 2_000_000, 25, 1400), true),
+            Verdict::Down(_)
+        ));
+        // One frame waiting long on a calm link (a packet sent again) is no reason.
+        assert!(!matches!(
+            e.update(at(2500), &stats(30, 2_000_000, 25, 1500), true),
             Verdict::Down(_)
         ));
     }
