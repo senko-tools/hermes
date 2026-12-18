@@ -3,15 +3,17 @@
 //!
 //! The server's own tests use `tests/common`, which runs without TLS and adds a JSON client.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
 
 use crate::config::{Config, RegistrationMode, TlsMode};
 use crate::state::AppState;
 
-/// A running server; dropping it stops the server and removes its directory.
+/// A running server; dropping it stops the server and removes its directory (at process exit at
+/// the latest, see [`remove_dir`]).
 pub struct TestServer {
     pub port: u16,
     /// The first-start invite link (`https://127.0.0.1:<port>/invite/<code>#<fingerprint>`).
@@ -38,7 +40,109 @@ impl TestServer {
 impl Drop for TestServer {
     fn drop(&mut self) {
         self.shutdown.notify_one();
-        let _ = std::fs::remove_dir_all(&self.dir);
+        close_db(&self.state);
+        remove_dir(&self.dir);
+    }
+}
+
+/// Closes the server's database so that its files can be removed (Windows cannot delete an open
+/// file).
+///
+/// The server closes it itself once it has stopped, but that happens on the test's runtime, which
+/// cannot run while this drop does (the usual `#[tokio::test]` runtime has one thread) and is
+/// dropped right after the test body. So the pools are closed from a thread with a runtime of its
+/// own, giving up after a few seconds should a connection still be checked out.
+fn close_db(state: &AppState) {
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async {
+                let close = async {
+                    state.db.read.close().await;
+                    state.db.write.close().await;
+                };
+                let _ = tokio::time::timeout(Duration::from_secs(3), close).await;
+            });
+        });
+    });
+}
+
+/// Directories of dropped servers that could not be removed yet; see [`remove_dir`].
+static LEFT_OVER: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Removes a dropped server's directory: now, trying again for a moment while SQLite's worker
+/// threads close their files, or else when the test process exits (`atexit`, which runs once
+/// every test thread has finished and its runtime has been dropped).
+fn remove_dir(dir: &Path) {
+    for _ in 0..10 {
+        if removed(dir) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    static AT_EXIT: Once = Once::new();
+    #[allow(unsafe_code)]
+    AT_EXIT.call_once(|| {
+        unsafe extern "C" {
+            fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
+        }
+        // SAFETY: `atexit` is the C runtime's, which every Rust program links on the platforms
+        // Hermes builds for; the callback is a plain `extern "C" fn` that never unwinds.
+        unsafe {
+            atexit(remove_left_over);
+        }
+    });
+    LEFT_OVER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(dir.to_owned());
+}
+
+extern "C" fn remove_left_over() {
+    let mut dirs = std::mem::take(&mut *LEFT_OVER.lock().unwrap_or_else(PoisonError::into_inner));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        dirs.retain(|dir| !removed(dir));
+        if dirs.is_empty() || Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Removes what earlier runs left behind (a run that was killed, or a directory still locked at
+/// exit), as the server's own tests do: anything over an hour old belongs to a run that has ended.
+fn sweep_old() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t < hour_ago);
+        if old
+            && entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("hermes-test-")
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whether `dir` is gone (removed now or already).
+fn removed(dir: &Path) -> bool {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => true,
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
@@ -46,6 +150,8 @@ impl Drop for TestServer {
 /// endpoint when `voice`. `configure` changes the config before it starts.
 pub async fn spawn(name: &str, voice: bool, configure: impl FnOnce(&mut Config)) -> TestServer {
     let _ = rustls::crypto::ring::default_provider().install_default();
+    static SWEEP: Once = Once::new();
+    SWEEP.call_once(sweep_old);
     let dir = std::env::temp_dir().join(format!("hermes-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0")
