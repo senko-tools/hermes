@@ -13,22 +13,6 @@ unmaintained = "workspace"
 yanked = "warn"
 # Every ignore says why it is safe for now and what removes it. Drop the entry once the fix lands.
 ignore = [
-    # serde_json 1.0.154 (pinned in Cargo.toml). Fixed in 1.0.157: bump the pin, then drop all
-    # three. 0650 is the one that matters: `raw_value` is on (axum, gpui), so a crafted
-    # "$serde_json::private::RawValue" key can overflow the stack when parsing untrusted input.
-    # 0649 needs RawValue deserialized from a Map, 0659 a map with bool keys; we do neither.
-    { id = "RUSTSEC-2026-0650", reason = "serde_json stack overflow; fixed in 1.0.157, bump the =1.0.154 pin (#103)" },
-    { id = "RUSTSEC-2026-0649", reason = "serde_json RawValue from Map; not used by our code; fixed in 1.0.157 (#103)" },
-    { id = "RUSTSEC-2026-0659", reason = "serde_json bool map keys; not used by our code; fixed in 1.0.156 (#103)" },
-    # zstd 0.13.3 (pinned): only the raw `with_context` constructors are affected; we use
-    # `with_ref_prefix`, `new` and `encode_all`/`decode_all`. Fixed in 0.13.4.
-    { id = "RUSTSEC-2026-0391", reason = "zstd with_context not used; fixed in 0.13.4, bump the pin (#103)" },
-    # url 2.5.8: only `Url::origin()` on nested blob: URLs; our code never calls it. Fixed in
-    # 2.5.9 (a Cargo.lock update).
-    { id = "RUSTSEC-2026-0592", reason = "url Url::origin not called by our code; fixed in 2.5.9 via cargo update (#103)" },
-    # curve25519-dalek 5.0.0: only the AVX-512 backend, which needs an explicit cfg or
-    # target features we never set. Fixed in 5.1.0 (a Cargo.lock update).
-    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend not enabled; fixed in 5.1.0 via cargo update (#103)" },
     # libsqlite3-sys 0.37.0 (bundled SQLite < 3.54): needs a database file plus a crafted -wal
     # written by a less trusted party; the server only opens its own database. sqlx 0.9.0 caps
     # libsqlite3-sys below 0.38, so there is no fix until sqlx allows 0.39.
