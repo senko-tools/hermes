@@ -45,7 +45,9 @@ pub(crate) fn send_lines(live: Option<&SendLive>, net: Option<&ShareSendStats>) 
         ));
     }
     if let Some(net) = net {
-        let sent = live.map_or(String::new(), |l| format!("sent {} · ", kbit(l.kbit_per_sec)));
+        let sent = live.map_or(String::new(), |l| {
+            format!("sent {} · ", kbit(l.kbit_per_sec))
+        });
         lines.push(format!(
             "{sent}carried {}",
             kbit(net.acked_bits_per_sec as f64 / 1000.0)
@@ -136,8 +138,14 @@ mod tests {
         };
         let lines = send_lines(None, Some(&net));
         assert_eq!(lines[0], "carried 900 kbit/s");
-        assert_eq!(lines[1], "in flight 2 frames, oldest 18 ms · acked after 45 ms");
-        assert_eq!(lines[2], "RTT 32 ms (best 28 ms) · 0.1 % lost since joining");
+        assert_eq!(
+            lines[1],
+            "in flight 2 frames, oldest 18 ms · acked after 45 ms"
+        );
+        assert_eq!(
+            lines[2],
+            "RTT 32 ms (best 28 ms) · 0.1 % lost since joining"
+        );
         assert_eq!(send_lines(None, None), ["Waiting for numbers…"]);
     }
 }
