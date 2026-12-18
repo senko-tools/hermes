@@ -39,7 +39,7 @@ mod transport;
 
 use keys::*;
 use screen::*;
-pub use screen::{RemoteFrame, ScreenFrame};
+pub use screen::{RemoteFrame, ScreenFrame, ShareSendStats};
 pub use transport::*;
 
 pub const RECONNECT_ATTEMPTS: u32 = 5;
@@ -99,7 +99,9 @@ pub(crate) struct Voice {
     /// screen share nobody watches).
     listeners: Arc<AtomicBool>,
     /// Where own screen share frames go (the current connection's writer).
-    screen_out: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    screen_out: Mutex<Option<mpsc::Sender<QueuedFrame>>>,
+    /// How far my share's frames have got (queued, on the wire, acknowledged).
+    share_send: Arc<Mutex<SendTrack>>,
     /// Where others' screen share frames go (set by the UI).
     screen_sink: Arc<Mutex<Option<mpsc::Sender<RemoteFrame>>>>,
     state: Mutex<State>,
@@ -235,6 +237,7 @@ impl Voice {
             crypto,
             listeners,
             screen_out: Mutex::default(),
+            share_send: Arc::default(),
             screen_sink: Arc::default(),
             state: Mutex::default(),
             volumes: Arc::new(Mutex::new(volumes)),
@@ -1000,7 +1003,12 @@ impl Core {
         let (screen_out, screen_frames) = mpsc::channel(SCREEN_QUEUE);
         let my_screen_out = screen_out.clone();
         *lock(&self.voice().screen_out) = Some(screen_out);
-        let screen_writer = tokio::spawn(write_screen(conn.clone(), screen_frames));
+        lock(&self.voice().share_send).restart();
+        let screen_writer = tokio::spawn(write_screen(
+            conn.clone(),
+            screen_frames,
+            self.voice().share_send.clone(),
+        ));
         let screen_reader = tokio::spawn(self.clone().read_screen(conn.clone(), generation));
         let mut ping = tokio::time::interval(PING_INTERVAL);
         let mut rekey = tokio::time::interval(REKEY_CHECK);

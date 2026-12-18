@@ -565,6 +565,8 @@ pub struct Voice {
     pub share_max_mbps: u32,
     /// A share sends what the computer plays too (not Hermes itself; Windows 10 2004+).
     pub share_sound: bool,
+    /// Screen share tiles show their numbers (frame rate, delay, bitrate, encoder) on top.
+    pub share_stats: bool,
 }
 
 impl Default for Voice {
@@ -601,6 +603,7 @@ impl Default for Voice {
             share_preference: SharePreference::Smoothness,
             share_max_mbps: 8,
             share_sound: true,
+            share_stats: false,
         }
     }
 }

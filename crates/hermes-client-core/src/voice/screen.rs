@@ -6,6 +6,8 @@ use super::*;
 /// Own screen share frames waiting to be sent; more are dropped (the next frame should then
 /// be a keyframe).
 pub(super) const SCREEN_QUEUE: usize = 8;
+/// A sealed frame of my share on its way to the writer, with its [`SendTrack`] id.
+pub(super) type QueuedFrame = (u64, Vec<u8>);
 /// A screen share frame must arrive completely within this time.
 pub(super) const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the screen share transport's numbers are logged.
@@ -249,7 +251,29 @@ impl Core {
         if data.len() > voice::MAX_VIDEO_FRAME {
             return false;
         }
-        out.try_send(data).is_ok()
+        let track = &self.voice().share_send;
+        let id = lock(track).queue(data.len(), Instant::now());
+        if out.try_send((id, data)).is_err() {
+            lock(track).done(id, Instant::now(), false);
+            return false;
+        }
+        true
+    }
+
+    /// How my share's frames are getting out: what is still queued or unacknowledged, how fast
+    /// the server acknowledges, and the connection's RTT and losses. `None` while not in voice.
+    /// The capture loop holds back encoding while frames wait too long; the stats overlay shows
+    /// it.
+    pub fn share_send_stats(&self) -> Option<ShareSendStats> {
+        let conn = lock(&self.voice().link).clone()?;
+        let mut stats = lock(&self.voice().share_send).snapshot(Instant::now());
+        let path = conn.stats().path;
+        stats.rtt = path.rtt;
+        stats.min_rtt = path.min_rtt;
+        stats.cwnd = path.cwnd;
+        stats.lost_packets = path.lost_packets;
+        stats.sent_packets = path.sent_packets;
+        Some(stats)
     }
 
     /// Where others' screen share frames go (the UI's decoder). Frames are dropped while it is
@@ -450,28 +474,172 @@ impl TransportStats {
     }
 }
 
-/// Writes my screen share frames, one unidirectional stream each, in order.
-pub(super) async fn write_screen(conn: quinn::Connection, mut frames: mpsc::Receiver<Vec<u8>>) {
+/// Writes my screen share frames, one unidirectional stream each, in order. Each frame stays
+/// in `track` until the server has acknowledged all of it.
+pub(super) async fn write_screen(
+    conn: quinn::Connection,
+    mut frames: mpsc::Receiver<QueuedFrame>,
+    track: Arc<Mutex<SendTrack>>,
+) {
     let mut stats = TransportStats::new("sent");
-    while let Some(frame) = frames.recv().await {
+    while let Some((id, frame)) = frames.recv().await {
         let begin = Instant::now();
         let Ok(mut stream) = conn.open_uni().await else {
+            lock(&track).done(id, Instant::now(), false);
             return;
         };
         if stream.write_all(&frame).await.is_ok() {
             let _ = stream.finish();
             let keyframe = VideoHeader::decode(&frame).is_ok_and(|h| h.keyframe);
             stats.frame(frame.len(), keyframe, begin.elapsed());
+            let acked = stream.stopped();
+            let track = track.clone();
+            tokio::spawn(async move {
+                let acked = matches!(acked.await, Ok(None));
+                lock(&track).done(id, Instant::now(), acked);
+            });
         } else {
             stats.failed += 1;
+            lock(&track).done(id, Instant::now(), false);
         }
         stats.maybe_log();
+    }
+}
+
+/// How my share's frames are getting out, for the capture loop and the stats overlay.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ShareSendStats {
+    /// Frames queued or on the wire that the server has not acknowledged completely.
+    pub in_flight_frames: u32,
+    pub in_flight_bytes: u64,
+    /// How long the oldest of them has been waiting since it was queued.
+    pub oldest_in_flight: Duration,
+    /// From queued to acknowledged, on average over the last second.
+    pub ack_delay: Duration,
+    /// Bits per second the server acknowledged over the last second: what the link carries.
+    pub acked_bits_per_sec: u64,
+    pub rtt: Duration,
+    pub min_rtt: Duration,
+    /// The congestion window, in bytes.
+    pub cwnd: u64,
+    /// Counted since the connection opened.
+    pub lost_packets: u64,
+    pub sent_packets: u64,
+}
+
+/// Over how long acknowledged frames are averaged.
+const ACK_WINDOW: Duration = Duration::from_secs(1);
+/// Frames tracked at most; one that is never resolved (should not happen) cannot grow this.
+const TRACK_MAX: usize = 512;
+
+/// My share's frames from queued to acknowledged.
+#[derive(Default)]
+pub(super) struct SendTrack {
+    next: u64,
+    /// Not acknowledged yet: id -> (queued at, bytes).
+    pending: std::collections::BTreeMap<u64, (Instant, usize)>,
+    /// Acknowledged within [`ACK_WINDOW`]: (acknowledged at, bytes, queued to acknowledged).
+    acked: std::collections::VecDeque<(Instant, usize, Duration)>,
+}
+
+impl SendTrack {
+    /// A frame was queued; its id.
+    pub(super) fn queue(&mut self, bytes: usize, now: Instant) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        self.pending.insert(id, (now, bytes));
+        while self.pending.len() > TRACK_MAX {
+            self.pending.pop_first();
+        }
+        id
+    }
+
+    /// A new connection: nothing of the old one is in flight any more. Ids keep counting, so
+    /// late answers about the old connection's frames match nothing.
+    pub(super) fn restart(&mut self) {
+        self.pending.clear();
+        self.acked.clear();
+    }
+
+    /// A frame left the picture: acknowledged, or dropped/failed (`acked` false).
+    pub(super) fn done(&mut self, id: u64, now: Instant, acked: bool) {
+        let Some((queued, bytes)) = self.pending.remove(&id) else {
+            return;
+        };
+        if acked {
+            self.acked
+                .push_back((now, bytes, now.saturating_duration_since(queued)));
+        }
+        self.forget_old(now);
+    }
+
+    fn forget_old(&mut self, now: Instant) {
+        while self
+            .acked
+            .front()
+            .is_some_and(|(at, ..)| now.saturating_duration_since(*at) > ACK_WINDOW)
+        {
+            self.acked.pop_front();
+        }
+    }
+
+    /// The numbers that do not come from the connection.
+    pub(super) fn snapshot(&mut self, now: Instant) -> ShareSendStats {
+        self.forget_old(now);
+        let acked_bytes: usize = self.acked.iter().map(|(_, b, _)| b).sum();
+        let ack_delay = match u32::try_from(self.acked.len()) {
+            Ok(n) if n > 0 => self.acked.iter().map(|(.., d)| *d).sum::<Duration>() / n,
+            _ => Duration::ZERO,
+        };
+        ShareSendStats {
+            in_flight_frames: u32::try_from(self.pending.len()).unwrap_or(u32::MAX),
+            in_flight_bytes: self.pending.values().map(|(_, b)| *b as u64).sum(),
+            oldest_in_flight: self
+                .pending
+                .values()
+                .next()
+                .map(|(at, _)| now.saturating_duration_since(*at))
+                .unwrap_or_default(),
+            ack_delay,
+            acked_bits_per_sec: (acked_bytes as f64 * 8.0 / ACK_WINDOW.as_secs_f64()) as u64,
+            ..ShareSendStats::default()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_count_as_in_flight_until_acknowledged() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut track = SendTrack::default();
+        let a = track.queue(1000, at(0));
+        let b = track.queue(3000, at(10));
+        let stats = track.snapshot(at(50));
+        assert_eq!(stats.in_flight_frames, 2);
+        assert_eq!(stats.in_flight_bytes, 4000);
+        assert_eq!(stats.oldest_in_flight, Duration::from_millis(50));
+
+        // The first one is acknowledged: the second is now the oldest.
+        track.done(a, at(60), true);
+        let stats = track.snapshot(at(70));
+        assert_eq!(stats.in_flight_frames, 1);
+        assert_eq!(stats.oldest_in_flight, Duration::from_millis(60));
+        assert_eq!(stats.ack_delay, Duration::from_millis(60));
+        assert_eq!(stats.acked_bits_per_sec, 8000);
+
+        // A dropped frame leaves without counting as carried.
+        track.done(b, at(80), false);
+        let stats = track.snapshot(at(90));
+        assert_eq!(stats.in_flight_frames, 0);
+        assert_eq!(stats.oldest_in_flight, Duration::ZERO);
+        assert_eq!(stats.acked_bits_per_sec, 8000);
+        // A second later the carried rate is forgotten.
+        assert_eq!(track.snapshot(at(1100)).acked_bits_per_sec, 0);
+    }
 
     #[test]
     fn a_share_that_lost_a_frame_waits_for_a_keyframe() {
