@@ -808,6 +808,12 @@ impl Rest {
         self.get("/admin/settings").await
     }
 
+    /// Numbers about the running server (instance admins; servers with
+    /// `features::SERVER_HEALTH`).
+    pub async fn admin_health(&self) -> Result<hermes_proto::api::ServerHealth> {
+        self.get("/admin/health").await
+    }
+
     pub async fn set_admin_settings(
         &self,
         settings: &hermes_proto::api::AdminSettings,
