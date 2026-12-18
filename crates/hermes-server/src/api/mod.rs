@@ -165,6 +165,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/spaces/{id}/reports/{rid}", delete(reports::resolve))
         .route("/admin/users/{id}/detail", get(admin::user_detail))
         .route("/admin/log", get(admin::log))
+        .route("/admin/health", get(admin::health))
         .route(
             "/admin/settings",
             get(admin::settings).patch(admin::update_settings),

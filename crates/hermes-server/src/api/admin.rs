@@ -1,6 +1,7 @@
 //! `/admin/users` (PLAN.md section 10): instance admins list users, disable them and give or
 //! take admin rights; instance owners also delete accounts (#89). Owners are made only with the
 //! server's command line, and nobody can disable, demote or delete one through the API.
+//! `/admin/health` reports numbers about the running server (#103).
 
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use axum::http::StatusCode;
 use hermes_proto::ErrorCode;
 use hermes_proto::api::{
     AdminDeleteUserRequest, AdminLogEntry, AdminSettings, AdminUser, AdminUserDetail,
-    AdminUserPatch, Pagination,
+    AdminUserPatch, Pagination, ServerHealth,
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
@@ -87,6 +88,15 @@ pub async fn user_detail(
         storage_bytes: db::attachments::total_size_of(db, user).await?,
         spaces,
     }))
+}
+
+/// `GET /admin/health` (#103).
+pub async fn health(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+) -> ApiResult<Json<ServerHealth>> {
+    require_admin(&state, auth.user_id)?;
+    Ok(Json(crate::health::report(&state)))
 }
 
 pub async fn settings(

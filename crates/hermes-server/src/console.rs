@@ -1,17 +1,21 @@
 //! Commands typed into the server's console (its stdin: a terminal, or the Pterodactyl panel's
-//! console): `help`, and `log` to choose what the log shows while the server runs.
+//! console): `help`, `health` for numbers about the running server (#103), and `log` to choose
+//! what the log shows while the server runs.
 //!
 //! Stdin is read on its own thread, so a console that never types anything costs nothing and
 //! never holds up shutdown. Without a console (stdin closed, as under systemd) it ends at once.
 
 use std::io::BufRead;
+use std::sync::Arc;
 
-use crate::config::{LogConfig, LogTopic};
+use crate::config::LogTopic;
 use crate::logging::{self, Shown};
+use crate::state::AppState;
 
 const HELP: &str = "\
 Commands:
   help                      this list
+  health                    connections, voice rooms, queues, lock times, storage
   log                       what the log shows now
   log <topic> on|off        show or hide a topic; <topic> can also be all
   log level <level>         trace | debug | info | warn | error, or an EnvFilter string
@@ -29,6 +33,7 @@ Changes last until the server restarts; log.topics and log.level in the config s
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
     Help,
+    Health,
     Show,
     Topics(Vec<LogTopic>, bool),
     Level(String),
@@ -39,6 +44,7 @@ fn parse(line: &str) -> Result<Command, String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     match words.as_slice() {
         ["help" | "?"] => Ok(Command::Help),
+        ["health"] => Ok(Command::Health),
         ["log"] => Ok(Command::Show),
         ["log", "reset"] => Ok(Command::Reset),
         ["log", "level", ..] => {
@@ -95,7 +101,7 @@ fn describe(shown: &Shown) -> String {
 }
 
 /// Runs one console line; the answer to print.
-fn run(line: &str, defaults: &Shown) -> String {
+fn run(line: &str, defaults: &Shown, state: &AppState) -> String {
     let command = match parse(line) {
         Ok(command) => command,
         Err(err) => return err,
@@ -105,6 +111,7 @@ fn run(line: &str, defaults: &Shown) -> String {
     };
     match command {
         Command::Help => return HELP.into(),
+        Command::Health => return crate::health::describe(&crate::health::report(state)),
         Command::Show => return describe(&shown),
         Command::Topics(topics, on) => {
             for topic in topics {
@@ -124,9 +131,10 @@ fn run(line: &str, defaults: &Shown) -> String {
     }
 }
 
-/// Reads commands from stdin until it closes. `log` is the config's log section, which
-/// `log reset` goes back to.
-pub fn start(log: &LogConfig) {
+/// Reads commands from stdin until it closes. The config's log section is what `log reset`
+/// goes back to.
+pub fn start(state: Arc<AppState>) {
+    let log = &state.config.log;
     let defaults = Shown {
         level: log.level.clone(),
         topics: log.topics.iter().copied().collect(),
@@ -136,7 +144,7 @@ pub fn start(log: &LogConfig) {
         .spawn(move || {
             for line in std::io::stdin().lock().lines() {
                 let Ok(line) = line else { break };
-                let answer = run(&line, &defaults);
+                let answer = run(&line, &defaults, &state);
                 if !answer.is_empty() {
                     println!("{answer}");
                 }
@@ -154,6 +162,7 @@ mod tests {
     #[test]
     fn commands() {
         assert_eq!(parse("help"), Ok(Command::Help));
+        assert_eq!(parse(" health "), Ok(Command::Health));
         assert_eq!(parse("  log "), Ok(Command::Show));
         assert_eq!(parse("log reset"), Ok(Command::Reset));
         assert_eq!(

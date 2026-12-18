@@ -10,6 +10,7 @@ pub mod console;
 pub mod db;
 pub mod files;
 pub mod gateway;
+pub mod health;
 pub mod invites;
 pub mod logging;
 pub mod maintenance;

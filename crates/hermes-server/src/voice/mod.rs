@@ -24,6 +24,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
+use hermes_proto::api::VoiceHealth;
 use hermes_proto::gateway::{ServerEvent, VoiceStateUpdate};
 use hermes_proto::id::Id;
 use hermes_proto::models::VoiceState;
@@ -33,6 +34,7 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 
 use crate::gateway::bus::Audience;
+use crate::health::{self, LockStats, TimedGuard};
 use crate::logging;
 use crate::ratelimit::KeyedLimiter;
 use crate::state::{AppState, Cache};
@@ -171,6 +173,8 @@ pub struct Voice {
     enabled: bool,
     info: OnceLock<EndpointInfo>,
     registry: Mutex<Registry>,
+    /// How long [`Voice::registry`] waits for and holds its lock (`GET /admin/health`).
+    registry_times: LockStats,
     tokens: Mutex<HashMap<String, Ticket>>,
     next_conn: AtomicU64,
     token_lifetime: Duration,
@@ -191,6 +195,7 @@ impl Voice {
             enabled,
             info: OnceLock::new(),
             registry: Mutex::default(),
+            registry_times: LockStats::default(),
             tokens: Mutex::default(),
             next_conn: AtomicU64::new(1),
             token_lifetime: Duration::from_secs(voice::TOKEN_LIFETIME_SECS),
@@ -224,8 +229,10 @@ impl Voice {
             .take()
     }
 
-    fn registry(&self) -> MutexGuard<'_, Registry> {
-        self.registry.lock().unwrap_or_else(|e| e.into_inner())
+    /// The registry, timed: it is taken for every audio packet and video frame, so its wait
+    /// and hold times show whether one lock for all rooms still keeps up (#103).
+    fn registry(&self) -> TimedGuard<'_, Registry> {
+        health::lock(&self.registry, &self.registry_times)
     }
 
     fn tokens(&self) -> MutexGuard<'_, HashMap<String, Ticket>> {
@@ -282,6 +289,27 @@ impl Voice {
                 .filter(|m| m.state.user_id != except)
                 .count()
         })
+    }
+
+    /// Connections, rooms, people and shares now, and the registry lock's times so far.
+    pub fn health(&self) -> VoiceHealth {
+        let (connections, rooms, members, shares) = {
+            let reg = self.registry();
+            let members = reg.rooms.values().flat_map(|r| r.members.values());
+            (
+                reg.conns.len(),
+                reg.rooms.len(),
+                members.clone().count(),
+                members.filter(|m| m.share.is_some()).count(),
+            )
+        };
+        VoiceHealth {
+            connections: connections as u32,
+            rooms: rooms as u32,
+            members: members as u32,
+            shares: shares as u32,
+            lock: self.registry_times.times(),
+        }
     }
 
     /// The user of an authenticated connection.

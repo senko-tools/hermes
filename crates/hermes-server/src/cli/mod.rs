@@ -230,8 +230,9 @@ async fn serve(config: Config) -> ExitCode {
     } else {
         tracing::info!("voice is disabled (voice.enabled = false)");
     }
-    crate::console::start(&state.config.log);
-    match server::run(Arc::new(state), tcp, tls, quic, server::shutdown_signal()).await {
+    let state = Arc::new(state);
+    crate::console::start(state.clone());
+    match server::run(state, tcp, tls, quic, server::shutdown_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!("server error: {err}");

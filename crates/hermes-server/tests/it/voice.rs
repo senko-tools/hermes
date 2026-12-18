@@ -41,6 +41,70 @@ async fn joining_voice_in_a_server_updates_last_online() {
     assert!(seen().await.is_i64(), "a server's voice channel does");
 }
 
+/// `GET /admin/health` (#103): instance admins only, and the numbers match what runs.
+#[tokio::test]
+async fn admins_see_the_server_health() {
+    let server = start("voice-health", RegistrationMode::Open).await;
+    let (owner, _, space_id) = server.owner().await;
+    let (alice, _) = server.member(&owner, &space_id, "alice").await;
+    let general = server.channel_id(&space_id, "General");
+    server
+        .get("/admin/health", Some(&alice))
+        .await
+        .err(403, "MISSING_PERMISSION");
+    server
+        .get("/admin/health", None)
+        .await
+        .err(401, "UNAUTHORIZED");
+
+    let (_ws, _) = server.identify(&owner).await;
+    let (_alice_ws, _) = server.identify(&alice).await;
+    let (_o, _) = server.voice_join(&owner, &general).await;
+    let (a, _) = server.voice_join(&alice, &general).await;
+    a.send_audio(1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let health = server.get("/admin/health", Some(&owner)).await.ok();
+    let gateway = &health["gateway"];
+    assert_eq!(gateway["sessions"], 2, "{health}");
+    assert_eq!(gateway["connections"], 2, "{health}");
+    assert_eq!(gateway["queue_capacity"], 1024, "{health}");
+    assert!(
+        gateway["ready_bytes_last"].as_u64().unwrap() > 100,
+        "{health}"
+    );
+    assert!(
+        gateway["ready_bytes_max"].as_u64() >= gateway["ready_bytes_last"].as_u64(),
+        "{health}"
+    );
+    let voice = &health["voice"];
+    assert_eq!(voice["connections"], 2, "{health}");
+    assert_eq!(voice["rooms"], 1, "{health}");
+    assert_eq!(voice["members"], 2, "{health}");
+    assert_eq!(voice["shares"], 0, "{health}");
+    let lock = &voice["lock"];
+    assert!(lock["samples"].as_u64().unwrap() >= 4, "{health}");
+    assert!(lock["hold_max_ns"].as_u64().unwrap() > 0, "{health}");
+    assert!(
+        lock["wait_p50_ns"].as_u64() <= lock["wait_max_ns"].as_u64(),
+        "{health}"
+    );
+    assert!(
+        lock["hold_max_ns"].as_u64().unwrap() < 5_000_000_000,
+        "{health}"
+    );
+    assert!(
+        health["storage"]["database_bytes"].as_u64().unwrap() > 0,
+        "{health}"
+    );
+    assert_eq!(
+        health["storage"]["attachment_bytes"].as_u64(),
+        Some(server.state.files.used()),
+        "{health}"
+    );
+    assert!(health["uptime_secs"].as_u64().unwrap() < 600, "{health}");
+}
+
 #[tokio::test]
 async fn join_checks_permissions_and_returns_the_endpoint() {
     let server = start("voice-join", RegistrationMode::Open).await;

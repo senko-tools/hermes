@@ -11,9 +11,11 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use hermes_proto::api::GatewayHealth;
 use hermes_proto::gateway::{CloseCode, HEARTBEAT_INTERVAL_MS, ServerEvent};
 use hermes_proto::id::Id;
 use hermes_proto::permissions::Permissions;
@@ -111,6 +113,9 @@ pub struct Gateway {
     sessions: Mutex<Sessions>,
     /// Set once on shutdown; every connection then closes with 4100.
     shutdown: watch::Sender<bool>,
+    /// Size of the last `ready` sent, and the largest since start (`GET /admin/health`).
+    ready_bytes_last: AtomicU64,
+    ready_bytes_max: AtomicU64,
 }
 
 /// The sessions by ID and by user; the two always hold the same sessions.
@@ -261,7 +266,37 @@ impl Gateway {
             timings,
             sessions: Mutex::default(),
             shutdown: watch::Sender::new(false),
+            ready_bytes_last: AtomicU64::new(0),
+            ready_bytes_max: AtomicU64::new(0),
         }
+    }
+
+    /// A `ready` of `bytes` was sent.
+    pub fn ready_sent(&self, bytes: usize) {
+        let bytes = bytes as u64;
+        self.ready_bytes_last.store(bytes, Ordering::Relaxed);
+        self.ready_bytes_max.fetch_max(bytes, Ordering::Relaxed);
+    }
+
+    /// Sessions, connections and their queues now; `ready` sizes so far.
+    pub fn health(&self) -> GatewayHealth {
+        let sessions: Vec<Arc<Session>> = lock(&self.sessions).by_id.values().cloned().collect();
+        let mut health = GatewayHealth {
+            sessions: sessions.len() as u32,
+            queue_capacity: self.timings.queue_capacity as u32,
+            ready_bytes_last: self.ready_bytes_last.load(Ordering::Relaxed),
+            ready_bytes_max: self.ready_bytes_max.load(Ordering::Relaxed),
+            ..GatewayHealth::default()
+        };
+        for session in sessions {
+            if let Some(conn) = &lock(&session.inner).conn {
+                let queued = conn.frames.max_capacity() - conn.frames.capacity();
+                health.connections += 1;
+                health.queue_total += queued as u64;
+                health.queue_max = health.queue_max.max(queued as u32);
+            }
+        }
+        health
     }
 
     /// Closes every connection, now and later ones, with 4100 ("server restarting").

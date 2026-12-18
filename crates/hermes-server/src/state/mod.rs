@@ -64,6 +64,8 @@ pub struct AppState {
     /// Fingerprint of the self-signed HTTPS certificate, for invite links. Set by the caller of
     /// [`load`](Self::load) once TLS is set up.
     pub fingerprint: Option<Fingerprint>,
+    /// When the state was loaded: the server's uptime starts here.
+    pub started: std::time::Instant,
 }
 
 impl AppState {
@@ -103,6 +105,7 @@ impl AppState {
             voice,
             key_links: Default::default(),
             fingerprint: None,
+            started: std::time::Instant::now(),
         })
     }
 

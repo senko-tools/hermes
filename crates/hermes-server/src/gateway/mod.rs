@@ -336,7 +336,11 @@ impl Connection {
             identify.client.name,
             identify.client.version
         );
-        self.send_control(ServerEvent::Ready(Box::new(ready))).await
+        let json =
+            serde_json::to_string(&ServerMessage::control(ServerEvent::Ready(Box::new(ready))))
+                .expect("server messages always serialize");
+        self.state.gateway.ready_sent(json.len());
+        self.send_text(&json).await
     }
 
     async fn resume(&mut self, resume: Resume) -> Result<(), End> {
