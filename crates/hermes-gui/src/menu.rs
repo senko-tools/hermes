@@ -407,6 +407,10 @@ impl Shell {
                 _ => false,
             },
             developer: self.config.general.developer_mode,
+            rail_ends: match target {
+                Target::Space(inst, space) => self.rail_ends(inst, *space),
+                _ => None,
+            },
         };
         let entries = {
             let store = self.core.store();

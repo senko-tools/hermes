@@ -317,6 +317,15 @@ impl Shell {
     }
 
     /// Moves a server one place up or down the rail. The order is this device's own.
+    /// Whether a server is first and whether it is last on the rail (its menu's Move entries).
+    pub(crate) fn rail_ends(&self, inst: &InstanceId, space: Id) -> Option<(bool, bool)> {
+        let spaces = self.rail_spaces();
+        spaces
+            .iter()
+            .position(|s| s.id == space && s.accounts.contains(inst))
+            .map(|at| (at == 0, at + 1 == spaces.len()))
+    }
+
     pub fn move_server(&mut self, inst: &InstanceId, space: Id, up: bool, cx: &mut Context<Self>) {
         let spaces = self.rail_spaces();
         let Some(moved) = spaces
@@ -475,7 +484,8 @@ impl Shell {
                         theme::text()
                     })
                     .when(picture.is_none(), |d| d.child(initials(&name)))
-                    .tooltip(crate::ui::tip(tip))
+                    // Tooltips draw over everything: not while a menu is open over it.
+                    .when(self.menu.is_none(), |d| d.tooltip(crate::ui::tip(tip)))
                     .on_hover(self.track_hover(format!("rail-{inst_key}-{id}"), cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_pages(cx);

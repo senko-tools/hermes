@@ -558,6 +558,9 @@ pub struct Extra {
     pub saved: bool,
     /// Developer mode: menus offer copying IDs.
     pub developer: bool,
+    /// A server's place in the rail: whether it is first and whether it is last, so
+    /// "Move up" and "Move down" only show where they do something. `None`: offer both.
+    pub rail_ends: Option<(bool, bool)>,
 }
 
 /// The space `target` is in, if any.
@@ -622,8 +625,16 @@ pub fn entries_with(
             push(&mut out, [Action::RemoveInstance]);
         }
         Target::Space(_, space) => {
-            push(&mut out, [Action::MoveServerUp, Action::MoveServerDown]);
-            out.push(None);
+            let (first, last) = extra.rail_ends.unwrap_or((false, false));
+            if !first {
+                push(&mut out, [Action::MoveServerUp]);
+            }
+            if !last {
+                push(&mut out, [Action::MoveServerDown]);
+            }
+            if !(first && last) {
+                out.push(None);
+            }
             let Some(s) = s else { return out };
             let can = |p| view::can_in_space(s, *space, p);
             push(&mut out, [Action::MarkSpaceRead, Action::SearchSpace]);
@@ -1579,5 +1590,36 @@ mod tests {
         // Home with several accounts: the shared status and the way to the accounts.
         let all = actions(&entries(&Target::AllMe, &ConnStatus::Connected, None));
         assert_eq!(all[4..], [Action::ManageAccounts, Action::AddAccount]);
+    }
+
+    #[test]
+    fn move_entries_only_where_they_move_something() {
+        let mut s = InstanceStore::default();
+        s.apply_ready(crate::store::tests::ready());
+        let space = Target::Space("h".into(), Id(1));
+        let with = |rail_ends| {
+            let extra = Extra {
+                rail_ends,
+                ..Extra::default()
+            };
+            actions(&entries_with(
+                &space,
+                &ConnStatus::Connected,
+                Some(&s),
+                extra,
+            ))
+        };
+        let moves = |list: &[Action]| {
+            (
+                list.contains(&Action::MoveServerUp),
+                list.contains(&Action::MoveServerDown),
+            )
+        };
+        assert_eq!(moves(&with(None)), (true, true), "unknown place: both");
+        assert_eq!(moves(&with(Some((true, false)))), (false, true), "first");
+        assert_eq!(moves(&with(Some((false, true)))), (true, false), "last");
+        assert_eq!(moves(&with(Some((false, false)))), (true, true), "between");
+        let alone = with(Some((true, true)));
+        assert_eq!(moves(&alone), (false, false), "the only one");
     }
 }

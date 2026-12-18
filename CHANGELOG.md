@@ -80,6 +80,9 @@ How to write it:
 
 ### Fixed
 - Switching between channels no longer makes the message box fade out and back in; only the messages change
+- A voice channel's page no longer has a chat button that opened an empty chat which never loaded
+- A server's tooltip no longer covers its right-click menu, and the menu only offers Move up or Move down where the server can move
+- "View server as" says so when the server has no roles besides @everyone
 - Text and buttons in the built-in themes meet the WCAG AA contrast guideline: darker red buttons in Dark, a deeper gold accent, green and amber in Light, a lighter error red in Neko
 - Members who may not start a channel key no longer get an error while answering another device's key request
 - Copying selected messages with Markdown off copies the text as shown, not formatted

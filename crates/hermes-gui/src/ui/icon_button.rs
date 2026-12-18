@@ -110,5 +110,6 @@ pub fn tip_button(
     tip: &'static str,
     cx: &Context<Shell>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    icon_button(shell, id, glyph, cx).tooltip(crate::ui::tip(tip))
+    // Tooltips draw over everything: not while a menu is open.
+    icon_button(shell, id, glyph, cx).when(shell.menu.is_none(), |d| d.tooltip(crate::ui::tip(tip)))
 }

@@ -70,17 +70,6 @@ impl Shell {
         if let Some(button) = self.voice_header_button(cx) {
             controls.push(button);
         }
-        if let Page::Voice(inst, channel) = &self.page {
-            // A voice channel's own chat.
-            let (inst, channel) = (inst.clone(), *channel);
-            controls.push(
-                crate::ui::tip_button(self, "header-chat", assets::CHAT, "Open the chat", cx)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_chat(inst.clone(), channel, window, cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
         if let Some((inst, channel)) = self.open_channel() {
             if self.core.channel_is_private(&inst, channel) {
                 let keys_inst = inst.clone();

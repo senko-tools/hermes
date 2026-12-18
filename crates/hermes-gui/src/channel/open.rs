@@ -124,6 +124,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Voice channels hold no messages (#85): a chat for one would wait for history forever.
+        let holds_messages = self
+            .core
+            .store()
+            .instance(&inst)
+            .and_then(|s| s.channel(channel).map(|c| c.kind.has_messages()))
+            .unwrap_or(true);
+        if !holds_messages {
+            return;
+        }
         let key = (inst.clone(), channel);
         if let Some(left) = self.open_channel().filter(|open| *open != key) {
             self.remember_draft(&left, cx);

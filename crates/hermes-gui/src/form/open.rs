@@ -606,10 +606,13 @@ impl Shell {
             "View server as",
             "View",
         )
-        .text(
-            "See the server as someone with these roles (and @everyone) sees it. Only this \
-             window changes, and nothing can be changed until you stop.",
-        );
+        .text(if roles.is_empty() {
+            "See the server as someone with only @everyone sees it: it has no other roles yet. \
+             Only this window changes, and nothing can be changed until you stop."
+        } else {
+            "See the server as someone with the roles ticked below (and @everyone) sees it. \
+             Only this window changes, and nothing can be changed until you stop."
+        });
         let mut fields = Self::fields(form, window, cx);
         for (_, name) in &roles {
             fields = fields.check(name, "", false);
