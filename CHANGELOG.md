@@ -11,6 +11,9 @@ How to write it:
 - Before a release, rename `## Unreleased` to `## <version>` (e.g. `## 1.4.2`). The release
   workflow stops if that section is missing.
 
+### Security
+- Updated serde_json (a crafted message could overflow the server's stack), zstd, url and curve25519-dalek for published advisories; CI now checks advisories and licences with cargo-deny
+
 ## Unreleased
 
 ### New
