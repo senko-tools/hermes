@@ -61,6 +61,9 @@ pub struct Share {
     pub image: Arc<RenderImage>,
 }
 
+/// How often the watched shares' numbers are taken for the stats overlay.
+const LIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// What the decoder did with one sharer's frames since the last log line.
 #[derive(Default)]
 struct DecodeStats {
@@ -94,6 +97,100 @@ impl DecodeStats {
             self.slowest_decode_us as f64 / 1000.0,
             per(self.convert_us, self.pictures),
         );
+    }
+}
+
+/// A watched share's numbers over the last second, for the stats overlay.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WatchLive {
+    pub decoder: String,
+    pub size: (u32, u32),
+    pub frames_per_sec: f64,
+    pub shown_per_sec: f64,
+    pub kbit_per_sec: f64,
+    /// Delay a frame picked up on the way, over the fastest frame seen (the sharer's clock is
+    /// not known here, so this is the extra on top of the best case): typical and worst.
+    pub delay_ms: (u32, u32),
+    pub decode_ms: f64,
+    /// Decoded but never shown, because a newer one was already there.
+    pub unshown: u32,
+    pub errors: u32,
+    /// Keyframes asked for (after a lost or broken frame).
+    pub keyframe_asks: u32,
+}
+
+/// Each watched share's last second, and when it was taken.
+type WatchLives = HashMap<(InstanceId, Id), (std::time::Instant, WatchLive)>;
+static WATCH_LIVE: Mutex<Option<WatchLives>> = Mutex::new(None);
+
+/// A watched share's numbers (`None` when no frame came for a few seconds).
+pub fn watch_live(key: &(InstanceId, Id)) -> Option<WatchLive> {
+    let live = WATCH_LIVE.lock().ok()?;
+    live.as_ref()?
+        .get(key)
+        .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(3))
+        .map(|(_, live)| live.clone())
+}
+
+/// One watched share's second, as it fills.
+#[derive(Default)]
+struct LiveWindow {
+    frames: u32,
+    shown: u32,
+    unshown: u32,
+    errors: u32,
+    bytes: u64,
+    decode_us: u64,
+    delays_ms: Vec<u32>,
+    keyframe_asks: u32,
+    size: (u32, u32),
+    /// Arrival minus the sharer's timestamp, at its smallest so far (the best case), and the
+    /// last timestamp (one going back means the share started again).
+    base: Option<(i64, u32)>,
+}
+
+impl LiveWindow {
+    /// Notes a frame's arrival; `epoch` is any fixed point of this clock.
+    fn arrived(&mut self, epoch: std::time::Instant, frame: &RemoteFrame) {
+        self.frames += 1;
+        self.bytes += frame.data.len() as u64;
+        let arrived = i64::try_from(frame.received.saturating_duration_since(epoch).as_millis())
+            .unwrap_or(i64::MAX);
+        let offset = arrived - i64::from(frame.header.timestamp);
+        let base = match self.base {
+            Some((base, last)) if frame.header.timestamp >= last => base.min(offset),
+            _ => offset,
+        };
+        self.base = Some((base, frame.header.timestamp));
+        self.delays_ms
+            .push(u32::try_from(offset - base).unwrap_or(u32::MAX));
+    }
+
+    /// The second's numbers; the window starts over (keeping the best case).
+    fn take(&mut self, secs: f64, decoder: String) -> WatchLive {
+        let mut delays = std::mem::take(&mut self.delays_ms);
+        delays.sort_unstable();
+        let live = WatchLive {
+            decoder,
+            size: self.size,
+            frames_per_sec: f64::from(self.frames) / secs,
+            shown_per_sec: f64::from(self.shown) / secs,
+            kbit_per_sec: self.bytes as f64 * 8.0 / 1000.0 / secs,
+            delay_ms: (
+                delays.get(delays.len() / 2).copied().unwrap_or(0),
+                delays.last().copied().unwrap_or(0),
+            ),
+            decode_ms: self.decode_us as f64 / 1000.0 / f64::from(self.frames.max(1)),
+            unshown: self.unshown,
+            errors: self.errors,
+            keyframe_asks: self.keyframe_asks,
+        };
+        *self = LiveWindow {
+            base: self.base,
+            size: self.size,
+            ..LiveWindow::default()
+        };
+        live
     }
 }
 
@@ -616,9 +713,31 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
         }
     };
     let mut stats_since = std::time::Instant::now();
+    let epoch = std::time::Instant::now();
+    let mut live: HashMap<(InstanceId, Id), LiveWindow> = HashMap::new();
+    let mut live_since = std::time::Instant::now();
     while let Some(frame) = frames.blocking_recv() {
         if latest.closed.load(Ordering::Relaxed) {
             return;
+        }
+        if live_since.elapsed() >= LIVE_EVERY {
+            let secs = live_since.elapsed().as_secs_f64();
+            let now = std::time::Instant::now();
+            let taken: HashMap<_, _> = live
+                .iter_mut()
+                .map(|(key, w)| {
+                    let decoder = decoders
+                        .get(key)
+                        .map(|(d, _)| d.kind().to_string())
+                        .unwrap_or_default();
+                    (key.clone(), (now, w.take(secs, decoder)))
+                })
+                .collect();
+            if let Ok(mut slot) = WATCH_LIVE.lock() {
+                *slot = Some(taken);
+            }
+            live.retain(|key, _| decoders.contains_key(key));
+            live_since = now;
         }
         if stats_since.elapsed() >= STATS_EVERY {
             let secs = stats_since.elapsed().as_secs_f64();
@@ -633,9 +752,12 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
         s.frames += 1;
         s.waited_us += micros(begin.duration_since(frame.received));
         let key = (frame.inst.clone(), frame.user);
+        let window = live.entry(key.clone()).or_default();
+        window.arrived(epoch, &frame);
         if !decoders.contains_key(&key) {
             // A fresh decoder can only start at a keyframe.
             if !frame.header.keyframe {
+                window.keyframe_asks += 1;
                 want_keyframe(frame.user);
                 continue;
             }
@@ -663,16 +785,21 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
         let s = stats.entry(frame.user).or_default();
         s.decode_us += took;
         s.slowest_decode_us = s.slowest_decode_us.max(took);
+        let window = live.entry(key.clone()).or_default();
+        window.decode_us += took;
         match decoded {
             // Every frame is decoded, for the frames after it, but colours are worked out only
             // for the newest: falling behind then costs pictures, never frames. One frame
             // waiting is normal (frames arrive in bursts) and is not falling behind.
-            Ok(Some(_)) if frames.len() >= 2 => {
+            Ok(Some(picture)) if frames.len() >= 2 => {
                 s.pictures += 1;
                 s.unshown += 1;
+                window.unshown += 1;
+                window.size = (picture.width, picture.height);
             }
             Ok(Some(picture)) => {
                 s.pictures += 1;
+                window.size = (picture.width, picture.height);
                 let convert = std::time::Instant::now();
                 let shown = (
                     latest.show_width.load(Ordering::Relaxed),
@@ -681,14 +808,19 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
                 let skip = skip_for((picture.width, picture.height), shown);
                 if let Some(image) = to_image(&picture, skip) {
                     s.convert_us += micros(convert.elapsed());
-                    if !latest.put(key, image) {
+                    if latest.put(key, image) {
+                        window.shown += 1;
+                    } else {
                         s.unshown += 1;
+                        window.unshown += 1;
                     }
                 }
             }
             Ok(None) => {}
             Err(err) => {
                 s.errors += 1;
+                window.errors += 1;
+                window.keyframe_asks += 1;
                 tracing::debug!("screen share of {}: {err}", frame.user);
                 decoders.remove(&key);
                 want_keyframe(frame.user);

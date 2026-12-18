@@ -31,6 +31,7 @@ mod network;
 mod panel;
 mod room;
 mod share;
+pub(crate) mod share_stats;
 mod volume_menu;
 pub use buttons::*;
 pub use network::*;

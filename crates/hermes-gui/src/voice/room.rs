@@ -270,6 +270,24 @@ impl Shell {
             )
     }
 
+    /// Shows or hides the numbers on screen share tiles (all of them, and the pop-out's).
+    fn share_stats_button(&self, user: Id, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = !self.config.voice.share_stats;
+        let tip = if on { "Show stats" } else { "Hide stats" };
+        crate::ui::tip_button(
+            self,
+            SharedString::from(format!("share-stats-{user}")),
+            assets::INFO,
+            tip,
+            cx,
+        )
+        .bg(theme::scrim())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.set_config(|c| c.voice.share_stats = on, cx);
+        }))
+    }
+
     pub(super) fn render_tile(
         &self,
         inst: &InstanceId,
@@ -354,10 +372,15 @@ impl Shell {
                         )
                         .into_any_element()
                 };
+                let stats = (self.config.voice.share_stats && !popped_out)
+                    .then(|| crate::screen::watch_live(&share_key))
+                    .flatten()
+                    .map(|live| share_stats::stats_box(share_stats::watch_lines(&live)));
                 div()
                     .relative()
                     .size_full()
                     .child(screen)
+                    .children(stats)
                     .child(
                         div()
                             .absolute()
@@ -387,6 +410,7 @@ impl Shell {
                             .right(px(8.))
                             .flex()
                             .gap(px(4.))
+                            .child(self.share_stats_button(p.user, cx))
                             .child({
                                 let key = share_key.clone();
                                 let title = format!("{}'s screen", p.name);
@@ -499,6 +523,22 @@ impl Shell {
                         }
                     }))
                     .children((sharing && own).then(|| self.render_preference_picker(cx)))
+                    .when(sharing && own, |d| {
+                        d.relative()
+                            .when(self.config.voice.share_stats, |d| {
+                                d.child(share_stats::stats_box(share_stats::send_lines(
+                                    crate::screen::capture::send_live().as_ref(),
+                                    self.core.share_send_stats().as_ref(),
+                                )))
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(8.))
+                                    .right(px(8.))
+                                    .child(self.share_stats_button(p.user, cx)),
+                            )
+                    })
                     .into_any_element()
             }
         };

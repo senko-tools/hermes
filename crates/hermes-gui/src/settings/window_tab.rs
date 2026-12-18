@@ -224,6 +224,22 @@ impl Shell {
                     },
                 ),
                 setting_fit(
+                    "Share stats",
+                    "Screen share tiles show their frame rate, delay, bitrate and encoder, to see \
+                     why a share lags. The button on a share and S in its own window do the same.",
+                    {
+                        let on = !v.share_stats;
+                        crate::ui::switch(
+                            self,
+                            "share-stats",
+                            v.share_stats,
+                            true,
+                            move |this, _, cx| this.set_config(|c| c.voice.share_stats = on, cx),
+                            cx,
+                        )
+                    },
+                ),
+                setting_fit(
                     "When it cannot keep up",
                     "What your share keeps when it falls behind.",
                     preference,

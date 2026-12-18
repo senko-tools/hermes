@@ -37,12 +37,13 @@ impl Render for PopOut {
             window.remove_window();
             return div().into_any_element();
         };
-        let (picture, latest, gone) = {
+        let (picture, latest, gone, stats_on) = {
             let shell = shell.read(cx);
             (
                 shell.screens.get(&self.key).map(|s| s.image.clone()),
                 shell.screen_latest.clone(),
                 shell.popped_out.as_ref().map(|(k, _)| *k == self.key),
+                shell.config.voice.share_stats,
             )
         };
         let gone = match gone {
@@ -86,9 +87,19 @@ impl Render for PopOut {
             .justify_center()
             .bg(gpui_kit::rgb(0))
             .text_color(theme::text_secondary())
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, _| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "f11" => Self::toggle_fullscreen(window),
+                    // The stats overlay, as the tile's button does.
+                    "s" if !event.keystroke.modifiers.modified() => {
+                        if let Some(shell) = this.shell.upgrade() {
+                            shell.update(cx, |shell, cx| {
+                                let on = !shell.config.voice.share_stats;
+                                shell.set_config(|c| c.voice.share_stats = on, cx);
+                            });
+                        }
+                        cx.notify();
+                    }
                     "escape" if window.is_fullscreen() => Self::toggle_fullscreen(window),
                     "escape" => window.remove_window(),
                     _ => {}
@@ -106,6 +117,17 @@ impl Render for PopOut {
                     .into_any_element(),
                 None => "Waiting for a picture…".into_any_element(),
             })
+            .relative()
+            .children(
+                stats_on
+                    .then(|| crate::screen::watch_live(&self.key))
+                    .flatten()
+                    .map(|live| {
+                        crate::voice::share_stats::stats_box(
+                            crate::voice::share_stats::watch_lines(&live),
+                        )
+                    }),
+            )
             .into_any_element();
         if window.is_fullscreen() {
             return content;

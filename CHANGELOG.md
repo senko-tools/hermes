@@ -7,6 +7,7 @@ How to write it:
 - Add lines under `## Unreleased` as things are made. Say what people will notice, not how it was
   done, and leave out anything that was added and taken back before the release.
 - Use `### New`, `### Changed` and `### Fixed` headings, `-` lists, and indent by two spaces to
+- Screen share stats: a button on a share (or S in its own window, or Settings) shows its frame rate, delay, bitrate, encoder and how the connection keeps up, on both the sharer's and the watcher's side
   nest a list. Keep each item on one line, however long; the app wraps it.
 - Before a release, rename `## Unreleased` to `## <version>` (e.g. `## 1.4.2`). The release
   workflow stops if that section is missing.

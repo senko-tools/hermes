@@ -277,9 +277,50 @@ struct Tuning {
 #[cfg(any(windows, target_os = "linux"))]
 const KEYFRAME_EVERY: Duration = Duration::from_secs(5);
 
+/// How often the share's numbers are taken (for the stats overlay); they are logged every
+/// [`LOG_EVERY`].
+#[cfg(any(windows, target_os = "linux"))]
+const STATS_EVERY: Duration = Duration::from_secs(1);
 /// How often the share's numbers are logged.
 #[cfg(any(windows, target_os = "linux"))]
-const STATS_EVERY: Duration = Duration::from_secs(10);
+const LOG_EVERY: Duration = Duration::from_secs(10);
+
+/// My running share's numbers over the last second, for the stats overlay.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SendLive {
+    /// Capture source and encoder, e.g. "GPU, NVIDIA H.264 Encoder MFT".
+    pub what: String,
+    pub size: (u32, u32),
+    pub target_fps: u32,
+    pub captured_fps: f64,
+    pub sent_fps: f64,
+    pub encode_ms: f64,
+    pub kbit_per_sec: f64,
+    pub keyframes: u32,
+    /// Captured while the encoder was still busy.
+    pub dropped: u32,
+    /// Encoded, but the connection's queue was full.
+    pub refused: u32,
+}
+
+/// The last second's numbers and when they were taken.
+static SEND_LIVE: std::sync::Mutex<Option<(std::time::Instant, SendLive)>> =
+    std::sync::Mutex::new(None);
+
+/// My share's numbers, while it runs (`None` when none came for a few seconds).
+pub fn send_live() -> Option<SendLive> {
+    let live = SEND_LIVE.lock().ok()?;
+    live.as_ref()
+        .filter(|(at, _)| at.elapsed() < Duration::from_secs(3))
+        .map(|(_, live)| live.clone())
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn publish_send_live(live: SendLive) {
+    if let Ok(mut slot) = SEND_LIVE.lock() {
+        *slot = Some((std::time::Instant::now(), live));
+    }
+}
 
 /// After the connection refused a frame, the watchers wait for a keyframe; one is made at most
 /// this often, so a congested connection does not get a keyframe (the largest frames) after

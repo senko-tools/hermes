@@ -736,6 +736,27 @@ pub(super) fn encode_loop(
     }
 }
 
+/// Sums of the seconds since the last log line.
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Default)]
+struct LogSums {
+    since: Option<Instant>,
+    secs: f64,
+    captured: u32,
+    dropped: u32,
+    capture_us: u64,
+    sent: u32,
+    encode_us: u64,
+    bytes: u64,
+    keyframes: u32,
+    refused: u32,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+static LOG_SUMS: std::sync::Mutex<Option<LogSums>> = std::sync::Mutex::new(None);
+
+/// Takes the last [`STATS_EVERY`] of numbers: they go to the stats overlay at once and into the
+/// log every [`LOG_EVERY`].
 #[cfg(any(windows, target_os = "linux"))]
 pub(super) fn log_stats(stats: &Stats, over: Duration, (w, h): (u32, u32), fps: u32, what: &str) {
     let captured = stats.captured.swap(0, Ordering::Relaxed);
@@ -746,18 +767,51 @@ pub(super) fn log_stats(stats: &Stats, over: Duration, (w, h): (u32, u32), fps: 
     let bytes = stats.bytes.swap(0, Ordering::Relaxed);
     let keyframes = stats.keyframes.swap(0, Ordering::Relaxed);
     let refused = stats.refused.swap(0, Ordering::Relaxed);
-    let secs = over.as_secs_f64();
+    let secs = over.as_secs_f64().max(0.001);
     let per = |us: u64, n: u32| us as f64 / 1000.0 / f64::from(n.max(1));
+    publish_send_live(SendLive {
+        what: what.to_owned(),
+        size: (w, h),
+        target_fps: fps,
+        captured_fps: f64::from(captured) / secs,
+        sent_fps: f64::from(sent) / secs,
+        encode_ms: per(encode_us, sent),
+        kbit_per_sec: bytes as f64 * 8.0 / 1000.0 / secs,
+        keyframes,
+        dropped,
+        refused,
+    });
+    let Ok(mut sums) = LOG_SUMS.lock() else {
+        return;
+    };
+    let sums = sums.get_or_insert_with(LogSums::default);
+    let since = *sums.since.get_or_insert_with(Instant::now);
+    sums.secs += secs;
+    sums.captured += captured;
+    sums.dropped += dropped;
+    sums.capture_us += capture_us;
+    sums.sent += sent;
+    sums.encode_us += encode_us;
+    sums.bytes += bytes;
+    sums.keyframes += keyframes;
+    sums.refused += refused;
+    if since.elapsed() < LOG_EVERY {
+        return;
+    }
+    let s = std::mem::take(sums);
     tracing::info!(
         "screen share ({}, {w}x{h}, target {} fps): captured {:.1} fps ({:.1} ms each), sent \
-         {:.1} fps ({:.1} ms to encode, {keyframes} keyframes), {dropped} dropped by a busy \
-         encoder, {refused} refused by a full connection queue, {:.0} kbit/s",
+         {:.1} fps ({:.1} ms to encode, {} keyframes), {} dropped by a busy \
+         encoder, {} refused by a full connection queue, {:.0} kbit/s",
         what,
         fps,
-        f64::from(captured) / secs,
-        per(capture_us, captured),
-        f64::from(sent) / secs,
-        per(encode_us, sent),
-        bytes as f64 * 8.0 / 1000.0 / secs,
+        f64::from(s.captured) / s.secs,
+        per(s.capture_us, s.captured),
+        f64::from(s.sent) / s.secs,
+        per(s.encode_us, s.sent),
+        s.keyframes,
+        s.dropped,
+        s.refused,
+        s.bytes as f64 * 8.0 / 1000.0 / s.secs,
     );
 }
