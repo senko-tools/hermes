@@ -11,6 +11,9 @@
 mod linux;
 #[cfg(target_os = "linux")]
 pub mod portal;
+// Wired into the capture loops next (#104 step 8).
+#[cfg_attr(not(test), allow(dead_code))]
+mod estimate;
 mod run;
 mod sources;
 
