@@ -527,6 +527,17 @@ pub struct ShareSendStats {
     pub sent_packets: u64,
 }
 
+impl ShareSendStats {
+    /// My frames wait longer than the link needs for them: encoding another one now would
+    /// only queue behind them and add lag. Skipping it keeps the picture decodable (no frame
+    /// goes missing, the next one simply refers to the last one sent), unlike dropping an
+    /// encoded frame, which costs a keyframe. Allows a round trip plus two frames (at least
+    /// 50 ms), so a burst like a keyframe does not stop the share.
+    pub fn behind(&self, frame_interval: Duration) -> bool {
+        self.oldest_in_flight > self.rtt + (frame_interval * 2).max(Duration::from_millis(50))
+    }
+}
+
 /// Over how long acknowledged frames are averaged.
 const ACK_WINDOW: Duration = Duration::from_secs(1);
 /// Frames tracked at most; one that is never resolved (should not happen) cannot grow this.
@@ -610,6 +621,24 @@ impl SendTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_share_is_behind_once_frames_wait_longer_than_the_link_needs() {
+        let frame = Duration::from_millis(16);
+        let stats = |oldest: u64, rtt: u64| ShareSendStats {
+            oldest_in_flight: Duration::from_millis(oldest),
+            rtt: Duration::from_millis(rtt),
+            ..ShareSendStats::default()
+        };
+        assert!(!stats(0, 20).behind(frame));
+        assert!(!stats(60, 20).behind(frame));
+        assert!(stats(80, 20).behind(frame));
+        // A slow link's round trip counts in.
+        assert!(!stats(150, 120).behind(frame));
+        assert!(stats(200, 120).behind(frame));
+        // At a low frame rate two frames are more than 50 ms.
+        assert!(!stats(250, 20).behind(Duration::from_millis(125)));
+    }
 
     #[test]
     fn frames_count_as_in_flight_until_acknowledged() {
