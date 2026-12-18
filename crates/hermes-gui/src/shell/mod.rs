@@ -131,6 +131,9 @@ struct FrameRate {
     since: Option<Instant>,
     last: Option<Instant>,
     frames: u32,
+    /// Every frame drawn so far, for the idle test (#103).
+    #[cfg(test)]
+    total: u64,
 }
 
 impl FrameRate {
@@ -140,6 +143,10 @@ impl FrameRate {
     const SPAN: std::time::Duration = std::time::Duration::from_secs(1);
 
     fn count(&mut self, focused: bool) {
+        #[cfg(test)]
+        {
+            self.total += 1;
+        }
         let now = Instant::now();
         if self
             .last
@@ -474,6 +481,12 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// How many frames this window has drawn (`render` calls), for the idle test (#103).
+    #[cfg(test)]
+    pub fn frames_drawn(&self) -> u64 {
+        self.frame_rate.total
+    }
+
     // ---- async --------------------------------------------------------------------------------
 
     /// Runs `work` on the tokio runtime and `then` with its result on the UI thread.

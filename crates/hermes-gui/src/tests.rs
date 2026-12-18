@@ -1012,3 +1012,242 @@ fn the_wheel_and_menus_over_a_chat_do_not_crash(cx: &mut gpui_kit::TestAppContex
         assert_eq!(input.read(cx).value().to_string(), "a\n");
     });
 }
+
+/// What asked an idle window for a frame during one stretch of [`IdleFrames::run`].
+#[derive(Debug, Default, PartialEq)]
+struct Demand {
+    /// Frames drawn: ticks on which something below asked for one.
+    frames: u64,
+    /// `cx.notify()` on the shell.
+    shell_notifies: usize,
+    /// `cx.notify()` on the open chat's message box.
+    input_notifies: usize,
+    /// `window.on_next_frame` / `request_animation_frame` callbacks (animations).
+    next_frame_callbacks: usize,
+}
+
+/// Drives a test window the way the platform's frame source would: every 16 ms of the test
+/// clock it runs the next-frame callbacks, and draws only when something asked for a frame.
+/// gpui's test window keeps its dirty flag to itself, so "asked" is a notify on the views the
+/// shell draws or a next-frame callback; `window.refresh()` alone is not seen.
+struct IdleFrames {
+    shell: gpui_kit::Entity<crate::shell::Shell>,
+    shell_notifies: std::rc::Rc<std::cell::Cell<usize>>,
+    input_notifies: std::rc::Rc<std::cell::Cell<usize>>,
+    _observing: Vec<gpui_kit::Subscription>,
+}
+
+impl IdleFrames {
+    const TICK: Duration = Duration::from_millis(16);
+
+    fn new(
+        visual: &mut gpui_kit::VisualTestContext,
+        shell: &gpui_kit::Entity<crate::shell::Shell>,
+        input: &gpui_kit::Entity<gpui_kit::component::input::TextareaState>,
+    ) -> Self {
+        let shell_notifies = std::rc::Rc::new(std::cell::Cell::new(0));
+        let input_notifies = std::rc::Rc::new(std::cell::Cell::new(0));
+        let observing = visual.update(|_, cx| {
+            let (s, i) = (shell_notifies.clone(), input_notifies.clone());
+            vec![
+                cx.observe(shell, move |_, _| s.set(s.get() + 1)),
+                cx.observe(input, move |_, _| i.set(i.get() + 1)),
+            ]
+        });
+        IdleFrames {
+            shell: shell.clone(),
+            shell_notifies,
+            input_notifies,
+            _observing: observing,
+        }
+    }
+
+    /// One frame slot; whether something asked for a frame in it (and it was drawn).
+    fn tick(&self, visual: &mut gpui_kit::VisualTestContext, demand: &mut Demand) -> bool {
+        visual.executor().advance_clock(Self::TICK);
+        visual.run_until_parked();
+        let callbacks = visual.update(|window, cx| window.simulate_next_frame(cx));
+        visual.run_until_parked();
+        let (shell, input) = (self.shell_notifies.take(), self.input_notifies.take());
+        demand.shell_notifies += shell;
+        demand.input_notifies += input;
+        demand.next_frame_callbacks += callbacks;
+        if shell + input + callbacks == 0 {
+            return false;
+        }
+        let before = visual.update(|_, cx| self.shell.read(cx).frames_drawn());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let after = visual.update(|_, cx| self.shell.read(cx).frames_drawn());
+        demand.frames += after - before;
+        true
+    }
+
+    /// Lets enter animations, the caret's blinking and the like finish: ticks until a quiet
+    /// second (longer than a blink), at most `limit`.
+    fn settle(&self, visual: &mut gpui_kit::VisualTestContext, limit: Duration) {
+        let mut quiet = 0;
+        let mut ticks = 0;
+        while quiet * Self::TICK < Duration::from_secs(1) && ticks * Self::TICK < limit {
+            ticks += 1;
+            if self.tick(visual, &mut Demand::default()) {
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
+        }
+    }
+
+    /// What asked for frames over `span` of the test clock.
+    fn run(&self, visual: &mut gpui_kit::VisualTestContext, span: Duration) -> Demand {
+        let mut demand = Demand::default();
+        let mut ticks = 0;
+        while ticks * Self::TICK < span {
+            ticks += 1;
+            self.tick(visual, &mut demand);
+        }
+        demand
+    }
+}
+
+/// An idle window costs nothing: with a chat open and its messages shown, once the enter
+/// animations are over and the caret has stopped blinking, nothing asks for a frame, focused or
+/// not ("never redraw per vsync", round 35; #66, #103). Warn-only in CI (`timing_`): it runs a
+/// real server and the window's tasks are woken by real threads.
+#[gpui::test]
+fn timing_idle_window_draws_nothing(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+
+    cx.executor().allow_parking();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = runtime.enter();
+    let mut config = ClientConfig::default();
+    config.general.check_for_updates = false;
+    let (core, events) = Core::new(config, CoreOptions::in_memory("hermes-gui"));
+    let (server, inst, channel) = runtime.block_on(async {
+        let server = start("idle").await;
+        let probed = add_instance::probe(core.clone(), server.link.clone())
+            .await
+            .unwrap();
+        let inst = add_instance::submit(core.clone(), account(&probed, Tab::Register, "alice"))
+            .await
+            .unwrap();
+        eventually(&core, "signed in", |s| {
+            s.instance(&inst).is_some_and(|s| s.me.is_some())
+        })
+        .await;
+        let space = core
+            .rest(&inst)
+            .unwrap()
+            .create_space("Hangout")
+            .await
+            .unwrap();
+        let channel: Id = space
+            .channels
+            .iter()
+            .find(|c| c.kind.has_messages())
+            .expect("a text channel")
+            .id;
+        eventually(&core, "the channel arrives", |s| {
+            s.instance(&inst)
+                .is_some_and(|s| s.channel(channel).is_some())
+        })
+        .await;
+        core.open_channel(&inst, channel).await.unwrap();
+        for n in 1..=5 {
+            core.send_message(
+                &inst,
+                channel,
+                Draft {
+                    content: format!("message number {n}, with **some** `markup`"),
+                    ..Draft::default()
+                },
+            )
+            .unwrap();
+            eventually(&core, "the message is sent", |s| {
+                s.instance(&inst)
+                    .and_then(|s| s.window(channel))
+                    .is_some_and(|w| w.pending.is_empty() && w.messages.len() == n)
+            })
+            .await;
+        }
+        (server, inst, channel)
+    });
+
+    let boot = crate::shell::Boot {
+        core,
+        events,
+        runtime: runtime.handle().clone(),
+        endpoint: crate::single_instance::Endpoint::for_config_dir(&server.dir.join("client")),
+        link: None,
+        warning: None,
+        tray: None,
+        launched: std::time::Instant::now(),
+        link_ready: tokio::sync::oneshot::channel().1,
+        start_hidden: false,
+    };
+    let (window, shell) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+            cx.new(|cx| crate::shell::Shell::new(boot, window, cx))
+        })
+        .unwrap()
+    });
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let key = (inst.clone(), channel);
+    visual.update(|window, cx| {
+        shell.update(cx, |this, cx| {
+            this.focused = true;
+            this.open_chat(inst.clone(), channel, window, cx);
+        });
+    });
+    for _ in 0..200 {
+        visual.run_until_parked();
+        let ready = visual.update(|_, cx| {
+            shell
+                .read(cx)
+                .chats
+                .get(&key)
+                .is_some_and(|view| view.rows.len() >= 5)
+        });
+        if ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let input = visual.update(|_, cx| shell.read(cx).chats.get(&key).unwrap().input.clone());
+    let frames = IdleFrames::new(&mut visual, &shell, &input);
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    let drawn =
+        |visual: &mut VisualTestContext| visual.update(|_, cx| shell.read(cx).frames_drawn());
+    assert!(drawn(&mut visual) > 0, "the shell draws");
+
+    for focused in [true, false] {
+        visual.update(|_, cx| {
+            shell.update(cx, |this, cx| {
+                this.focused = focused;
+                cx.notify();
+            })
+        });
+        // The caret blinks for 10 s after the chat is opened (`theme::kit`).
+        frames.settle(&mut visual, Duration::from_secs(20));
+        let idle = frames.run(&mut visual, Duration::from_secs(2));
+        assert_eq!(
+            idle,
+            Demand::default(),
+            "an idle window ({}) asked for frames over 2 s",
+            if focused {
+                "focused"
+            } else {
+                "in the background"
+            }
+        );
+    }
+}
