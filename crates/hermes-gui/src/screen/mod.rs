@@ -472,7 +472,10 @@ impl Shell {
         let decoder_latest = latest.clone();
         let spawned = std::thread::Builder::new()
             .name("hermes-screen-decode".into())
-            .spawn(move || decode_loop(&decoder_core, frames, &decoder_latest));
+            .spawn(move || {
+                background_priority();
+                decode_loop(&decoder_core, frames, &decoder_latest);
+            });
         if let Err(err) = spawned {
             tracing::warn!("screen share decoder: {err}");
             return;
@@ -825,6 +828,24 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
                 decoders.remove(&key);
                 want_keyframe(frame.user);
             }
+        }
+    }
+}
+
+/// Runs the calling thread below normal priority: a share's capture, encoding and decoding
+/// give way to a game on the same computer when the processor is busy (#104). Windows only;
+/// elsewhere the thread keeps its priority.
+pub fn background_priority() {
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    // SAFETY: `GetCurrentThread` is the pseudo handle of this very thread, valid while it runs;
+    // nothing else is passed.
+    unsafe {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        if let Err(err) = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) {
+            tracing::debug!("could not lower the thread's priority: {err}");
         }
     }
 }
