@@ -81,6 +81,7 @@ How to write it:
 - Signing out, signing out other devices and changing your password say that direct messages sent meanwhile can't be read on those devices; signing out a device from Settings now asks first
 - When this device's keys can't be saved, are gone from the credential store or can't be opened, Hermes says so plainly instead of blaming a damaged file or the device
 - An encrypted channel message that can't be read yet says why: waiting for a member to share keys, waiting for approval, or written before this device and never shared
+- The text cursor stops blinking and stays shown 10 seconds after your last key or click, so a window left open with the message box focused draws nothing
 
 ### Fixed
 - Switching between channels no longer makes the message box fade out and back in; only the messages change

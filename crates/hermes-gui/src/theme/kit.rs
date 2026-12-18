@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// How long the caret is shown, then hidden, while it blinks (the kit's default).
+const CARET_BLINK: std::time::Duration = std::time::Duration::from_millis(500);
+/// How long after the last key, click or focus the caret keeps blinking.
+const CARET_BLINK_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Colours the kit's own widgets (buttons, inputs, menus, sliders) from the active theme.
 pub fn apply_to_kit(cx: &mut gpui_kit::App) {
     use gpui_kit::component::Theme as KitTheme;
@@ -81,6 +86,10 @@ pub fn apply_to_kit(cx: &mut gpui_kit::App) {
     theme.popover = overlay().into();
     theme.popover_foreground = text().into();
     theme.caret = text().into();
+    // The caret stops blinking (and stays shown) once the box has been left alone for a while,
+    // as in GTK: every blink is a frame, and an idle window should draw none (#103).
+    theme.cursor_blink = gpui_kit::component::input::CursorBlink::blinking(CARET_BLINK)
+        .with_idle_timeout(CARET_BLINK_FOR);
     // Switches, checkboxes and radio buttons read `tokens.primary`, the dropdowns' rows the list
     // tokens. Left alone they keep the kit's own black and white.
     theme.switch = control_track().into();
