@@ -7,13 +7,11 @@
 // sizing rules are tested everywhere.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod estimate;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 pub mod portal;
-// Wired into the capture loops next (#104 step 8).
-#[cfg_attr(not(test), allow(dead_code))]
-mod estimate;
 mod run;
 mod sources;
 
@@ -304,6 +302,8 @@ pub struct SendLive {
     pub dropped: u32,
     /// Encoded, but the connection's queue was full.
     pub refused: u32,
+    /// Not encoded while my frames still waited on the link.
+    pub held: u32,
 }
 
 /// The last second's numbers and when they were taken.

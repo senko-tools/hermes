@@ -64,6 +64,7 @@ pub(super) fn start_window_thread(
     std::thread::Builder::new()
         .name("hermes-window-capture".into())
         .spawn(move || {
+            crate::screen::background_priority();
             let window = xcap::Window::all()
                 .ok()
                 .and_then(|all| all.into_iter().find(|w| w.id().ok() == Some(id)));
@@ -220,6 +221,8 @@ pub(super) struct Stats {
     pub(super) keyframes: AtomicU32,
     /// Encoded, but the connection's queue was full (each one forces a keyframe).
     pub(super) refused: AtomicU32,
+    /// Not encoded because my frames were still waiting on the link (no keyframe needed).
+    pub(super) held: AtomicU32,
 }
 
 /// Where pictures come from: Desktop Duplication, or GDI if that is unavailable.
@@ -241,6 +244,7 @@ pub(super) fn run(
     keyframe: &Arc<AtomicBool>,
     tuning: &Tuning,
 ) {
+    crate::screen::background_priority();
     let name = monitor.name().unwrap_or_default();
     let source = match crate::screen::dxgi::Duplicator::open(&name) {
         Ok(duplicator) if duplicator.video() => {
@@ -394,6 +398,7 @@ pub(super) fn run_hardware(
     keyframe: &AtomicBool,
     tuning: &Tuning,
 ) -> Result<(), String> {
+    use super::estimate::{ESTIMATE_FLOOR, Estimate, Verdict};
     use crate::screen::gpu_convert::{GpuConvert, Nv12};
     use crate::screen::mf_encode::MfEncoder;
     use hermes_client_core::voice::ScreenFrame;
@@ -421,6 +426,7 @@ pub(super) fn run_hardware(
     let mut seen_requests = tuning.requests.load(Ordering::Relaxed);
     let mut requests: std::collections::VecDeque<Instant> = std::collections::VecDeque::new();
     let mut slow_frames = 0u32;
+    let mut estimate: Option<Estimate> = None;
     while !stop.load(Ordering::Relaxed) && core.sharing_screen() {
         if core.share_watchers() == Some(0) {
             if !idle {
@@ -495,18 +501,19 @@ pub(super) fn run_hardware(
                 }
                 let same = |t: Target| (t.fps, t.size) == (want.fps, want.size);
                 if encoder.is_none() || !current.is_some_and(same) {
-                    let created = MfEncoder::new(
-                        source.device(),
-                        source.luid(),
-                        want.size,
-                        want.fps,
-                        want.bitrate,
-                    )?;
+                    // What the link carried so far still holds for the new size.
+                    let start = estimate
+                        .as_ref()
+                        .map_or(want.bitrate, |e| e.bitrate().min(want.bitrate));
+                    estimate = Some(Estimate::new(start, ESTIMATE_FLOOR, want.bitrate));
+                    let created =
+                        MfEncoder::new(source.device(), source.luid(), want.size, want.fps, start)?;
                     tracing::info!(
-                        "screen share: {}x{} at {} fps, {} kbit/s, with {}",
+                        "screen share: {}x{} at {} fps, {} kbit/s (up to {}), with {}",
                         want.size.0,
                         want.size.1,
                         want.fps,
+                        start / 1000,
                         want.bitrate / 1000,
                         created.name
                     );
@@ -515,8 +522,10 @@ pub(super) fn run_hardware(
                     keyframe.store(true, Ordering::Relaxed);
                 } else if current.is_some_and(|t| t.bitrate != want.bitrate)
                     && let Some(encoder) = &encoder
+                    && let Some(estimate) = estimate.as_mut()
                 {
-                    encoder.set_bitrate(want.bitrate);
+                    estimate.set_ceiling(want.bitrate);
+                    encoder.set_bitrate(estimate.bitrate());
                 }
                 current = Some(want);
                 let Some(convert) = convert.as_mut() else {
@@ -541,16 +550,23 @@ pub(super) fn run_hardware(
             None => None,
         };
         let mut behind = false;
+        // My frames still wait on the link: another one would only queue behind them. Not
+        // encoding it keeps the picture decodable; a keyframe that is due waits too.
+        let net = core.share_send_stats();
+        let link_behind = net.as_ref().is_some_and(|n| n.behind(interval));
         if let Some(picture) = picture
             && let Some(encoder) = encoder.as_mut()
         {
-            let requested = keyframe.swap(false, Ordering::Relaxed);
+            let requested = keyframe.load(Ordering::Relaxed);
             let periodic = last_keyframe.is_none_or(|t| t.elapsed() >= KEYFRAME_EVERY);
             let resync_due = resync && last_keyframe.is_none_or(|t| t.elapsed() >= RESYNC_GAP);
             let key = requested || periodic || resync_due;
-            if resync && !key {
+            if link_behind {
+                stats.held.fetch_add(1, Ordering::Relaxed);
+            } else if resync && !key {
                 stats.dropped.fetch_add(1, Ordering::Relaxed);
             } else {
+                keyframe.store(false, Ordering::Relaxed);
                 let encode_begin = Instant::now();
                 let encoded = encoder.encode(&picture, key)?;
                 let took = encode_begin.elapsed();
@@ -603,10 +619,27 @@ pub(super) fn run_hardware(
             requests.clear();
             behind = true;
         }
+        // The bitrate follows what the link carries; far below what this size and frame rate
+        // need, the share steps down the preference's way instead of blurring.
+        let mut roomy = true;
+        if let (Some(estimate), Some(net)) = (estimate.as_mut(), net.as_ref()) {
+            if let Verdict::Down(bitrate) | Verdict::Up(bitrate) =
+                estimate.update(now, net, link_behind)
+                && let Some(encoder) = &encoder
+            {
+                encoder.set_bitrate(bitrate);
+            }
+            if let Some(target) = current {
+                behind |= estimate.bitrate() < target.bitrate / 2;
+                roomy = u64::from(estimate.bitrate()) * 10 >= u64::from(target.bitrate) * 9;
+            }
+        }
         let changed = if behind {
             adapt.behind(now)
-        } else {
+        } else if roomy {
             adapt.keeping_up(now)
+        } else {
+            false
         };
         if changed {
             tracing::info!(
@@ -798,6 +831,7 @@ pub(super) fn encode_loop(
     keyframe: &AtomicBool,
     stats: &Stats,
 ) {
+    crate::screen::background_priority();
     use hermes_client_core::voice::ScreenFrame;
 
     let started = Instant::now();
@@ -884,6 +918,7 @@ struct LogSums {
     bytes: u64,
     keyframes: u32,
     refused: u32,
+    held: u32,
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -901,6 +936,7 @@ pub(super) fn log_stats(stats: &Stats, over: Duration, (w, h): (u32, u32), fps: 
     let bytes = stats.bytes.swap(0, Ordering::Relaxed);
     let keyframes = stats.keyframes.swap(0, Ordering::Relaxed);
     let refused = stats.refused.swap(0, Ordering::Relaxed);
+    let held = stats.held.swap(0, Ordering::Relaxed);
     let secs = over.as_secs_f64().max(0.001);
     let per = |us: u64, n: u32| us as f64 / 1000.0 / f64::from(n.max(1));
     publish_send_live(SendLive {
@@ -914,6 +950,7 @@ pub(super) fn log_stats(stats: &Stats, over: Duration, (w, h): (u32, u32), fps: 
         keyframes,
         dropped,
         refused,
+        held,
     });
     let Ok(mut sums) = LOG_SUMS.lock() else {
         return;
@@ -929,6 +966,7 @@ pub(super) fn log_stats(stats: &Stats, over: Duration, (w, h): (u32, u32), fps: 
     sums.bytes += bytes;
     sums.keyframes += keyframes;
     sums.refused += refused;
+    sums.held += held;
     if since.elapsed() < LOG_EVERY {
         return;
     }
@@ -936,7 +974,8 @@ pub(super) fn log_stats(stats: &Stats, over: Duration, (w, h): (u32, u32), fps: 
     tracing::info!(
         "screen share ({}, {w}x{h}, target {} fps): captured {:.1} fps ({:.1} ms each), sent \
          {:.1} fps ({:.1} ms to encode, {} keyframes), {} dropped by a busy \
-         encoder, {} refused by a full connection queue, {:.0} kbit/s",
+         encoder, {} refused by a full connection queue, {} held back while the link was \
+         behind, {:.0} kbit/s",
         what,
         fps,
         f64::from(s.captured) / s.secs,
@@ -946,6 +985,7 @@ pub(super) fn log_stats(stats: &Stats, over: Duration, (w, h): (u32, u32), fps: 
         s.keyframes,
         s.dropped,
         s.refused,
+        s.held,
         s.bytes as f64 * 8.0 / 1000.0 / s.secs,
     );
 }

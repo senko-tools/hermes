@@ -14,6 +14,9 @@ const CALM_EXTRA: Duration = Duration::from_millis(40);
 const FULL_EXTRA: Duration = Duration::from_millis(150);
 /// Lost packets over the last half second, in percent, that count as a full link.
 const LOSSY_PERCENT: f64 = 3.0;
+/// The lowest bitrate the estimate goes to; below it the share steps down in size or frame
+/// rate instead.
+pub const ESTIMATE_FLOOR: u32 = 300_000;
 /// After a cut, this long without trouble before going up again.
 const UP_AFTER: Duration = Duration::from_secs(2);
 /// Going down: to this share of what got through (or of the bitrate, if more got through).
@@ -110,7 +113,10 @@ impl Estimate {
         let settled = self
             .last_cut
             .is_none_or(|at| now.saturating_duration_since(at) >= UP_AFTER);
-        if calm && settled && self.bitrate < self.ceiling {
+        // Only a link that carries most of the bitrate proves it has room: a still screen
+        // sends little, and that says nothing about more.
+        let used = carried as f64 >= f64::from(self.bitrate) * 0.5;
+        if calm && settled && used && self.bitrate < self.ceiling {
             let next = ((f64::from(self.bitrate) * UP) as u32).clamp(self.floor, self.ceiling);
             self.bitrate = next;
             return Verdict::Up(next);

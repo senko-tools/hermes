@@ -40,8 +40,8 @@ pub(crate) fn send_lines(live: Option<&SendLive>, net: Option<&ShareSendStats>) 
         ));
         lines.push(live.what.clone());
         lines.push(format!(
-            "{} keyframes · {} dropped (encoder busy) · {} refused (queue full)",
-            live.keyframes, live.dropped, live.refused
+            "{} keyframes · {} held (link behind) · {} dropped · {} refused",
+            live.keyframes, live.held, live.dropped, live.refused
         ));
     }
     if let Some(net) = net {
