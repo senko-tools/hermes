@@ -163,6 +163,7 @@ in). Type `help` for the list. `log` chooses what the console shows while the se
 
 | Command | What it does |
 |---|---|
+| `health` | connections, waiting events, voice rooms and shares, voice lock times, storage (instance admins see the same in the app under *Settings → Administration*) |
 | `log` | what is shown now |
 | `log connections on` | every TCP/TLS connection opened and closed, and failed handshakes |
 | `log requests on` | every HTTP request: address, method, path, status, time |

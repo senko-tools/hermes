@@ -2,6 +2,9 @@
 
 use super::*;
 use crate::ui::{ButtonKind, Segment};
+use hermes_client_core::proto::api::ServerHealth;
+use hermes_client_core::proto::compat::features;
+use hermes_client_core::view::human_size;
 
 impl Shell {
     pub(super) fn is_instance_admin(&self) -> bool {
@@ -185,6 +188,69 @@ impl Shell {
                 cx.notify();
             },
         );
+        self.load_admin_health(cx);
+    }
+
+    /// Whether the server of the open Administration page reports its health (#103).
+    fn reports_health(&self, inst: &InstanceId) -> bool {
+        self.core
+            .store()
+            .instance(inst)
+            .is_some_and(|s| s.has_feature(features::SERVER_HEALTH))
+    }
+
+    /// Loads the "Server health" numbers; the ones shown stay until the new ones arrive.
+    pub(super) fn load_admin_health(&mut self, cx: &mut Context<Self>) {
+        let Some(inst) = self.account_instance() else {
+            return;
+        };
+        if !self.reports_health(&inst) {
+            return;
+        }
+        if let Some(page) = &mut self.settings
+            && !matches!(page.admin_health, Remote::Ready(_))
+        {
+            page.admin_health = Remote::Loading;
+        }
+        let core = self.core.clone();
+        self.run(
+            cx,
+            async move {
+                core.rest(&inst)?
+                    .admin_health()
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            |this, result, _, cx| {
+                if let Some(page) = &mut this.settings {
+                    page.admin_health = match result {
+                        Ok(health) => Remote::Ready(health),
+                        Err(err) => Remote::Failed(err),
+                    };
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// The read-only "Server health" group, with a Refresh button on its title.
+    fn health_group(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
+        let refresh = crate::ui::button(
+            self,
+            "admin-health-refresh",
+            "Refresh",
+            ButtonKind::Secondary,
+            !matches!(page.admin_health, Remote::Loading),
+            |this, _, cx| this.load_admin_health(cx),
+            cx,
+        )
+        .into_any_element();
+        let rows = match &page.admin_health {
+            Remote::Idle | Remote::Loading => vec![theme::skeleton("health", 4)],
+            Remote::Failed(err) => vec![muted(err.clone())],
+            Remote::Ready(h) => health_rows(h),
+        };
+        group_with("Server health", refresh, rows)
     }
 
     pub(super) fn tab_admin(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
@@ -397,7 +463,13 @@ impl Shell {
                 ),
                 group("Accounts", users),
                 group("Log", log),
-            ],
+            ]
+            .into_iter()
+            .chain(
+                self.reports_health(&inst)
+                    .then(|| self.health_group(page, cx)),
+            )
+            .collect(),
         )
     }
 
@@ -430,5 +502,118 @@ impl Shell {
                 Err(err) => this.error(err, cx),
             },
         );
+    }
+}
+
+/// The "Server health" rows, in plain words.
+fn health_rows(h: &ServerHealth) -> Vec<AnyElement> {
+    let g = &h.gateway;
+    let v = &h.voice;
+    let lock = &v.lock;
+    let row = |name: &str, hint: &str, value: String| setting_fit(name, hint, muted(value));
+    vec![
+        row(
+            "Running for",
+            "Since the server last started; the times below count from then.",
+            uptime(h.uptime_secs),
+        ),
+        row(
+            "Connected",
+            "Open gateway connections; sessions also count those that may still reconnect.",
+            format!("{} connections, {} sessions", g.connections, g.sessions),
+        ),
+        row(
+            "Waiting events",
+            &format!(
+                "Events not yet written to clients. A connection closes at {} waiting.",
+                g.queue_capacity
+            ),
+            format!("{} in all, {} at most on one", g.queue_total, g.queue_max),
+        ),
+        row(
+            "Start-up snapshot",
+            "The ready message each client gets when it connects.",
+            format!(
+                "{} last, {} largest",
+                human_size(g.ready_bytes_last),
+                human_size(g.ready_bytes_max)
+            ),
+        ),
+        row(
+            "Voice",
+            "Voice channels in use, and the people and screen shares in them.",
+            format!(
+                "{} rooms, {} people, {} shares, {} connections",
+                v.rooms, v.members, v.shares, v.connections
+            ),
+        ),
+        row(
+            "Voice lock wait",
+            &format!(
+                "Taken for every audio packet and video frame: {} times so far.",
+                lock.samples
+            ),
+            format!(
+                "{} typical, {} worst",
+                nanos(lock.wait_p50_ns),
+                nanos(lock.wait_max_ns)
+            ),
+        ),
+        row(
+            "Voice lock held",
+            &format!(
+                "1 in 100 waits took over {}, 1 in 100 holds over {}.",
+                nanos(lock.wait_p99_ns),
+                nanos(lock.hold_p99_ns)
+            ),
+            format!(
+                "{} typical, {} worst",
+                nanos(lock.hold_p50_ns),
+                nanos(lock.hold_max_ns)
+            ),
+        ),
+        row(
+            "Storage",
+            "The database file and the uploaded files.",
+            format!(
+                "Database {}, files {}",
+                human_size(h.storage.database_bytes),
+                human_size(h.storage.attachment_bytes)
+            ),
+        ),
+    ]
+}
+
+/// `3 h 12 min`.
+fn uptime(secs: u64) -> String {
+    let (d, h, m) = (secs / 86_400, secs / 3600 % 24, secs / 60 % 60);
+    match (d, h) {
+        (0, 0) => format!("{m} min"),
+        (0, _) => format!("{h} h {m} min"),
+        _ => format!("{d} d {h} h"),
+    }
+}
+
+/// `120 ns`, `3 µs`, `1.5 ms`.
+fn nanos(ns: u64) -> String {
+    match ns {
+        0..1_000 => format!("{ns} ns"),
+        1_000..1_000_000 => format!("{} µs", ns / 1_000),
+        _ => format!("{:.1} ms", ns as f64 / 1e6),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_in_plain_words() {
+        assert_eq!(uptime(59), "0 min");
+        assert_eq!(uptime(3 * 3600 + 720), "3 h 12 min");
+        assert_eq!(uptime(86_400 * 2 + 3600), "2 d 1 h");
+        assert_eq!(nanos(128), "128 ns");
+        assert_eq!(nanos(4_096), "4 µs");
+        assert_eq!(nanos(1_500_000), "1.5 ms");
     }
 }

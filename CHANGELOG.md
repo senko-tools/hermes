@@ -47,6 +47,7 @@ How to write it:
   - From another device you are signed in on: it asks you, both show a six-digit number, and once they match the keys are sent
   - Or with a recovery key: set one up once, keep it safe, and it brings everything back even if all your devices are gone
   - A gentle card in an encrypted DM suggests setting one up, once
+- Server health for instance admins (Settings, Administration): connections, waiting events, voice rooms and shares, how long voice waits for its lock, and storage, with a Refresh button; the server console's new health command shows the same
 
 ### Changed
 - A device that comes back with the keys it had before no longer raises a "New device" warning

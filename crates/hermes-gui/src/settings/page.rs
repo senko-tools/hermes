@@ -273,6 +273,7 @@ impl Shell {
             admin_users: Remote::Idle,
             admin_log: Remote::Idle,
             admin_settings: None,
+            admin_health: Remote::Idle,
             device_selects: None,
             devices_listing: false,
             device_poll: 0,
