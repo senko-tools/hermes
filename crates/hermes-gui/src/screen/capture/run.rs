@@ -26,7 +26,7 @@ pub(super) fn start_thread(
 ) -> Result<(), String> {
     if let Some(id) = screen.strip_prefix(WINDOW_PREFIX) {
         let id: u32 = id.parse().map_err(|_| "no such window".to_owned())?;
-        return start_window_thread(core, id, quality, stop, keyframe);
+        return start_window_thread(core, id, quality, stop, keyframe, tuning);
     }
     // A monitor cannot move between threads: the capture thread finds it and reports back.
     let screen = screen.to_owned();
@@ -48,8 +48,9 @@ pub(super) fn start_thread(
         .map_err(|_| "the capture thread stopped".to_owned())?
 }
 
-/// Shares one window: captured on its own (covered parts too, where the app allows it), on the
-/// CPU path. A resized window restarts the encoder at its new size.
+/// Shares one window, captured on its own (covered parts too): through Windows Graphics Capture
+/// on the GPU path, like a screen; else (no WGC, no video support or no hardware encoder) with
+/// xcap on the CPU path. A resized window restarts the encoder at its new size.
 #[cfg(windows)]
 pub(super) fn start_window_thread(
     core: Core,
@@ -57,6 +58,7 @@ pub(super) fn start_window_thread(
     quality: Quality,
     stop: Arc<AtomicBool>,
     keyframe: Arc<AtomicBool>,
+    tuning: Arc<Tuning>,
 ) -> Result<(), String> {
     let (found, result) = std::sync::mpsc::channel();
     std::thread::Builder::new()
@@ -65,15 +67,29 @@ pub(super) fn start_window_thread(
             let window = xcap::Window::all()
                 .ok()
                 .and_then(|all| all.into_iter().find(|w| w.id().ok() == Some(id)));
-            match window {
-                Some(window) => {
-                    let _ = found.send(Ok(()));
-                    run_window(&core, &window, quality, &stop, &keyframe);
+            let Some(window) = window else {
+                let _ = found.send(Err("that window is gone".to_owned()));
+                return;
+            };
+            let _ = found.send(Ok(()));
+            // xcap's id is the window handle, cut to 32 bits; handles fit in them, sign-extended.
+            let hwnd = id as i32 as isize;
+            let fallback = "using xcap and the software encoder";
+            match crate::screen::wgc::WindowCapture::open(hwnd, quality.fps) {
+                Ok(capture) if capture.video() => {
+                    match run_hardware(&core, capture, quality, &stop, &keyframe, &tuning) {
+                        Ok(()) => return,
+                        Err(err) => {
+                            tracing::warn!("window share: hardware path failed ({err}); {fallback}")
+                        }
+                    }
                 }
-                None => {
-                    let _ = found.send(Err("that window is gone".to_owned()));
-                }
+                Ok(_) => tracing::warn!("window share: the GPU has no video support; {fallback}"),
+                Err(err) => tracing::warn!(
+                    "window share: Windows Graphics Capture unavailable ({err}); {fallback}"
+                ),
             }
+            run_window(&core, &window, quality, &stop, &keyframe);
         })
         .map_err(|e| e.to_string())?;
     result
@@ -81,6 +97,7 @@ pub(super) fn start_window_thread(
         .map_err(|_| "the capture thread stopped".to_owned())?
 }
 
+/// The CPU path for one window: xcap (GDI) takes a picture each frame, OpenH264 encodes it.
 #[cfg(windows)]
 pub(super) fn run_window(
     core: &Core,
@@ -227,7 +244,11 @@ pub(super) fn run(
     let name = monitor.name().unwrap_or_default();
     let source = match crate::screen::dxgi::Duplicator::open(&name) {
         Ok(duplicator) if duplicator.video() => {
-            match run_hardware(core, duplicator, &name, quality, stop, keyframe, tuning) {
+            let source = ScreenSource {
+                duplicator,
+                name: name.clone(),
+            };
+            match run_hardware(core, source, quality, stop, keyframe, tuning) {
                 Ok(()) => return,
                 Err(err) => {
                     tracing::warn!(
@@ -250,6 +271,108 @@ pub(super) fn run(
     run_software(core, monitor, quality, stop, keyframe, source);
 }
 
+/// Why a [`GpuSource`] has no picture.
+#[cfg(windows)]
+pub(super) enum ShotError {
+    /// The capture stopped (a mode change, a lost device): open it again.
+    Lost,
+    /// What was shared is gone (a closed window): the share ends.
+    Closed,
+    Other(String),
+}
+
+/// Where the GPU path ([`run_hardware`]) gets its pictures: a screen through Desktop
+/// Duplication, or one window through Windows Graphics Capture.
+#[cfg(windows)]
+pub(super) trait GpuSource {
+    /// The device the pictures are on (converted and encoded there too).
+    fn device(&self) -> &windows::Win32::Graphics::Direct3D11::ID3D11Device;
+    /// The GPU the device is on.
+    fn luid(&self) -> windows::Win32::Foundation::LUID;
+    /// The next new picture, waiting at most `timeout_ms` for one; `None` if nothing changed.
+    fn next_gpu(
+        &mut self,
+        timeout_ms: u32,
+    ) -> Result<Option<crate::screen::dxgi::GpuShot>, ShotError>;
+    /// Opens the capture again after [`ShotError::Lost`].
+    fn reopen(&mut self) -> Result<(), String>;
+    /// What the stats call it, before "GPU, <encoder>".
+    fn kind(&self) -> &'static str;
+}
+
+/// A screen through Desktop Duplication.
+#[cfg(windows)]
+pub(super) struct ScreenSource {
+    duplicator: crate::screen::dxgi::Duplicator,
+    /// The screen's system name, to duplicate it again.
+    name: String,
+}
+
+#[cfg(windows)]
+impl GpuSource for ScreenSource {
+    fn device(&self) -> &windows::Win32::Graphics::Direct3D11::ID3D11Device {
+        self.duplicator.device()
+    }
+
+    fn luid(&self) -> windows::Win32::Foundation::LUID {
+        self.duplicator.luid()
+    }
+
+    fn next_gpu(
+        &mut self,
+        timeout_ms: u32,
+    ) -> Result<Option<crate::screen::dxgi::GpuShot>, ShotError> {
+        use crate::screen::dxgi::Error;
+        self.duplicator
+            .next_gpu(timeout_ms)
+            .map_err(|err| match err {
+                Error::Lost => ShotError::Lost,
+                Error::Other(err) => ShotError::Other(err),
+            })
+    }
+
+    fn reopen(&mut self) -> Result<(), String> {
+        self.duplicator = crate::screen::dxgi::Duplicator::open(&self.name)?;
+        Ok(())
+    }
+
+    fn kind(&self) -> &'static str {
+        ""
+    }
+}
+
+#[cfg(windows)]
+impl GpuSource for crate::screen::wgc::WindowCapture {
+    fn device(&self) -> &windows::Win32::Graphics::Direct3D11::ID3D11Device {
+        crate::screen::wgc::WindowCapture::device(self)
+    }
+
+    fn luid(&self) -> windows::Win32::Foundation::LUID {
+        crate::screen::wgc::WindowCapture::luid(self)
+    }
+
+    fn next_gpu(
+        &mut self,
+        timeout_ms: u32,
+    ) -> Result<Option<crate::screen::dxgi::GpuShot>, ShotError> {
+        use crate::screen::wgc::Error;
+        crate::screen::wgc::WindowCapture::next_gpu(self, timeout_ms).map_err(|err| match err {
+            Error::Lost => ShotError::Lost,
+            Error::Closed => ShotError::Closed,
+            Error::Other(err) => ShotError::Other(err),
+        })
+    }
+
+    fn reopen(&mut self) -> Result<(), String> {
+        *self = self.open_again()?;
+        Ok(())
+    }
+
+    fn kind(&self) -> &'static str {
+        "window, "
+    }
+}
+
 /// The GPU path: Desktop Duplication hands over a picture at most at the target frame rate
 /// (only when the screen changed, or the last one again when a keyframe is due), the video
 /// processor scales and converts it to NV12, and the GPU's encoder encodes it; the picture
@@ -259,12 +382,13 @@ pub(super) fn run(
 /// the connection refuses, watchers losing frames, encoding slower than the frame rate) steps
 /// them down the preference's way ([`Adapt`]), keeping up steps them back up.
 ///
+/// The same for one window: Windows Graphics Capture in place of Desktop Duplication.
+///
 /// `Err` when the encoder cannot be set up or fails; the caller then uses the CPU path.
 #[cfg(windows)]
 pub(super) fn run_hardware(
     core: &Core,
-    mut duplicator: crate::screen::dxgi::Duplicator,
-    name: &str,
+    mut source: impl GpuSource,
     quality: Quality,
     stop: &AtomicBool,
     keyframe: &AtomicBool,
@@ -333,18 +457,26 @@ pub(super) fn run_hardware(
 
         let begin = Instant::now();
         let wait_ms = u32::try_from(interval.as_millis()).unwrap_or(100).max(1);
-        let shot = match duplicator.next_gpu(wait_ms) {
+        let shot = match source.next_gpu(wait_ms) {
             Ok(shot) => shot,
-            Err(crate::screen::dxgi::Error::Lost) => {
-                // A mode change or the secure desktop: start over (the size may have changed).
+            Err(ShotError::Lost) => {
+                // A mode change, the secure desktop or a lost device: start over (the size may
+                // have changed; a new device needs a new encoder).
                 std::thread::sleep(Duration::from_millis(200));
-                duplicator = crate::screen::dxgi::Duplicator::open(name)?;
+                source.reopen()?;
                 convert = None;
+                encoder = None;
                 last = None;
                 keyframe.store(true, Ordering::Relaxed);
                 continue;
             }
-            Err(crate::screen::dxgi::Error::Other(err)) => return Err(err),
+            // Closed: the share ends.
+            Err(ShotError::Closed) => {
+                tracing::info!("window share: the window is gone");
+                core.stop_screen_share();
+                return Ok(());
+            }
+            Err(ShotError::Other(err)) => return Err(err),
         };
         let picture = match shot {
             Some(shot) => {
@@ -355,7 +487,7 @@ pub(super) fn run_hardware(
                     .is_none_or(|c| (c.input_size(), c.output_size()) != (input, want.size))
                 {
                     convert = Some(GpuConvert::new(
-                        duplicator.device(),
+                        source.device(),
                         input,
                         want.size,
                         want.fps,
@@ -364,8 +496,8 @@ pub(super) fn run_hardware(
                 let same = |t: Target| (t.fps, t.size) == (want.fps, want.size);
                 if encoder.is_none() || !current.is_some_and(same) {
                     let created = MfEncoder::new(
-                        duplicator.device(),
-                        duplicator.luid(),
+                        source.device(),
+                        source.luid(),
                         want.size,
                         want.fps,
                         want.bitrate,
@@ -493,7 +625,9 @@ pub(super) fn run_hardware(
             let size = last.as_ref().map_or((0, 0), |p| (p.width, p.height));
             let what = encoder
                 .as_ref()
-                .map_or("hardware".to_owned(), |e| format!("GPU, {}", e.name));
+                .map_or(format!("{}hardware", source.kind()), |e| {
+                    format!("{}GPU, {}", source.kind(), e.name)
+                });
             let fps = current.map_or(quality.fps, |t| t.fps);
             log_stats(&stats, stats_since.elapsed(), size, fps, &what);
             stats_since = Instant::now();

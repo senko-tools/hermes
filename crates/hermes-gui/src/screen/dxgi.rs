@@ -29,7 +29,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
-    DXGI_OUTDUPL_POINTER_SHAPE_INFO, IDXGIAdapter, IDXGIFactory1, IDXGIOutput1,
+    DXGI_OUTDUPL_POINTER_SHAPE_INFO, IDXGIAdapter, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1,
     IDXGIOutputDuplication, IDXGIResource,
 };
 use windows::core::Interface;
@@ -91,6 +91,7 @@ impl Duplicator {
     /// Duplicates the screen whose system name (`\\.\DISPLAY1`) is `name`.
     pub fn open(name: &str) -> Result<Duplicator, String> {
         let failed = |what: &str, err: windows::core::Error| format!("{what}: {err}");
+        // The device is created on the GPU the screen is connected to.
         // SAFETY: COM calls on live DXGI objects with out-pointers that live through each call;
         // `DeviceName` is a fixed array, read up to its NUL.
         unsafe {
@@ -113,29 +114,12 @@ impl Duplicator {
                     if String::from_utf16_lossy(&desc.DeviceName[..len]) != name {
                         continue;
                     }
-                    let luid = adapter
-                        .GetDesc1()
-                        .map_err(|e| failed("adapter", e))?
-                        .AdapterLuid;
-                    let adapter: IDXGIAdapter = adapter.cast().map_err(|e| failed("adapter", e))?;
-                    // Video support where the driver offers it (not, for example, Microsoft's
-                    // basic display driver); without it only the CPU path works.
-                    let (device, context, video) = match create_device(
-                        &adapter,
-                        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-                    ) {
-                        Ok((device, context)) => (device, context, true),
-                        Err(_) => {
-                            let (device, context) =
-                                create_device(&adapter, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
-                                    .map_err(|e| failed("Direct3D 11 device", e))?;
-                            (device, context, false)
-                        }
-                    };
-                    // The hardware encoder uses the device from its own threads.
-                    if let Ok(multithread) = context.cast::<ID3D11Multithread>() {
-                        let _ = multithread.SetMultithreadProtected(true);
-                    }
+                    let CaptureDevice {
+                        device,
+                        context,
+                        luid,
+                        video,
+                    } = capture_device(&adapter)?;
                     let output: IDXGIOutput1 = output.cast().map_err(|e| failed("output", e))?;
                     let duplication = output
                         .DuplicateOutput(&device)
@@ -427,6 +411,52 @@ enum Slot {
     Staging,
     Clean,
     Composed,
+}
+
+/// A Direct3D 11 device for capturing on one GPU, set up the way [`super::gpu_convert`] and
+/// [`super::mf_encode`] expect it.
+pub struct CaptureDevice {
+    pub device: ID3D11Device,
+    pub context: ID3D11DeviceContext,
+    /// The GPU (a hardware encoder must be on the same one).
+    pub luid: LUID,
+    /// The device can convert and encode video on the GPU.
+    pub video: bool,
+}
+
+/// A device on `adapter`: with video support where the driver offers it (not, for example,
+/// Microsoft's basic display driver; without it only the CPU path works), and multithread
+/// protection (the hardware encoder uses the device from its own threads).
+pub fn capture_device(adapter: &IDXGIAdapter1) -> Result<CaptureDevice, String> {
+    let failed = |what: &str, err: windows::core::Error| format!("{what}: {err}");
+    // SAFETY: COM calls on the live adapter and the device made on it.
+    unsafe {
+        let luid = adapter
+            .GetDesc1()
+            .map_err(|e| failed("adapter", e))?
+            .AdapterLuid;
+        let adapter: IDXGIAdapter = adapter.cast().map_err(|e| failed("adapter", e))?;
+        let (device, context, video) = match create_device(
+            &adapter,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+        ) {
+            Ok((device, context)) => (device, context, true),
+            Err(_) => {
+                let (device, context) = create_device(&adapter, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+                    .map_err(|e| failed("Direct3D 11 device", e))?;
+                (device, context, false)
+            }
+        };
+        if let Ok(multithread) = context.cast::<ID3D11Multithread>() {
+            let _ = multithread.SetMultithreadProtected(true);
+        }
+        Ok(CaptureDevice {
+            device,
+            context,
+            luid,
+            video,
+        })
+    }
 }
 
 /// A Direct3D 11 device and its immediate context on `adapter`.

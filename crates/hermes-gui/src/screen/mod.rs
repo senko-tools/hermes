@@ -23,6 +23,8 @@ mod mf_encode;
 pub mod popout;
 mod scale;
 pub mod sound;
+#[cfg(windows)]
+mod wgc;
 #[cfg(target_os = "linux")]
 mod x11;
 

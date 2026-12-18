@@ -100,6 +100,7 @@ How to write it:
 - Members who may not start a channel key no longer get an error while answering another device's key request
 - Copying selected messages with Markdown off copies the text as shown, not formatted
 - A font in Settings that is not installed on this computer falls back to Hermes' own JetBrainsMono Nerd Font instead of one Windows picks, so code blocks stay monospaced
+- Sharing a window runs at full frame rate on the GPU instead of about one frame a second
 
 ## 1.4.4
 
