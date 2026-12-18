@@ -16,7 +16,7 @@ use quinn::crypto::rustls::QuicServerConfig;
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
-use super::{CONTROL_QUEUE, ConnId, JoinError, Link, ShareError};
+use super::{CONTROL_QUEUE, ConnId, JoinError, Link, ShareError, VideoBacklog};
 use crate::config::Config;
 use crate::state::AppState;
 use crate::tls::{self, CERTS_DIR, TlsError};
@@ -206,12 +206,14 @@ pub async fn serve(state: Arc<AppState>, endpoint: quinn::Endpoint) {
 async fn connection(state: Arc<AppState>, conn: quinn::Connection, waiting: Unauthenticated) {
     let (control, mut outbox) = mpsc::channel(CONTROL_QUEUE);
     let (video, video_out) = mpsc::channel(VIDEO_QUEUE);
+    let backlog = Arc::new(VideoBacklog::default());
     let conn_id = state.voice.register(Link {
         control,
         conn: conn.clone(),
         video,
+        backlog: backlog.clone(),
     });
-    let writer = tokio::spawn(write_video(conn.clone(), video_out));
+    let writer = tokio::spawn(write_video(conn.clone(), video_out, backlog));
     let reader = tokio::spawn(read_video(state.clone(), conn_id, conn.clone()));
     let reason = run(&state, conn_id, &conn, &mut outbox, waiting).await;
     writer.abort();
@@ -291,15 +293,27 @@ async fn run(
 }
 
 /// Writes screen share frames to the client, one unidirectional stream per frame, in order.
-async fn write_video(conn: quinn::Connection, mut frames: mpsc::Receiver<bytes::Bytes>) {
-    while let Some(frame) = frames.recv().await {
+/// Each frame stays in `backlog` until the client has acknowledged all of it.
+async fn write_video(
+    conn: quinn::Connection,
+    mut frames: mpsc::Receiver<(u64, bytes::Bytes)>,
+    backlog: Arc<VideoBacklog>,
+) {
+    while let Some((id, frame)) = frames.recv().await {
         let Ok(mut stream) = conn.open_uni().await else {
             return;
         };
         if stream.write_all(&frame).await.is_err() {
+            backlog.done(id);
             continue;
         }
         let _ = stream.finish();
+        let acked = stream.stopped();
+        let backlog = backlog.clone();
+        tokio::spawn(async move {
+            let _ = acked.await;
+            backlog.done(id);
+        });
     }
 }
 

@@ -16,11 +16,11 @@ pub mod endpoint;
 mod share;
 
 use share::Share;
-pub use share::ShareError;
+pub use share::{ShareError, VideoBacklog};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
@@ -83,9 +83,11 @@ pub struct Link {
     /// Control messages to write to the client, at most [`CONTROL_QUEUE`]; use [`Link::tell`].
     pub control: mpsc::Sender<ServerControl>,
     pub conn: quinn::Connection,
-    /// Screen share frames to write to the client, one stream each, in order. Bounded: a slow
-    /// client loses frames instead of piling them up.
-    pub video: mpsc::Sender<Bytes>,
+    /// Screen share frames to write to the client, one stream each, in order, with their
+    /// [`VideoBacklog`] id. Bounded: a slow client loses frames instead of piling them up.
+    pub video: mpsc::Sender<(u64, Bytes)>,
+    /// Frames queued for this client that it has not acknowledged yet.
+    pub backlog: Arc<VideoBacklog>,
 }
 
 impl Link {

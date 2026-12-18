@@ -16,6 +16,62 @@ use crate::state::AppState;
 const KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
 /// How often a running share's numbers are logged (to tell server from client problems).
 const SHARE_STATS_EVERY: Duration = Duration::from_secs(10);
+/// A watcher whose oldest unacknowledged frame waited longer than this (or three round trips,
+/// if that is longer) is behind: frames for them are held back until their link has caught
+/// up, then they start again at a keyframe. Without it a slow link buffers seconds of video.
+const WATCHER_BEHIND: Duration = Duration::from_millis(500);
+
+/// One watcher's frames from queued to acknowledged by their client.
+#[derive(Debug, Default)]
+pub struct VideoBacklog {
+    inner: std::sync::Mutex<BacklogInner>,
+}
+
+#[derive(Debug, Default)]
+struct BacklogInner {
+    next: u64,
+    /// Not acknowledged yet: id -> queued at.
+    pending: std::collections::BTreeMap<u64, Instant>,
+}
+
+/// Frames tracked at most per watcher (the queue and the streams in flight are far fewer).
+const BACKLOG_MAX: usize = 256;
+
+impl VideoBacklog {
+    /// A frame was queued for the watcher; its id.
+    pub fn queued(&self, now: Instant) -> u64 {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let id = inner.next;
+        inner.next += 1;
+        inner.pending.insert(id, now);
+        while inner.pending.len() > BACKLOG_MAX {
+            inner.pending.pop_first();
+        }
+        id
+    }
+
+    /// The frame was acknowledged, or will never be.
+    pub fn done(&self, id: u64) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.pending.remove(&id);
+    }
+
+    /// How long the oldest frame not yet acknowledged has been waiting.
+    pub fn oldest(&self, now: Instant) -> Duration {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .pending
+            .values()
+            .next()
+            .map(|at| now.saturating_duration_since(*at))
+            .unwrap_or_default()
+    }
+
+    /// The watcher's link is too full to take more frames without adding lag.
+    pub fn behind(&self, now: Instant, rtt: Duration) -> bool {
+        self.oldest(now) > WATCHER_BEHIND.max(rtt * 3)
+    }
+}
 
 /// A running screen share.
 #[derive(Debug)]
@@ -49,6 +105,9 @@ struct ShareStats {
     /// Copies queued for watchers, and copies lost to a watcher's full queue.
     forwarded: u32,
     lost: u32,
+    /// Frames not sent to a watcher whose oldest frame waited past [`WATCHER_BEHIND`]: their
+    /// link is full, and more would only add lag.
+    behind: u32,
     /// Frames not sent to a watcher waiting for a keyframe.
     skipped: u32,
     keyframe_requests: u32,
@@ -64,6 +123,7 @@ impl ShareStats {
             over_rate: 0,
             forwarded: 0,
             lost: 0,
+            behind: 0,
             skipped: 0,
             keyframe_requests: 0,
         }
@@ -79,13 +139,15 @@ impl ShareStats {
         tracing::info!(
             "screen share of {user_id}: in {:.1} fps ({} keyframes, {} over the rate limit), \
              {:.0} kbit/s; {watchers} watching: {} frames queued, {} lost to full queues, \
-             {} skipped while waiting for a keyframe, {} keyframe requests",
+             {} held back from watchers behind, {} skipped while waiting for a keyframe, {} \
+             keyframe requests",
             f64::from(self.frames_in) / secs,
             self.keyframes_in,
             self.over_rate,
             self.bytes_in as f64 * 8.0 / 1000.0 / secs,
             self.forwarded,
             self.lost,
+            self.behind,
             self.skipped,
             self.keyframe_requests,
         );
@@ -330,12 +392,23 @@ impl Voice {
         share.tokens -= 1.0;
         voice::set_video_sender_id(&mut frame, participant_id);
         let frame = Bytes::from(frame);
-        let (mut forwarded, mut lost, mut skipped, mut watchers) = (0, 0, 0, 0);
+        let (mut forwarded, mut lost, mut behind, mut skipped, mut watchers) = (0, 0, 0, 0, 0);
         for (&id, member) in &mut room.members {
             if id == participant_id || !member.watching.contains(&participant_id) {
                 continue;
             }
             watchers += 1;
+            let Some(conn) = conns.get(&member.conn_id) else {
+                continue;
+            };
+            // Their link is full: nothing more until it drains, then they need a keyframe
+            // (asked for below, once they are no longer behind, so a slow watcher does not
+            // keep the sharer making keyframes it cannot take).
+            if conn.link.backlog.behind(now, conn.link.conn.rtt()) {
+                behind += 1;
+                member.resync.insert(participant_id);
+                continue;
+            }
             if member.resync.contains(&participant_id) {
                 if !header.keyframe {
                     skipped += 1;
@@ -343,13 +416,13 @@ impl Voice {
                 }
                 member.resync.remove(&participant_id);
             }
-            if let Some(conn) = conns.get(&member.conn_id) {
-                if conn.link.video.try_send(frame.clone()).is_ok() {
-                    forwarded += 1;
-                } else {
-                    lost += 1;
-                    member.resync.insert(participant_id);
-                }
+            let queued = conn.link.backlog.queued(now);
+            if conn.link.video.try_send((queued, frame.clone())).is_ok() {
+                forwarded += 1;
+            } else {
+                conn.link.backlog.done(queued);
+                lost += 1;
+                member.resync.insert(participant_id);
             }
         }
         if lost > 0 || skipped > 0 {
@@ -362,6 +435,7 @@ impl Voice {
         {
             share.stats.forwarded += forwarded;
             share.stats.lost += lost;
+            share.stats.behind += behind;
             share.stats.skipped += skipped;
             share.stats.maybe_log(user_id, watchers);
         }
@@ -436,5 +510,35 @@ impl Room {
         {
             conn.link.tell(ServerControl::KeyframeRequested {});
         }
+    }
+}
+
+#[cfg(test)]
+mod backlog_tests {
+    use super::*;
+
+    #[test]
+    fn a_watcher_is_behind_while_an_old_frame_is_unacknowledged() {
+        let backlog = VideoBacklog::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let rtt = Duration::from_millis(20);
+        assert!(!backlog.behind(at(0), rtt));
+
+        let first = backlog.queued(at(0));
+        let second = backlog.queued(at(100));
+        assert_eq!(backlog.oldest(at(300)), Duration::from_millis(300));
+        assert!(!backlog.behind(at(300), rtt));
+        assert!(backlog.behind(at(600), rtt));
+
+        // The old one is acknowledged: the next oldest counts.
+        backlog.done(first);
+        assert_eq!(backlog.oldest(at(600)), Duration::from_millis(500));
+        assert!(!backlog.behind(at(600), rtt));
+        // A long round trip gives the link more time.
+        assert!(!backlog.behind(at(1000), Duration::from_millis(400)));
+        assert!(backlog.behind(at(1000), rtt));
+        backlog.done(second);
+        assert!(!backlog.behind(at(5000), rtt));
     }
 }
