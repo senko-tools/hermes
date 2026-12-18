@@ -161,6 +161,14 @@ To narrow it down further:
   received, their spacing and the decode time (`HERMES_SHARE_RES`, `HERMES_SHARE_FPS`,
   `HERMES_SHARE_PREF`, `HERMES_SHARE_SECS` shape it). Frames only flow while the screen changes:
   play a video while it runs.
+- **Play a poor link on one PC** (debug builds only): set `HERMES_NET_SHAPE` before starting a
+  client, for example `$env:HERMES_NET_SHAPE = "up=5mbit,down=20mbit,rtt=80,jitter=20,loss=1,queue=150"`
+  for mobile data. It shapes that client's voice connection (where screen shares run) in both
+  directions: `up`/`down` rate limits (`kbit`, `mbit`), `rtt` added round trip in ms (half each
+  way), `jitter` ms either way (packets stay in order unless `reorder=1`), `loss` percent each
+  way, and `queue` the router buffer in ms at that rate (default 150; packets past it are
+  dropped). Any subset works. The log says `network shaper on: …` when it is active; release
+  builds ignore the variable.
 
 Task Manager → Performance → GPU shows the "Video Encode" and "Video Decode" engines: with hardware
 encoding they carry the work instead of the CPU.

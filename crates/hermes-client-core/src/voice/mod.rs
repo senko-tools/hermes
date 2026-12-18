@@ -35,6 +35,9 @@ use crate::volumes::UserVolumes;
 
 mod keys;
 mod screen;
+// Debug builds only: `HERMES_NET_SHAPE` (#104).
+#[cfg(debug_assertions)]
+mod shaper;
 mod transport;
 
 use keys::*;

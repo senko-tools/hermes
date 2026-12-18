@@ -105,7 +105,7 @@ pub async fn connect_addr(
     } else {
         "0.0.0.0:0".parse().expect("valid")
     };
-    let mut endpoint = quinn::Endpoint::client(bind).map_err(|e| e.to_string())?;
+    let mut endpoint = client_endpoint(bind).map_err(|e| e.to_string())?;
     endpoint.set_default_client_config(config);
     let host = quic.host.as_str();
     let server_name = if host.parse::<std::net::IpAddr>().is_ok() || host.is_empty() {
@@ -121,6 +121,16 @@ pub async fn connect_addr(
         Ok(Err(err)) => Err(err.to_string()),
         Err(_) => Err(TIMED_OUT.to_owned()),
     }
+}
+
+/// The voice connection's endpoint. In debug builds `HERMES_NET_SHAPE` puts a network shaper
+/// under its socket (see `shaper`); release builds do not have it.
+fn client_endpoint(bind: SocketAddr) -> std::io::Result<quinn::Endpoint> {
+    #[cfg(debug_assertions)]
+    if let Some(shape) = super::shaper::from_env() {
+        return super::shaper::client_endpoint(bind, &shape);
+    }
+    quinn::Endpoint::client(bind)
 }
 
 pub(super) fn transport_config() -> quinn::TransportConfig {
