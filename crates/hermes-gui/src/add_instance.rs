@@ -156,6 +156,41 @@ impl Shell {
             self.jump_to(inst, channel, message, window, cx);
             return;
         }
+        // An invite to a server one of my accounts is signed in to: join with it (a member
+        // already just gets the server back) and open it, instead of offering a new account.
+        if let Ok(invite) = hermes_client_core::address::InviteLink::parse(&link) {
+            let on_host: Vec<InstanceId> = self
+                .config
+                .instances
+                .iter()
+                .filter(|e| e.url == invite.host)
+                .map(|e| e.id.clone())
+                .collect();
+            let connected = |i: &InstanceId| {
+                self.core.status(i) == hermes_client_core::gateway::ConnStatus::Connected
+            };
+            let account = self
+                .default_account()
+                .filter(|d| on_host.contains(d) && connected(d))
+                .or_else(|| on_host.iter().find(|i| connected(i)).cloned());
+            if let Some(inst) = account {
+                let core = self.core.clone();
+                let code = invite.code;
+                let at = inst.clone();
+                self.run(
+                    cx,
+                    async move { core.join_invite(&at, &code).await.map(|s| s.space.id) },
+                    move |this, joined, window, cx| match joined {
+                        Ok(space) => {
+                            this.close_pages(cx);
+                            this.select_space(inst, space, window, cx);
+                        }
+                        Err(err) => this.error(format!("Could not join: {err}"), cx),
+                    },
+                );
+                return;
+            }
+        }
         self.open_add_instance(link, window, cx);
         self.submit_address(cx);
     }

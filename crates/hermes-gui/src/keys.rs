@@ -66,6 +66,25 @@ impl Shell {
         let typing = window
             .focused(cx)
             .is_some_and(|focus| focus != self.root_focus);
+        // Tab and Shift+Tab walk the controls that are tab stops (#31), from the page or from
+        // one of them; a text field keeps Tab.
+        if key == "tab" && !(m.control || m.alt || m.platform) {
+            let on_control = self
+                .control_focus
+                .borrow()
+                .values()
+                .any(|focus| focus.is_focused(window));
+            if !typing || on_control {
+                if m.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         if typing && !(m.control || m.alt || m.platform) {
             return;
         }

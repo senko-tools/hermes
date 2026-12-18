@@ -83,6 +83,11 @@ How to write it:
 - A voice channel's page no longer has a chat button that opened an empty chat which never loaded
 - A server's tooltip no longer covers its right-click menu, and the menu only offers Move up or Move down where the server can move
 - "View server as" says so when the server has no roles besides @everyone
+- Tab and Shift+Tab now move between buttons, links and list entries in settings, with the focus ring; Enter or Space presses them
+- Opening an invite link for a server you are already signed in to joins with that account (or just opens the server) instead of asking you to create an account
+- A signed-out account's row keeps "Sign in" visible when its name is long
+- An empty voice channel says "Nobody is here yet" in the middle of the page
+- The "Enter sends" setting explains what Enter does when it is off
 - Text and buttons in the built-in themes meet the WCAG AA contrast guideline: darker red buttons in Dark, a deeper gold accent, green and amber in Light, a lighter error red in Neko
 - Members who may not start a channel key no longer get an error while answering another device's key request
 - Copying selected messages with Markdown off copies the text as shown, not formatted

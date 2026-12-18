@@ -126,7 +126,7 @@ impl Shell {
             HashSet::new()
         };
         let summary = match people.len() {
-            0 => "Nobody is here yet".to_owned(),
+            0 => String::new(),
             1 => "1 person".to_owned(),
             n => format!("{n} people"),
         };
@@ -224,12 +224,16 @@ impl Shell {
             .gap(px(12.))
             .p(px(16.))
             .when(in_call, |d| d.pb(px(84.)))
-            .child(
-                div()
-                    .text_size(theme::caption_size())
-                    .text_color(theme::text_tertiary())
-                    .child(summary),
-            )
+            // An empty room says so in the middle, like other empty pages; the count is for
+            // rooms with someone in them.
+            .when(!people.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(theme::caption_size())
+                        .text_color(theme::text_tertiary())
+                        .child(summary),
+                )
+            })
             .child(
                 div()
                     .id("voice-tiles")
@@ -250,6 +254,14 @@ impl Shell {
                     .overflow_y_scroll()
                     .gap(px(TILE_GAP))
                     .child(measure)
+                    .when(people.is_empty(), |d| {
+                        d.child(theme::empty_state(
+                            format!("voice-empty-{channel}"),
+                            assets::VOLUME,
+                            "Nobody is here yet",
+                            "Join voice to start talking.",
+                        ))
+                    })
                     .children(lines),
             )
             .when_some(

@@ -123,7 +123,7 @@ impl Shell {
                     self,
                     cx,
                     "Enter sends",
-                    "Shift+Enter starts a new line.",
+                    "Shift+Enter starts a new line. Off: Enter starts a new line, Shift+Enter or Ctrl+Enter sends.",
                     buffer.enter_sends
                 ),
             ],

@@ -95,9 +95,8 @@ impl Shell {
                 ConnStatus::Failed { reason } => {
                     format!("{}: {reason}", self.core.account_label(&inst))
                 }
-                ConnStatus::LoggedOut => {
-                    format!("{}: sign in", self.core.account_label(&inst))
-                }
+                // "Sign in" goes after the name on its own, so a long name never cuts it off.
+                ConnStatus::LoggedOut => self.core.account_label(&inst),
             };
             let logged_out = status == ConnStatus::LoggedOut;
             let id = SharedString::from(format!("notice-{inst}"));
@@ -111,6 +110,14 @@ impl Shell {
                 })
                 .child(icon(assets::SERVER, 16., theme::text_tertiary()))
                 .child(div().flex_1().min_w_0().truncate().child(text))
+                .when(logged_out, |d| {
+                    d.child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Sign in"),
+                    )
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if logged_out {
                         this.sign_in(&inst, window, cx);
