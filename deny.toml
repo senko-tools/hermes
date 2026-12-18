@@ -1,0 +1,78 @@
+# cargo-deny (https://embarkstudios.github.io/cargo-deny/): security advisories, licences,
+# duplicate versions and crate sources. Run locally with `cargo deny check`; CI runs it on Linux
+# (.github/workflows/ci.yml, .forgejo/workflows/ci.yml). The crate audit behind it is issue #92.
+
+[graph]
+# The platforms the server and the clients ship on, whatever the host is.
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+# Vulnerabilities always fail. Unmaintained crates fail only when one of our own crates uses them
+# directly; deeper in the tree they are left to the crates that pull them in.
+unmaintained = "workspace"
+yanked = "warn"
+# Every ignore says why it is safe for now and what removes it. Drop the entry once the fix lands.
+ignore = [
+    # serde_json 1.0.154 (pinned in Cargo.toml). Fixed in 1.0.157: bump the pin, then drop all
+    # three. 0650 is the one that matters: `raw_value` is on (axum, gpui), so a crafted
+    # "$serde_json::private::RawValue" key can overflow the stack when parsing untrusted input.
+    # 0649 needs RawValue deserialized from a Map, 0659 a map with bool keys; we do neither.
+    { id = "RUSTSEC-2026-0650", reason = "serde_json stack overflow; fixed in 1.0.157, bump the =1.0.154 pin (#103)" },
+    { id = "RUSTSEC-2026-0649", reason = "serde_json RawValue from Map; not used by our code; fixed in 1.0.157 (#103)" },
+    { id = "RUSTSEC-2026-0659", reason = "serde_json bool map keys; not used by our code; fixed in 1.0.156 (#103)" },
+    # zstd 0.13.3 (pinned): only the raw `with_context` constructors are affected; we use
+    # `with_ref_prefix`, `new` and `encode_all`/`decode_all`. Fixed in 0.13.4.
+    { id = "RUSTSEC-2026-0391", reason = "zstd with_context not used; fixed in 0.13.4, bump the pin (#103)" },
+    # url 2.5.8: only `Url::origin()` on nested blob: URLs; our code never calls it. Fixed in
+    # 2.5.9 (a Cargo.lock update).
+    { id = "RUSTSEC-2026-0592", reason = "url Url::origin not called by our code; fixed in 2.5.9 via cargo update (#103)" },
+    # curve25519-dalek 5.0.0: only the AVX-512 backend, which needs an explicit cfg or
+    # target features we never set. Fixed in 5.1.0 (a Cargo.lock update).
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend not enabled; fixed in 5.1.0 via cargo update (#103)" },
+    # libsqlite3-sys 0.37.0 (bundled SQLite < 3.54): needs a database file plus a crafted -wal
+    # written by a less trusted party; the server only opens its own database. sqlx 0.9.0 caps
+    # libsqlite3-sys below 0.38, so there is no fix until sqlx allows 0.39.
+    { id = "RUSTSEC-2026-0459", reason = "needs an attacker-written db + wal pair; no fix reachable until sqlx allows libsqlite3-sys 0.39" },
+]
+
+[licenses]
+# Licences the dependency tree uses today. Our own crates are GPL-3.0-or-later (clients),
+# AGPL-3.0-or-later (server) and MIT OR Apache-2.0 (hermes-proto). A new licence fails the check
+# on purpose: look at it before adding it here.
+allow = [
+    "0BSD",
+    "AGPL-3.0-or-later",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "GPL-3.0-or-later",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+# Many duplicates come from gpui and other crates we do not control (see issue #92): report
+# them, do not fail.
+multiple-versions = "warn"
+# Our crates depend on each other by path with no version, which cargo-deny counts as a wildcard
+# because they are not marked `publish = false`. Every registry dependency is pinned with `=`.
+wildcards = "allow"
+highlight = "all"
+
+[sources]
+# Only crates.io; the patched gpui crates in vendor/ are path dependencies, which are always
+# allowed. Any git dependency has to be added here on purpose.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -1,6 +1,6 @@
 name: CI
 
-# Linux CI on Forgejo Actions (git.8w.fi): the same fmt, clippy and test checks as
+# Linux CI on Forgejo Actions (git.8w.fi): the same fmt, cargo-deny, clippy and test checks as
 # .github/workflows/ci.yml, which still runs the Windows build on GitHub.
 #
 # Runner image: whatever the runner maps `ubuntu-latest` to (often a Debian image with only
@@ -63,6 +63,28 @@ jobs:
           components: rustfmt
       - name: Format
         run: cargo fmt --all --check
+
+  deny:
+    name: cargo-deny
+    # Security advisories, licences, duplicate versions and crate sources (deny.toml). It reads
+    # Cargo.lock and the manifests only: no system libraries, no build cache.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install git, curl and a C compiler
+        # Checkout needs git, rustup's installer needs curl, building cargo-deny needs cc.
+        run: |
+          if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v cc >/dev/null; then
+            apt="$(command -v sudo || true) env DEBIAN_FRONTEND=noninteractive apt-get"
+            $apt update
+            $apt install -y --no-install-recommends git curl ca-certificates build-essential
+          fi
+      - uses: https://code.forgejo.org/actions/checkout@v7
+      - uses: https://github.com/dtolnay/rust-toolchain@stable
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+      - name: cargo deny check
+        run: cargo deny --all-features --locked check
 
   check:
     name: clippy and test

@@ -16,6 +16,19 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  # Security advisories, licences, duplicate versions and crate sources (deny.toml). It reads
+  # Cargo.lock and the manifests only, so it needs no build and runs once, on Linux.
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          rust-version: stable
+          arguments: --all-features --locked
+          command: check
+
   check:
     name: ${{ matrix.os }}
     strategy:
