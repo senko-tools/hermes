@@ -220,6 +220,80 @@ pub struct AdminSettings {
     pub delete_messages_on_removal: bool,
 }
 
+/// `GET /admin/health` (instance admins, #103): numbers about the running server, so choices
+/// such as splitting the voice lock are made on measurements. Counts are as of the request;
+/// timings and sizes are since the server started. Every field has a default, so a client can
+/// read the answer of a server that reports more or less.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerHealth {
+    pub uptime_secs: u64,
+    pub gateway: GatewayHealth,
+    pub voice: VoiceHealth,
+    pub storage: StorageHealth,
+}
+
+/// The gateway part of [`ServerHealth`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GatewayHealth {
+    /// Sessions the server keeps, connected or waiting to be resumed.
+    pub sessions: u32,
+    /// Of those, the ones with an open WebSocket.
+    pub connections: u32,
+    /// Events waiting to be written to the busiest connection.
+    pub queue_max: u32,
+    /// Events waiting to be written, over all connections.
+    pub queue_total: u64,
+    /// Events one connection may have waiting before it is closed (4009).
+    pub queue_capacity: u32,
+    /// Size of the last `ready` sent, in bytes; 0 before the first.
+    pub ready_bytes_last: u64,
+    /// The largest `ready` sent since the server started, in bytes.
+    pub ready_bytes_max: u64,
+}
+
+/// The voice part of [`ServerHealth`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceHealth {
+    /// Open QUIC connections, in a room or not.
+    pub connections: u32,
+    pub rooms: u32,
+    /// People in voice, over all rooms.
+    pub members: u32,
+    /// Screen shares running.
+    pub shares: u32,
+    /// The voice registry lock, taken for every audio packet and video frame.
+    pub lock: LockTimes,
+}
+
+/// How long a lock was waited for and held, in nanoseconds. Percentiles come from power-of-two
+/// buckets, so they are upper bounds: `wait_p50_ns: 128` means half the waits took at most
+/// 128 ns. Maxima are exact.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LockTimes {
+    /// How many times the lock was taken.
+    pub samples: u64,
+    pub wait_p50_ns: u64,
+    pub wait_p99_ns: u64,
+    pub wait_max_ns: u64,
+    pub hold_p50_ns: u64,
+    pub hold_p99_ns: u64,
+    pub hold_max_ns: u64,
+}
+
+/// The storage part of [`ServerHealth`], in bytes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StorageHealth {
+    /// The database file and its write-ahead log.
+    pub database_bytes: u64,
+    /// Uploaded files.
+    pub attachment_bytes: u64,
+}
+
 /// Response of register and login. `token` is sent as `Authorization: Bearer <token>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthResponse {
@@ -849,6 +923,23 @@ mod tests {
 
     use super::*;
     use crate::models::User;
+
+    #[test]
+    fn server_health_reads_partial_answers() {
+        let health: ServerHealth = serde_json::from_value(json!({
+            "uptime_secs": 90,
+            "voice": { "rooms": 2, "lock": { "wait_max_ns": 5000 } },
+            "something_newer": true
+        }))
+        .unwrap();
+        assert_eq!(health.uptime_secs, 90);
+        assert_eq!(health.voice.rooms, 2);
+        assert_eq!(health.voice.lock.wait_max_ns, 5000);
+        assert_eq!(health.gateway, GatewayHealth::default());
+        let back: ServerHealth =
+            serde_json::from_value(serde_json::to_value(&health).unwrap()).unwrap();
+        assert_eq!(back, health);
+    }
 
     #[test]
     fn register_invite_code_is_optional() {

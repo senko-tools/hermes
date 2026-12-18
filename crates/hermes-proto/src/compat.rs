@@ -38,6 +38,9 @@ pub mod features {
     /// Recovery keys and device links (`/users/@me/key-backup`, `/users/@me/key-links`).
     pub const KEY_RECOVERY: &str = "key_recovery";
 
+    /// `GET /admin/health`: numbers about the running server for instance admins.
+    pub const SERVER_HEALTH: &str = "server_health";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
@@ -46,6 +49,7 @@ pub mod features {
         ACCOUNT_RESTORE,
         INSTANCE_OWNER,
         KEY_RECOVERY,
+        SERVER_HEALTH,
     ];
 }
 
