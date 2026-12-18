@@ -81,15 +81,65 @@ async fn invite(core: &Core, inst: &str, server: &TestServer) -> String {
         .code
 }
 
+/// Two voicebots in one room: `speaker` plays six tone bursts and `listener` records them.
+///
+/// A loaded machine (a full parallel `cargo test --workspace` runs several heavy test binaries
+/// at once) can stall the bots long enough to miss a burst or hear two late, so a measurement
+/// that misses the limits is taken once more with fresh bots, and only the second one fails the
+/// test. A real regression misses both; both reports are printed.
 #[tokio::test]
 async fn timing_two_voicebots_measure_loss_and_latency() {
     let server = start("bots").await;
     let (owner, inst) = owner(&server).await;
-    let code = invite(&owner, &inst, &server).await;
-    let listener = Bot::connect(&login(&server, "listener", &code), false)
+    let first = measure(&server, &owner, &inst, 1).await;
+    println!("attempt 1: {first:?}");
+    let Err(why) = within_limits(&first) else {
+        return;
+    };
+    println!("attempt 1 missed the limits ({why}); measuring again with fresh bots");
+    let second = measure(&server, &owner, &inst, 2).await;
+    println!("attempt 2: {second:?}");
+    if let Err(why) = within_limits(&second) {
+        panic!("{why}\nattempt 1: {first:?}\nattempt 2: {second:?}");
+    }
+}
+
+/// Whether a measurement is within the limits for this machine.
+fn within_limits(report: &signal::Report) -> Result<(), String> {
+    // Shared CI runners (two clients and a server on two slow vCPUs) can stall for a moment;
+    // the strict numbers are for real machines.
+    let ci = std::env::var_os("CI").is_some();
+    // One burst of six lost is 10-17 % loss, so the loss limit follows the bursts allowed.
+    let (min_heard, max_loss, max_median) = if ci {
+        (5, 20.0, 750.0)
+    } else {
+        (6, 10.0, 250.0)
+    };
+    if report.heard_bursts < min_heard {
+        return Err(format!(
+            "heard {} bursts, fewer than {min_heard}",
+            report.heard_bursts
+        ));
+    }
+    if report.loss_pct >= max_loss {
+        return Err(format!("{} % loss, {max_loss} % allowed", report.loss_pct));
+    }
+    // Locally: jitter buffer (40–60 ms) + a frame + scheduling.
+    match report.median_latency_ms() {
+        Some(median) if (0.0..max_median).contains(&median) => Ok(()),
+        median => Err(format!(
+            "median latency {median:?} ms, under {max_median} ms allowed"
+        )),
+    }
+}
+
+/// One measurement with a fresh pair of bots (named after `attempt`), who leave afterwards.
+async fn measure(server: &TestServer, owner: &Core, inst: &str, attempt: u32) -> signal::Report {
+    let code = invite(owner, inst, server).await;
+    let listener = Bot::connect(&login(server, &format!("listener{attempt}"), &code), false)
         .await
         .unwrap();
-    let speaker = Bot::connect(&login(&server, "speaker", &code), false)
+    let speaker = Bot::connect(&login(server, &format!("speaker{attempt}"), &code), false)
         .await
         .unwrap();
     listener.join("General").await.unwrap();
@@ -109,28 +159,15 @@ async fn timing_two_voicebots_measure_loss_and_latency() {
     let heard_at = heard_at.unwrap();
     let ms = |t: Instant| t.duration_since(heard_at.min(sent_at)).as_secs_f64() * 1000.0;
     let report = signal::compare(&sent, ms(sent_at), &heard, ms(heard_at));
-    println!("{report:?}");
-    assert_eq!(report.sent_bursts, 6);
-    // Shared CI runners (two clients and a server on two slow vCPUs) can stall for a moment;
-    // the strict numbers are for real machines.
-    let ci = std::env::var_os("CI").is_some();
-    // One burst of six lost is 10-17 % loss, so the loss limit follows the bursts allowed.
-    let (min_heard, max_loss, max_median) = if ci {
-        (5, 20.0, 750.0)
-    } else {
-        (6, 10.0, 250.0)
-    };
-    assert!(report.heard_bursts >= min_heard, "{report:?}");
-    assert!(report.loss_pct < max_loss, "{report:?}");
-    let median = report.median_latency_ms().unwrap();
-    // Locally: jitter buffer (40–60 ms) + a frame + scheduling.
-    assert!((0.0..max_median).contains(&median), "{report:?}");
+    // Not timing: wrong in every attempt, so not retried.
+    assert_eq!(report.sent_bursts, 6, "{report:?}");
     assert!(matches!(
         listener.status(),
         hermes_client_core::VoiceStatus::Connected { .. }
     ));
     speaker.leave().await;
     listener.leave().await;
+    report
 }
 
 #[tokio::test]
