@@ -77,6 +77,7 @@ impl Render for Shell {
                 )
         });
         let main = self.render_page(self.page.clone(), cx);
+        let footer = self.render_page_footer(cx);
         // In a small window the chat needs the room more than the member list does.
         let room = window.viewport_size().width.as_f32() / crate::theme::scale();
         let sidebar_room = if self.sidebar_visible {
@@ -119,17 +120,28 @@ impl Render for Shell {
                     .min_h_0()
                     .child(
                         div()
-                            .relative()
+                            .flex()
+                            .flex_col()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .children(leaving)
-                            .child({
-                                let id =
-                                    gpui_kit::SharedString::from(format!("page-{:?}", self.page));
-                                theme::enter_after_dip(id, main)
-                            })
-                            .children(notices),
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .children(leaving)
+                                    .child({
+                                        let id = gpui_kit::SharedString::from(format!(
+                                            "page-{:?}",
+                                            self.page
+                                        ));
+                                        theme::enter_after_dip(id, main)
+                                    })
+                                    .children(notices),
+                            )
+                            .child(footer),
                     )
                     .children(members),
             );
@@ -347,5 +359,63 @@ impl Shell {
         .absolute()
         .size_0()
         .into_any_element()
+    }
+}
+
+impl Shell {
+    /// The current page's footer (the message box), drawn outside the page's fade: going from
+    /// one chat to another it stays where it is and only its contents change. It fades only when
+    /// a page change also changes its kind; then the old one fades out over it as the page does.
+    fn render_page_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        use gpui_kit::AnimationExt as _;
+        let page = self.page.clone();
+        let footer = self.render_footer(&page, cx);
+        let kind = footer.as_ref().map(|(kind, _)| *kind);
+        if self.footer_seen != self.page_serial {
+            self.footer_seen = self.page_serial;
+            if kind != self.footer_kind {
+                self.footer_serial += 1;
+                self.footer_leaving = self.footer_kind.and(self.leaving.clone());
+            }
+        }
+        self.footer_kind = kind;
+        if self.footer_leaving.as_ref().map(|(_, s)| *s) != self.leaving.as_ref().map(|(_, s)| *s) {
+            self.footer_leaving = None;
+        }
+        let old = self
+            .footer_leaving
+            .clone()
+            .and_then(|(page, serial)| Some((self.render_footer(&page, cx)?.1, serial)))
+            .map(|(old, serial)| {
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .child(old)
+                    .with_animation(
+                        gpui_kit::SharedString::from(format!("footer-out-{serial}")),
+                        gpui_kit::Animation::new(theme::page_out()),
+                        |d, t| d.opacity(1. - t),
+                    )
+            });
+        let (out, into) = (theme::page_out(), theme::page_in());
+        let wait = out.as_secs_f32() / (out + into).as_secs_f32().max(f32::EPSILON);
+        div()
+            .relative()
+            .flex_shrink_0()
+            .w_full()
+            .children(old)
+            .children(footer.map(|(_, footer)| {
+                div().w_full().child(footer).with_animation(
+                    gpui_kit::SharedString::from(format!("footer-in-{}", self.footer_serial)),
+                    gpui_kit::Animation::new(out + into),
+                    move |d, t| {
+                        let t = ((t - wait) / (1. - wait)).clamp(0., 1.);
+                        d.opacity(1. - (1. - t).powi(3))
+                    },
+                )
+            }))
+            .into_any_element()
     }
 }

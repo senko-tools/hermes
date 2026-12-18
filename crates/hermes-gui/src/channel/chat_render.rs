@@ -58,8 +58,6 @@ impl Shell {
             rows::first_new(&view.rows)
                 .filter(|_| !view.unread_jump_done && !view.divider_seen.get()),
         );
-        let selected_count = view.selected.len();
-        let can_send = s.is_some_and(|s| view::can(s, channel, Permissions::SEND_MESSAGES));
         // A previewed server (#96): who it is shown as, and whether they could open this.
         let previewing = s.and_then(|s| view::previewing(s, s.space_of(channel)?));
         if let Some(who) = &previewing
@@ -77,14 +75,6 @@ impl Shell {
                 .child(format!("{who} can't see this channel."))
                 .into_any_element();
         }
-        let reply_name = view.reply_to.map(|id| {
-            s.and_then(|s| {
-                s.window(channel)?
-                    .get(id)
-                    .map(|m| s.display_name(s.space_of(channel), m.author.id))
-            })
-            .unwrap_or_else(|| "a message".into())
-        });
         drop(store);
 
         let content: AnyElement = if !loaded && view.load_failed {
@@ -283,6 +273,61 @@ impl Shell {
                 .into_any_element()
         };
 
+        let drop_key = key.clone();
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                for path in paths.paths().iter().filter(|p| p.is_file()) {
+                    this.start_upload(&drop_key, path.clone(), None, cx);
+                }
+            }))
+            .child(content)
+            .children(self.render_new_devices(&key.0, key.1, cx))
+            .children(self.render_recovery_suggestion(&key.0, key.1, cx))
+            .children(self.render_unencrypted_bar(&key.0, key.1))
+            .into_any_element()
+    }
+
+    /// What sits under a chat: the message box, or the line saying why there is none, or the
+    /// bar of selected messages, with its kind. The shell draws it outside the page's fade, so a
+    /// message box going from one channel to another stays where it is (`Shell::render`).
+    /// `None` where the channel shows nothing (not loaded into a view, or hidden in a preview).
+    pub fn render_chat_footer(
+        &self,
+        inst: InstanceId,
+        channel: Id,
+        cx: &mut Context<Self>,
+    ) -> Option<(FooterKind, AnyElement)> {
+        let key = (inst.clone(), channel);
+        let store = self.core.store();
+        let s = store.instance(&inst);
+        let view = self.chats.get(&key)?;
+        let previewing = s.and_then(|s| view::previewing(s, s.space_of(channel)?));
+        if previewing.is_some()
+            && !s.is_some_and(|s| view::can(s, channel, Permissions::VIEW_CHANNEL))
+        {
+            return None;
+        }
+        let selected_count = view.selected.len();
+        let can_send = s.is_some_and(|s| view::can(s, channel, Permissions::SEND_MESSAGES));
+        let reply_name = view.reply_to.map(|id| {
+            s.and_then(|s| {
+                s.window(channel)?
+                    .get(id)
+                    .map(|m| s.display_name(s.space_of(channel), m.author.id))
+            })
+            .unwrap_or_else(|| "a message".into())
+        });
+        drop(store);
+        let kind = if selected_count > 0 {
+            FooterKind::Selection
+        } else if previewing.is_some() || !can_send {
+            FooterKind::Notice
+        } else {
+            FooterKind::Composer
+        };
         let bottom = if selected_count > 0 {
             self.render_selection_bar(&key, selected_count, cx)
         } else if let Some(who) = &previewing {
@@ -318,21 +363,16 @@ impl Shell {
         };
 
         let drop_key = key.clone();
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
+        let bottom = div()
+            .flex_shrink_0()
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                 for path in paths.paths().iter().filter(|p| p.is_file()) {
                     this.start_upload(&drop_key, path.clone(), None, cx);
                 }
             }))
-            .child(content)
-            .children(self.render_new_devices(&key.0, key.1, cx))
-            .children(self.render_recovery_suggestion(&key.0, key.1, cx))
-            .children(self.render_unencrypted_bar(&key.0, key.1))
             .child(bottom)
-            .into_any_element()
+            .into_any_element();
+        Some((kind, bottom))
     }
 
     pub(super) fn typing_line(&self, s: &InstanceStore, channel: Id) -> Option<String> {

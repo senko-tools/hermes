@@ -83,6 +83,17 @@ pub enum Page {
     Results(Key),
 }
 
+/// What sits under a page, outside its fade (`Shell::render_chat_footer`): the same kind going
+/// from one page to the next stays put.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FooterKind {
+    Composer,
+    /// Why there is no message box (no permission, or a preview).
+    Notice,
+    /// The bar of selected messages.
+    Selection,
+}
+
 /// The rail's selected icon, which decides what the sidebar lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Selected {
@@ -182,6 +193,14 @@ pub struct Shell {
     shown_page: Option<Page>,
     leaving: Option<(Page, u64)>,
     page_serial: u64,
+    /// The footer kind drawn in the last frame, the page serial it was last compared at, and a
+    /// serial for its fade, which only plays when a page change also changed the kind.
+    footer_kind: Option<FooterKind>,
+    footer_seen: u64,
+    footer_serial: u64,
+    /// The footer of the leaving page, when its kind differs from the new one's: it fades out
+    /// with the page (its page serial).
+    footer_leaving: Option<(Page, u64)>,
     /// The message whose file the mouse is over: its highlight stays off.
     pub hovered_file: Option<hermes_client_core::proto::id::Id>,
     /// What the pointer is over, of the things that change on a spring under it (`hover.rs`).

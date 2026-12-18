@@ -29,7 +29,7 @@ use crate::markup::{self, Block, Link, Piece};
 use crate::menu_entries::{self, Action, Target};
 use crate::rows::{self, MessageRow, PendingRow, Row, RowKey};
 use crate::selection::{self, FilePlace, Part};
-use crate::shell::{ChannelKey, Page, Shell};
+use crate::shell::{ChannelKey, FooterKind, Page, Shell};
 use crate::theme::{self, px};
 
 mod attachment_render;

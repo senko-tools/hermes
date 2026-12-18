@@ -79,6 +79,7 @@ How to write it:
 - An encrypted channel message that can't be read yet says why: waiting for a member to share keys, waiting for approval, or written before this device and never shared
 
 ### Fixed
+- Switching between channels no longer makes the message box fade out and back in; only the messages change
 - Text and buttons in the built-in themes meet the WCAG AA contrast guideline: darker red buttons in Dark, a deeper gold accent, green and amber in Light, a lighter error red in Neko
 - Members who may not start a channel key no longer get an error while answering another device's key request
 - Copying selected messages with Markdown off copies the text as shown, not formatted

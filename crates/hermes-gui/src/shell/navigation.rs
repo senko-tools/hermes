@@ -153,6 +153,18 @@ impl Shell {
         }
     }
 
+    /// What `page` shows under it, outside its fade (see `FooterKind`).
+    pub(super) fn render_footer(
+        &mut self,
+        page: &Page,
+        cx: &mut Context<Self>,
+    ) -> Option<(FooterKind, AnyElement)> {
+        match page {
+            Page::Chat(inst, channel) => self.render_chat_footer(inst.clone(), *channel, cx),
+            _ => None,
+        }
+    }
+
     /// When the page changed since the last frame, the old one fades out under the new one
     /// fading in, for `theme::fade()`. A voice page is never drawn twice (it holds share video), and
     /// result pages share one search field, so those only fade in.
