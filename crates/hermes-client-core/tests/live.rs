@@ -4,107 +4,21 @@
 
 mod common;
 
-use std::path::PathBuf;
 use std::time::Duration;
 
-use hermes_client_core::address::{Fingerprint, HostPort, InviteLink};
+use hermes_client_core::address::Fingerprint;
 use hermes_client_core::gateway::ConnStatus;
 use hermes_client_core::proto::api::CreateInviteRequest;
 use hermes_client_core::proto::e2ee::{KeyHandover, KeyPolicy, MessageLock};
 use hermes_client_core::proto::id::Id;
 use hermes_client_core::store::{Changed, PendingState};
-use hermes_client_core::{
-    CertStatus, Core, CoreError, CoreEvent, CoreEvents, CoreOptions, Draft, InstanceId,
+use hermes_client_core::{CertStatus, Core, CoreError, CoreEvent, CoreEvents, Draft, InstanceId};
+
+use common::{
+    CHANNEL_STATE_MAX_AGE, TestServer, WAIT, channel_pair, core, draft, eventually, general, join,
+    new_device, reads, say, shown, sign_up, start, start_with, wait_for, wait_for_device,
+    wait_for_window, wait_links, wait_status,
 };
-
-use common::{WAIT, wait_for};
-
-/// A server from `hermes_server::testing`, with what these tests use of its invite link.
-struct TestServer {
-    host: HostPort,
-    setup_code: String,
-    fingerprint: Fingerprint,
-    dir: PathBuf,
-    _server: hermes_server::testing::TestServer,
-}
-
-async fn start(name: &str) -> TestServer {
-    start_with(name, false).await
-}
-
-async fn start_with(name: &str, encrypted_channels: bool) -> TestServer {
-    let server = hermes_server::testing::spawn(&format!("cc-live-{name}"), false, |c| {
-        c.instance.name = "Live".into();
-        c.privacy.require_channel_encryption = encrypted_channels;
-    })
-    .await;
-    let link = InviteLink::parse(&server.link).unwrap();
-    TestServer {
-        host: HostPort::parse(&server.host()).unwrap(),
-        setup_code: link.code,
-        fingerprint: link.fingerprint.unwrap(),
-        dir: server.dir.clone(),
-        _server: server,
-    }
-}
-
-/// What clients remember of a channel's keys, short so tests can wait it out.
-const CHANNEL_STATE_MAX_AGE: Duration = Duration::from_secs(2);
-
-fn core() -> (Core, CoreEvents) {
-    let options = CoreOptions {
-        channel_state_max_age: CHANNEL_STATE_MAX_AGE,
-        ..CoreOptions::in_memory("hermes-test")
-    };
-    Core::new(Default::default(), options)
-}
-
-/// Waits for an event matching `f`, skipping others.
-async fn wait_status(events: &mut CoreEvents, inst: &str, want: ConnStatus) {
-    wait_for(events, &format!("{want:?}"), |e| {
-        matches!(e, CoreEvent::InstanceStatus { inst: i, status } if i == inst && *status == want)
-    })
-    .await;
-}
-
-/// Polls `f` on the store until it is true.
-async fn eventually(core: &Core, what: &str, f: impl Fn(&hermes_client_core::Store) -> bool) {
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while !f(&core.store()) {
-        assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-/// Registers and connects; returns the instance ID once `ready` arrived.
-async fn sign_up(
-    server: &TestServer,
-    core: &Core,
-    events: &mut CoreEvents,
-    username: &str,
-    invite: Option<&str>,
-) -> InstanceId {
-    core.trust_fingerprint(&server.host, server.fingerprint)
-        .unwrap();
-    let inst = core
-        .register(&server.host, username, "correct horse", invite)
-        .await
-        .unwrap();
-    wait_status(events, &inst, ConnStatus::Connected).await;
-    inst
-}
-
-fn general(core: &Core, inst: &str) -> (Id, Id) {
-    let store = core.store();
-    let s = store.instance(inst).unwrap();
-    let space = s.spaces.values().next().unwrap();
-    let channel = space
-        .channels
-        .values()
-        .find(|c| c.name.as_deref() == Some("general"))
-        .unwrap();
-    (space.space.id, channel.id)
-}
 
 #[tokio::test]
 async fn probe_pin_register_and_chat() {
@@ -512,62 +426,6 @@ async fn dm_pair(
     (alice, alice_events, a, bob, bob_events, b, dm)
 }
 
-/// Until the server hands out a device for `user`.
-async fn wait_for_device(core: &Core, inst: &str, user: Id) {
-    let deadline = tokio::time::Instant::now() + WAIT;
-    loop {
-        let found = core
-            .rest(inst)
-            .unwrap()
-            .query_devices(&[user])
-            .await
-            .unwrap();
-        if found[0].devices.iter().any(|d| !d.revoked) {
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "no device for {user}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-async fn wait_for_window(core: &Core, inst: &str, channel: Id, text: &str) {
-    let what = format!("{text:?} to arrive");
-    let deadline = tokio::time::Instant::now() + WAIT;
-    loop {
-        let _ = core
-            .load_history(
-                inst,
-                channel,
-                hermes_client_core::store::HistoryAnchor::Latest,
-            )
-            .await;
-        let found = core
-            .store()
-            .instance(inst)
-            .and_then(|s| s.window(channel))
-            .is_some_and(|w| w.messages.iter().any(|m| m.content == text));
-        if found {
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-fn draft(text: &str) -> Draft {
-    Draft {
-        content: text.into(),
-        reply_to: None,
-        attachments: vec![],
-    }
-}
-
 #[tokio::test]
 async fn the_server_only_ever_sees_ciphertext_of_direct_messages() {
     let server = start("e2ee-dm").await;
@@ -941,52 +799,6 @@ async fn nothing_is_sent_in_clear_to_someone_without_keys() {
         .unwrap();
     assert!(raw.iter().all(|m| !m.content.contains("to nobody")));
     let _ = a_events.try_recv();
-}
-
-/// Alice, with the first server, and Bob, who has joined it.
-async fn channel_pair(server: &TestServer) -> (Core, CoreEvents, InstanceId, Id, Id, String) {
-    let (alice, mut alice_events) = core();
-    let a = sign_up(
-        server,
-        &alice,
-        &mut alice_events,
-        "alice",
-        Some(&server.setup_code),
-    )
-    .await;
-    let (space, channel) = general(&alice, &a);
-    let invite = alice
-        .rest(&a)
-        .unwrap()
-        .create_invite(space, &CreateInviteRequest::default())
-        .await
-        .unwrap();
-    let alice_id = alice.store().instance(&a).unwrap().me_id().unwrap();
-    wait_for_device(&alice, &a, alice_id).await;
-    alice.open_channel(&a, channel).await.unwrap();
-    (alice, alice_events, a, space, channel, invite.code)
-}
-
-async fn join(server: &TestServer, invite: &str) -> (Core, CoreEvents, InstanceId) {
-    let (bob, mut events) = core();
-    let b = sign_up(server, &bob, &mut events, "bob", Some(invite)).await;
-    let bob_id = bob.store().instance(&b).unwrap().me_id().unwrap();
-    wait_for_device(&bob, &b, bob_id).await;
-    (bob, events, b)
-}
-
-/// Sends and waits for the server to have it.
-async fn say(core: &Core, inst: &str, channel: Id, text: &str) {
-    core.send_message(inst, channel, draft(text)).unwrap();
-    wait_for_window(core, inst, channel, text).await;
-}
-
-fn shown(core: &Core, inst: &str, channel: Id) -> Vec<String> {
-    core.store()
-        .instance(inst)
-        .and_then(|s| s.window(channel))
-        .map(|w| w.messages.iter().map(|m| m.content.clone()).collect())
-        .unwrap_or_default()
 }
 
 #[tokio::test]
@@ -1530,45 +1342,6 @@ async fn a_second_account_on_one_server_stays_beside_the_first() {
         2,
         "Alice's new session and the check's: the replaced one ended"
     );
-}
-
-/// Until `core`'s links on `inst` match `f`; returns them.
-async fn wait_links(
-    core: &Core,
-    inst: &str,
-    what: &str,
-    f: impl Fn(&[hermes_client_core::key_recovery::KeyLinkView]) -> bool,
-) -> Vec<hermes_client_core::key_recovery::KeyLinkView> {
-    let deadline = tokio::time::Instant::now() + WAIT;
-    loop {
-        let links = core.key_links(inst);
-        if f(&links) {
-            return links;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-/// Signs `username` in on a new device.
-async fn new_device(server: &TestServer, username: &str) -> (Core, CoreEvents, InstanceId) {
-    let (device, mut events) = core();
-    device
-        .trust_fingerprint(&server.host, server.fingerprint)
-        .unwrap();
-    let inst = device
-        .login(&server.host, username, "correct horse")
-        .await
-        .unwrap();
-    wait_status(&mut events, &inst, ConnStatus::Connected).await;
-    (device, events, inst)
-}
-
-fn reads(core: &Core, inst: &str, channel: Id, text: &str) -> bool {
-    core.store()
-        .instance(inst)
-        .and_then(|s| s.window(channel))
-        .is_some_and(|w| w.messages.iter().any(|m| m.content == text))
 }
 
 #[tokio::test]
