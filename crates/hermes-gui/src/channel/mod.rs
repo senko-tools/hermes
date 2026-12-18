@@ -41,6 +41,7 @@ mod files;
 mod list;
 mod markup_render;
 mod message_actions;
+mod message_parts;
 mod message_render;
 mod open;
 mod scramble;

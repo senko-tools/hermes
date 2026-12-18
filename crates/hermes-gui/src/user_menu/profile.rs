@@ -141,6 +141,74 @@ impl Shell {
         if self.crop.is_some() {
             return None;
         }
+        let (f, pictures) = self.profile_facts(card)?;
+
+        let handle_row = self.profile_handle_row(f.handle.clone(), cx);
+        let details = self.profile_details(&f, card.bio.clone().filter(|b| !b.is_empty()), cx);
+        let buttons = self.profile_buttons(&f, cx);
+        let parts = card.parts.clone();
+        let banner_box =
+            self.profile_banner(&f, pictures.banner, pictures.banner_marker, &parts, cx);
+        let avatar_box = self.profile_avatar(&f, pictures.avatar, &parts, cx);
+        let name_line = self.profile_name_line(&f, cx);
+        let status = self.profile_status(&f, cx);
+
+        Some(crate::modal::popup(
+            "profile-card-in",
+            card.at,
+            CARD_WIDTH,
+            self.viewport,
+            crate::modal::popup_card("profile-card", CARD_WIDTH)
+                .relative()
+                .overflow_hidden()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    // A menu of the card is open: that press closes the menu, not the card.
+                    if this.menu.is_some() && !crate::modal::closing("menu") {
+                        return;
+                    }
+                    this.save_profile_field(cx);
+                    if let Some(card) = &this.profile
+                        && !crate::modal::closing("profile-card-in")
+                    {
+                        let key = crate::modal::PopupKey::Profile(card.inst.clone(), card.user);
+                        this.note_dismissed(key);
+                    }
+                    this.close_later("profile-card-in", |s| s.profile = None, cx);
+                    cx.notify();
+                }))
+                // gpui clips to the card's box, not its rounded corners: the band rounds its own
+                // (the card's radius less its border).
+                .child(banner_box)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .px(px(16.))
+                        .pb(px(16.))
+                        // The picture sits over the band's lower edge.
+                        .child(div().mt(px(-44.)).p(px(4.)).self_start().child(avatar_box))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(name_line)
+                                .children(handle_row),
+                        )
+                        .children(status)
+                        .when(!details.is_empty(), |d| {
+                            d.child(div().h(px(1.)).bg(theme::border()))
+                                .children(details)
+                        })
+                        .children(buttons),
+                ),
+        ))
+    }
+
+    /// What the open card shows about its person, read from the store (which is let go before
+    /// any of it is drawn), and their pictures.
+    fn profile_facts(&self, card: &ProfileCard) -> Option<(ProfileFacts, ProfilePictures)> {
         let (inst, user) = (card.inst.clone(), card.user);
         let store = self.core.store();
         let s = store.instance(&inst)?;
@@ -153,12 +221,6 @@ impl Shell {
         let mine = s.me_id() == Some(user);
         let with_bio = s.has_feature(hermes_client_core::proto::compat::features::BIO);
         let editing = card.field.as_ref().map(|f| (f.field, f.input.clone()));
-        let editing_of = |field: ProfileField| {
-            editing
-                .clone()
-                .filter(|(f, _)| *f == field)
-                .map(|(_, input)| input)
-        };
         let member = card
             .space
             .and_then(|space| s.spaces.get(&space))
@@ -216,17 +278,39 @@ impl Shell {
         });
         let banner = self.banner_picture(&inst, found);
         drop(store);
-
-        let section = |title: &'static str| {
-            div()
-                .text_size(theme::caption_size())
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::text_tertiary())
-                .child(title.to_uppercase())
+        let facts = ProfileFacts {
+            inst,
+            user,
+            name,
+            handle,
+            status,
+            mine,
+            with_bio,
+            editing,
+            joined,
+            roles,
+            band,
+            presence,
+            last_online,
+            in_voice,
         };
-        // Only the name and the copy icon copy it, not the empty rest of the line.
+        let pictures = ProfilePictures {
+            avatar,
+            banner_marker,
+            banner,
+        };
+        Some((facts, pictures))
+    }
+
+    /// Their handle under the name. Only the name and the copy icon copy it, not the empty rest
+    /// of the line.
+    fn profile_handle_row(
+        &self,
+        handle: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::Stateful<gpui_kit::Div>> {
         let handle_hot = self.is_hovered("profile-handle");
-        let handle_row = handle.map(|h| {
+        handle.map(|h| {
             let copied = h.clone();
             div()
                 .id("profile-handle")
@@ -254,10 +338,19 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.copy(copied.clone(), "Name", cx);
                 }))
-        });
+        })
+    }
+
+    /// The sections under the line: "About me" (to add or change on my card), member since,
+    /// my note, last online, in voice, and their roles.
+    fn profile_details(
+        &self,
+        f: &ProfileFacts,
+        bio: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut details: Vec<AnyElement> = Vec::new();
-        let bio = card.bio.clone().filter(|b| !b.is_empty());
-        if mine && with_bio {
+        if f.mine && f.with_bio {
             let about = |text: AnyElement| {
                 div()
                     .flex()
@@ -267,7 +360,7 @@ impl Shell {
                     .child(text)
                     .into_any_element()
             };
-            details.push(match (editing_of(ProfileField::Bio), bio) {
+            details.push(match (f.editing_of(ProfileField::Bio), bio) {
                 (Some(input), _) => about(field_input(&input, theme::secondary_size(), false)),
                 (None, Some(bio)) => about(self.editable_text(
                     ProfileField::Bio,
@@ -288,112 +381,75 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        if let Some(joined) = joined {
-            details.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(section("Member since"))
-                    .child(joined)
-                    .into_any_element(),
-            );
+        let plain = [
+            ("Member since", f.joined.clone()),
+            ("Your note", self.core.note(&f.inst, f.user)),
+            ("Last online", f.last_online.clone()),
+        ];
+        for (title, text) in plain {
+            if let Some(text) = text {
+                details.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(section(title))
+                        .child(text)
+                        .into_any_element(),
+                );
+            }
         }
-        if let Some(note) = self.core.note(&card.inst, card.user) {
-            details.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(section("Your note"))
-                    .child(note)
-                    .into_any_element(),
-            );
+        if let Some(place) = f.in_voice.clone() {
+            details.push(self.profile_in_voice(f, place));
         }
-        if let Some(last_online) = last_online {
-            details.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(section("Last online"))
-                    .child(last_online)
-                    .into_any_element(),
-            );
+        if !f.roles.is_empty() {
+            details.push(profile_roles(f.roles.clone()));
         }
-        if let Some(place) = in_voice.clone() {
-            let speaking = self.core.is_speaking(&inst, user);
-            details.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(section("In voice"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            // The speaker swells while they talk.
-                            .child(
-                                crate::assets::icon(crate::assets::VOLUME, 14., theme::speaking())
-                                    .with_spring(
-                                        "profile-speaking",
-                                        gpui_kit::SpringAnimation::new(crate::theme::paced(
-                                            theme::SPRING_TOGGLE,
-                                        ))
-                                        .to(speaking),
-                                        |d, phase| {
-                                            let pop = 1. + 0.2 * phase.0.clamp(0., 1.2);
-                                            d.with_transformation(gpui_kit::Transformation::scale(
-                                                gpui_kit::size(pop, pop),
-                                            ))
-                                        },
-                                    ),
-                            )
-                            .child(div().min_w_0().truncate().child(place)),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if !roles.is_empty() {
-            details.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(section("Roles"))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(4.))
-                            .children(roles.into_iter().map(|(role, color)| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .px(px(6.))
-                                    .py(px(2.))
-                                    .rounded(theme::radius_small())
-                                    .bg(theme::raised())
-                                    .text_size(theme::caption_size())
-                                    .child(
-                                        div()
-                                            .size(px(8.))
-                                            .rounded(theme::radius_small())
-                                            .bg(color.unwrap_or_else(theme::text_secondary)),
-                                    )
-                                    .child(role)
-                            })),
-                    )
-                    .into_any_element(),
-            );
-        }
+        details
+    }
 
-        let message_inst = inst.clone();
-        let volume_inst = inst.clone();
-        let buttons = (!mine).then(|| {
+    /// "In voice": where they talk, beside a speaker that swells while they do.
+    fn profile_in_voice(&self, f: &ProfileFacts, place: String) -> AnyElement {
+        let speaking = self.core.is_speaking(&f.inst, f.user);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(section("In voice"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    // The speaker swells while they talk.
+                    .child(
+                        crate::assets::icon(crate::assets::VOLUME, 14., theme::speaking())
+                            .with_spring(
+                                "profile-speaking",
+                                gpui_kit::SpringAnimation::new(crate::theme::paced(
+                                    theme::SPRING_TOGGLE,
+                                ))
+                                .to(speaking),
+                                |d, phase| {
+                                    let pop = 1. + 0.2 * phase.0.clamp(0., 1.2);
+                                    d.with_transformation(gpui_kit::Transformation::scale(
+                                        gpui_kit::size(pop, pop),
+                                    ))
+                                },
+                            ),
+                    )
+                    .child(div().min_w_0().truncate().child(place)),
+            )
+            .into_any_element()
+    }
+
+    /// The buttons at the bottom of someone else's card: Message, and Volume while they are in
+    /// voice.
+    fn profile_buttons(&self, f: &ProfileFacts, cx: &mut Context<Self>) -> Option<gpui_kit::Div> {
+        let user = f.user;
+        let message_inst = f.inst.clone();
+        let volume_inst = f.inst.clone();
+        (!f.mine).then(|| {
             div()
                 .flex()
                 .gap(px(8.))
@@ -414,7 +470,7 @@ impl Shell {
                             .render(self, cx),
                     ),
                 )
-                .when(in_voice.is_some(), |d| {
+                .when(f.in_voice.is_some(), |d| {
                     d.child(
                         crate::ui::Button::new("profile-volume", "Volume…")
                             .on_click(move |this, window, cx| {
@@ -425,16 +481,26 @@ impl Shell {
                             .render(self, cx),
                     )
                 })
-        });
+        })
+    }
 
+    /// The banner at the top, or a band in their top role's colour. On my card a click opens its
+    /// menu, with a shade and a pencil under the pointer.
+    fn profile_banner(
+        &self,
+        f: &ProfileFacts,
+        banner: Option<std::sync::Arc<gpui_kit::RenderImage>>,
+        banner_marker: Option<AnyElement>,
+        parts: &ProfileParts,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         // A banner is 5:2 across the card; without one, a shorter band of colour.
         let banner_height = if banner.is_some() {
             (CARD_WIDTH - 2.) * 0.4
         } else {
             64.
         };
-        let parts = card.parts.clone();
-        let banner_box = div()
+        div()
             .id("profile-banner-box")
             .children(banner_marker)
             .relative()
@@ -444,7 +510,7 @@ impl Shell {
             // Not under a banner: each layer fades on its own, so a band there would show
             // through the banner while the card goes.
             .when(banner.is_none(), |d| {
-                d.bg(theme::mix(theme::sidebar(), band, 0.75))
+                d.bg(theme::mix(theme::sidebar(), f.band, 0.75))
             })
             .children(banner.map(|picture| {
                 gpui_kit::img(picture)
@@ -453,7 +519,7 @@ impl Shell {
                     .object_fit(gpui_kit::ObjectFit::Cover)
                     .id("profile-banner")
             }))
-            .when(mine, |d| {
+            .when(f.mine, |d| {
                 let hot = self.is_hovered("profile-banner-edit");
                 d.cursor_pointer()
                     .on_hover(self.track_hover("profile-banner-edit", cx))
@@ -476,14 +542,25 @@ impl Shell {
                             this.open_part_menu(ProfilePart::Banner, event.position(), window, cx);
                         }),
                     )
-            });
+            })
+    }
+
+    /// Their picture, over the banner's lower edge. On my card it opens its menu, and my
+    /// presence dot sits over its corner (see [`Self::profile_presence_dot`]).
+    fn profile_avatar(
+        &self,
+        f: &ProfileFacts,
+        avatar: AnyElement,
+        parts: &ProfileParts,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
         // The picture alone, with no ground of its own: a transparent one shows the banner.
         let avatar_box = div()
             .id("profile-avatar-box")
             .relative()
             .size(px(CARD_AVATAR))
             .child(avatar)
-            .when(mine, |d| {
+            .when(f.mine, |d| {
                 // Over the banner: the picture alone takes the pointer there, not the banner too.
                 let hot = self.is_hovered("profile-avatar-edit");
                 d.occlude()
@@ -505,63 +582,74 @@ impl Shell {
                         }),
                     )
             });
-        // My presence dot: it darkens under the pointer, with a pencil in it, and opens the
-        // status menu. It sits over the picture's corner but is not part of it.
-        let presence_dot = mine.then(|| {
-            let dot = crate::images::presence_dot_size(CARD_AVATAR);
-            let hot = self.is_hovered("profile-presence");
-            div()
-                .id("profile-presence")
-                .occlude()
-                .absolute()
-                .bottom(px(-1.))
-                .right(px(-1.))
-                .size(px(dot))
-                .on_hover(self.track_hover("profile-presence", cx))
-                .cursor_pointer()
-                .child(crate::images::presence_dot(presence, dot, theme::sidebar()))
-                .child(crate::ui::fade_on(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .left(px(2.))
-                        .right(px(2.))
-                        .bottom(px(2.))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(theme::mix(theme::status(presence), BLACK, 0.3))
-                        .child(crate::assets::icon(crate::assets::PENCIL, 11., WHITE)),
-                    "profile-presence-pencil",
-                    hot,
-                ))
-                .child(note_part(parts.clone(), ProfilePart::Presence))
-                .on_click(
-                    cx.listener(|this, event: &gpui_kit::ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.open_part_menu(ProfilePart::Presence, event.position(), window, cx);
-                    }),
-                )
-        });
-        let avatar_box = div()
+        let presence_dot = f
+            .mine
+            .then(|| self.profile_presence_dot(f.presence, parts, cx));
+        div()
             .relative()
             .size(px(CARD_AVATAR))
             .child(avatar_box)
-            .children(presence_dot);
+            .children(presence_dot)
+    }
 
-        // The name, one line tall whether it shows or is being changed. On my card, a link to
-        // add a status sits at the end of it while I have none.
+    /// My presence dot: it darkens under the pointer, with a pencil in it, and opens the status
+    /// menu. It sits over the picture's corner but is not part of it.
+    fn profile_presence_dot(
+        &self,
+        presence: Status,
+        parts: &ProfileParts,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let dot = crate::images::presence_dot_size(CARD_AVATAR);
+        let hot = self.is_hovered("profile-presence");
+        div()
+            .id("profile-presence")
+            .occlude()
+            .absolute()
+            .bottom(px(-1.))
+            .right(px(-1.))
+            .size(px(dot))
+            .on_hover(self.track_hover("profile-presence", cx))
+            .cursor_pointer()
+            .child(crate::images::presence_dot(presence, dot, theme::sidebar()))
+            .child(crate::ui::fade_on(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(px(2.))
+                    .right(px(2.))
+                    .bottom(px(2.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(theme::mix(theme::status(presence), BLACK, 0.3))
+                    .child(crate::assets::icon(crate::assets::PENCIL, 11., WHITE)),
+                "profile-presence-pencil",
+                hot,
+            ))
+            .child(note_part(parts.clone(), ProfilePart::Presence))
+            .on_click(
+                cx.listener(|this, event: &gpui_kit::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_part_menu(ProfilePart::Presence, event.position(), window, cx);
+                }),
+            )
+    }
+
+    /// The name, one line tall whether it shows or is being changed. On my card, a link to add a
+    /// status sits at the end of it while I have none.
+    fn profile_name_line(&self, f: &ProfileFacts, cx: &mut Context<Self>) -> gpui_kit::Div {
         let name_text = div()
             .text_size(theme::heading_size())
             .font_weight(FontWeight::BOLD)
-            .child(name.clone())
+            .child(f.name.clone())
             .into_any_element();
-        let name_line = div()
+        div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .map(|d| match editing_of(ProfileField::Name) {
+            .map(|d| match f.editing_of(ProfileField::Name) {
                 Some(input) => d.child(
                     div()
                         .flex_1()
@@ -569,18 +657,24 @@ impl Shell {
                         .font_weight(FontWeight::BOLD)
                         .child(field_input(&input, theme::heading_size(), true)),
                 ),
-                None if mine => d.child(div().flex_1().min_w_0().flex().child(self.editable_text(
-                    ProfileField::Name,
-                    name_text,
-                    false,
-                    cx,
-                ))),
+                None if f.mine => {
+                    d.child(div().flex_1().min_w_0().flex().child(self.editable_text(
+                        ProfileField::Name,
+                        name_text,
+                        false,
+                        cx,
+                    )))
+                }
                 None => d.child(div().flex_1().min_w_0().child(name_text)),
             })
             .when(
-                mine && status.is_none() && editing_of(ProfileField::Status).is_none(),
+                f.mine && f.status.is_none() && f.editing_of(ProfileField::Status).is_none(),
                 |d| d.child(self.add_link(ProfileField::Status, "Add status text", cx)),
-            );
+            )
+    }
+
+    /// Their status text in a bubble, or its input while I change mine.
+    fn profile_status(&self, f: &ProfileFacts, cx: &mut Context<Self>) -> Option<AnyElement> {
         let status_bubble = |content: AnyElement| {
             div()
                 .px(px(10.))
@@ -591,13 +685,13 @@ impl Shell {
                 .child(content)
                 .into_any_element()
         };
-        let status = match (editing_of(ProfileField::Status), status) {
+        match (f.editing_of(ProfileField::Status), f.status.clone()) {
             (Some(input), _) => Some(status_bubble(field_input(
                 &input,
                 theme::secondary_size(),
                 false,
             ))),
-            (None, Some(text)) if mine => Some(status_bubble(self.editable_text(
+            (None, Some(text)) if f.mine => Some(status_bubble(self.editable_text(
                 ProfileField::Status,
                 div().whitespace_normal().child(text).into_any_element(),
                 true,
@@ -605,58 +699,89 @@ impl Shell {
             ))),
             (None, Some(text)) => Some(status_bubble(text.into_any_element())),
             (None, None) => None,
-        };
+        }
+    }
+}
 
-        Some(crate::modal::popup(
-            "profile-card-in",
-            card.at,
-            CARD_WIDTH,
-            self.viewport,
-            crate::modal::popup_card("profile-card", CARD_WIDTH)
-                .relative()
-                .overflow_hidden()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    // A menu of the card is open: that press closes the menu, not the card.
-                    if this.menu.is_some() && !crate::modal::closing("menu") {
-                        return;
-                    }
-                    this.save_profile_field(cx);
-                    if let Some(card) = &this.profile
-                        && !crate::modal::closing("profile-card-in")
-                    {
-                        let key = crate::modal::PopupKey::Profile(card.inst.clone(), card.user);
-                        this.note_dismissed(key);
-                    }
-                    this.close_later("profile-card-in", |s| s.profile = None, cx);
-                    cx.notify();
-                }))
-                // gpui clips to the card's box, not its rounded corners: the band rounds its own
-                // (the card's radius less its border).
-                .child(banner_box)
-                .child(
+/// Where my banner, picture and presence dot are on screen (see `ProfileCard::parts`).
+type ProfileParts = Rc<RefCell<HashMap<ProfilePart, Bounds<Pixels>>>>;
+
+/// What a profile card shows about its person, read from the store.
+struct ProfileFacts {
+    inst: InstanceId,
+    user: Id,
+    name: String,
+    handle: Option<String>,
+    status: Option<String>,
+    mine: bool,
+    with_bio: bool,
+    /// The field of my card being changed, and its input.
+    editing: Option<(ProfileField, FieldInput)>,
+    joined: Option<String>,
+    roles: Vec<(String, Option<gpui_kit::Rgba>)>,
+    /// The band's colour: their top role's that has one.
+    band: gpui_kit::Rgba,
+    presence: Status,
+    last_online: Option<String>,
+    in_voice: Option<String>,
+}
+
+impl ProfileFacts {
+    /// The input of `field`, while it is the one being changed.
+    fn editing_of(&self, field: ProfileField) -> Option<FieldInput> {
+        self.editing
+            .clone()
+            .filter(|(f, _)| *f == field)
+            .map(|(_, input)| input)
+    }
+}
+
+/// The pictures of a profile card, drawn while the store was read.
+struct ProfilePictures {
+    avatar: AnyElement,
+    banner_marker: Option<AnyElement>,
+    banner: Option<std::sync::Arc<gpui_kit::RenderImage>>,
+}
+
+/// A section's small title on the card.
+fn section(title: &'static str) -> gpui_kit::Div {
+    div()
+        .text_size(theme::caption_size())
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::text_tertiary())
+        .child(title.to_uppercase())
+}
+
+/// "Roles": a chip for each of their roles, with its colour.
+fn profile_roles(roles: Vec<(String, Option<gpui_kit::Rgba>)>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(section("Roles"))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .children(roles.into_iter().map(|(role, color)| {
                     div()
                         .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .px(px(16.))
-                        .pb(px(16.))
-                        // The picture sits over the band's lower edge.
-                        .child(div().mt(px(-44.)).p(px(4.)).self_start().child(avatar_box))
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(theme::radius_small())
+                        .bg(theme::raised())
+                        .text_size(theme::caption_size())
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(name_line)
-                                .children(handle_row),
+                                .size(px(8.))
+                                .rounded(theme::radius_small())
+                                .bg(color.unwrap_or_else(theme::text_secondary)),
                         )
-                        .children(status)
-                        .when(!details.is_empty(), |d| {
-                            d.child(div().h(px(1.)).bg(theme::border()))
-                                .children(details)
-                        })
-                        .children(buttons),
-                ),
-        ))
-    }
+                        .child(role)
+                })),
+        )
+        .into_any_element()
 }
