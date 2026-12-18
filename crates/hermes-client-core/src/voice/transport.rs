@@ -144,7 +144,29 @@ pub(super) fn transport_config() -> quinn::TransportConfig {
     transport.stream_receive_window(voice::VIDEO_STREAM_WINDOW.into());
     transport.receive_window(voice::VIDEO_CONNECTION_WINDOW.into());
     transport.send_window(u64::from(voice::VIDEO_SEND_WINDOW));
+    if let Some(congestion) = congestion_from_env() {
+        transport.congestion_controller_factory(congestion);
+    }
     transport
+}
+
+/// `HERMES_CONGESTION=bbr` (or `newreno`, `cubic`) picks the voice connection's congestion
+/// controller, to compare them on poor links (with the debug network shaper). Unset: quinn's
+/// default, Cubic.
+fn congestion_from_env() -> Option<Arc<dyn quinn::congestion::ControllerFactory + Send + Sync>> {
+    let name = std::env::var("HERMES_CONGESTION").ok()?;
+    let factory: Arc<dyn quinn::congestion::ControllerFactory + Send + Sync> =
+        match name.trim().to_ascii_lowercase().as_str() {
+            "bbr" => Arc::new(quinn::congestion::BbrConfig::default()),
+            "newreno" => Arc::new(quinn::congestion::NewRenoConfig::default()),
+            "cubic" => Arc::new(quinn::congestion::CubicConfig::default()),
+            other => {
+                tracing::warn!("HERMES_CONGESTION={other} is not bbr, newreno or cubic: ignored");
+                return None;
+            }
+        };
+    tracing::info!("voice connection congestion control: {name}");
+    Some(factory)
 }
 
 pub(super) async fn write(

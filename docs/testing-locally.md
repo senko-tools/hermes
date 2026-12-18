@@ -169,6 +169,9 @@ To narrow it down further:
   way, and `queue` the router buffer in ms at that rate (default 150; packets past it are
   dropped). Any subset works. The log says `network shaper on: …` when it is active; release
   builds ignore the variable.
+- **Compare congestion controllers**: `$env:HERMES_CONGESTION = "bbr"` (or `newreno`, `cubic`, the
+  default) picks the controller of that client's voice connection, which decides how fast a screen
+  share goes out on a poor link. The log says `voice connection congestion control: …`.
 
 Task Manager → Performance → GPU shows the "Video Encode" and "Video Decode" engines: with hardware
 encoding they carry the work instead of the CPU.
