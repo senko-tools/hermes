@@ -467,9 +467,15 @@ impl Shell {
             }
             _ => "Are you sure?".to_owned(),
         };
+        // Three buttons need more room than two.
+        let width = if sign_out_instead.is_some() {
+            480.
+        } else {
+            420.
+        };
         Some(dialog(
             "confirm",
-            420.,
+            width,
             div()
                 .flex()
                 .flex_col()
@@ -479,6 +485,7 @@ impl Shell {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .justify_end()
                         .gap(px(8.))
                         .child(cancel)

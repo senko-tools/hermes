@@ -88,6 +88,8 @@ How to write it:
 - A signed-out account's row keeps "Sign in" visible when its name is long
 - An empty voice channel says "Nobody is here yet" in the middle of the page
 - The "Enter sends" setting explains what Enter does when it is off
+- Notices on settings pages no longer cover the settings list and its way back
+- The "Remove account?" dialog has room for its three buttons
 - Text and buttons in the built-in themes meet the WCAG AA contrast guideline: darker red buttons in Dark, a deeper gold accent, green and amber in Light, a lighter error red in Neko
 - Members who may not start a channel key no longer get an error while answering another device's key request
 - Copying selected messages with Markdown off copies the text as shown, not formatted

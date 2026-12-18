@@ -169,7 +169,16 @@ impl Render for Shell {
                         |d, t| d.opacity(t),
                     ),
                 )))
-                .children(page_notices)
+                // Over the page's content only, never its navigation and way back (#61).
+                .children(page_notices.map(|notices| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .left(crate::theme::px(crate::settings::PAGE_NAV_WIDTH))
+                        .child(notices)
+                }))
                 .into_any_element(),
             None => main_column.into_any_element(),
         };

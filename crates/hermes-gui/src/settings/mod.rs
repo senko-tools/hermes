@@ -559,6 +559,9 @@ pub fn muted(text: impl Into<SharedString>) -> AnyElement {
         .into_any_element()
 }
 
+/// How wide a full-window page's navigation column is. Notices sit right of it (#61).
+pub const PAGE_NAV_WIDTH: f32 = 240.;
+
 /// A page over the whole window: navigation, content and a way back.
 pub fn frame(
     shell: &crate::shell::Shell,
@@ -581,7 +584,7 @@ pub fn frame(
                 .flex_col()
                 .flex_shrink_0()
                 .gap(px(2.))
-                .w(px(240.))
+                .w(px(PAGE_NAV_WIDTH))
                 .h_full()
                 .p(px(12.))
                 .overflow_y_scroll()
