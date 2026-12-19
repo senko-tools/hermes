@@ -11,7 +11,7 @@ How to write it:
 - Before a release, rename `## Unreleased` to `## <version>` (e.g. `## 1.4.2`). The release
   workflow stops if that section is missing.
 
-## Unreleased
+## 1.5.0
 
 ### New
 - Several accounts as one: sign in to as many servers as you like, and to one server more than once, and use them all side by side
