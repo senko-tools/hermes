@@ -101,8 +101,12 @@ pub enum CoreEvent {
     /// Who shares their screen in your voice room changed, or your own share started or
     /// stopped ([`Core::screen_sharers`], [`Core::sharing_screen`]).
     ScreenShares,
-    /// Someone needs a keyframe of your screen share: encode the next frame as one.
-    KeyframeRequested,
+    /// Someone needs a keyframe of your screen share (of its low layer if `low`): encode the
+    /// next frame as one, or with `recovery` as a recovery frame if the encoder can.
+    KeyframeRequested {
+        low: bool,
+        recovery: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

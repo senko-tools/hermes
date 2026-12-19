@@ -153,9 +153,14 @@ impl Core {
     pub(super) async fn receive_voice_key(self, generation: u64, from: u16, key: String) {
         let Some((inst, channel, sender, watching)) = self
             .with_session(generation, |s| {
-                s.participants
-                    .get(&from)
-                    .map(|user| (s.inst.clone(), s.channel, *user, s.watching.contains(&from)))
+                s.participants.get(&from).map(|user| {
+                    (
+                        s.inst.clone(),
+                        s.channel,
+                        *user,
+                        s.watching.contains_key(&from),
+                    )
+                })
             })
             .flatten()
         else {

@@ -211,7 +211,9 @@ async fn bots(load: Load) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(load.duration);
     for bots in rooms.iter().take(load.sharers) {
         let sharer = bots[0].core.clone();
-        sharer.start_screen_share().map_err(|e| e.to_string())?;
+        sharer
+            .start_screen_share(hermes_client_core::voice::ShareCaps::default())
+            .map_err(|e| e.to_string())?;
         for watcher in &bots[1..] {
             watch_first_sharer(&watcher.core).await?;
         }
@@ -232,6 +234,7 @@ async fn bots(load: Load) -> Result<(), String> {
                     height: 1080,
                     timestamp: begin.elapsed().as_millis() as u32,
                     data: (0..len).map(|i| (i as u64 ^ n) as u8).collect(),
+                    ..ScreenFrame::default()
                 };
                 let counter = if sharer.send_screen_frame(frame) {
                     &sent
@@ -309,7 +312,11 @@ async fn bots(load: Load) -> Result<(), String> {
 async fn watch_first_sharer(core: &Core) -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end {
-        let sharers: Vec<_> = core.screen_sharers().into_iter().map(|(_, u)| u).collect();
+        let sharers: Vec<_> = core
+            .screen_sharers()
+            .into_iter()
+            .map(|(_, u)| (u, hermes_client_core::proto::voice::VideoLayer::High))
+            .collect();
         if !sharers.is_empty() {
             core.watch_screens(&sharers);
             return Ok(());

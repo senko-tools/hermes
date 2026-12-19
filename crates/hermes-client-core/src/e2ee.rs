@@ -2241,6 +2241,7 @@ mod tests {
             width: 1920,
             height: 1080,
             timestamp: 40,
+            ..Default::default()
         }
         .encode();
         let mut wire = a.seal_video(&header, b"h264 frame").unwrap();

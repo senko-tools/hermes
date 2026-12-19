@@ -677,7 +677,7 @@ impl App {
             // Screen shares are shown in the GUI only.
             CoreEvent::InputLevel { .. }
             | CoreEvent::ScreenShares
-            | CoreEvent::KeyframeRequested => {}
+            | CoreEvent::KeyframeRequested { .. } => {}
         }
     }
 

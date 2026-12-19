@@ -17,15 +17,57 @@ pub(super) const SCREEN_STATS_EVERY: Duration = Duration::from_secs(10);
 pub(super) const KEYFRAME_ASK_GAP: Duration = Duration::from_millis(500);
 
 /// One encoded frame of your own screen share.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ScreenFrame {
     pub keyframe: bool,
+    /// The encoder keeps this frame as its long-term reference.
+    pub reference: bool,
+    /// The frame refers to nothing older than the last reference frame.
+    pub recovery: bool,
+    /// A frame of the low layer.
+    pub low: bool,
+    pub codec: VideoCodec,
     pub width: u16,
     pub height: u16,
     /// Milliseconds since the share started.
     pub timestamp: u32,
-    /// An H.264 access unit (Annex B).
+    /// One access unit of `codec` (Annex B for H.264 and HEVC).
     pub data: Vec<u8>,
+}
+
+/// What my screen share can send, told to the server when it starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShareCaps {
+    /// A low layer, while someone watches it.
+    pub low_layer: bool,
+    /// Codecs for the full layer besides H.264.
+    pub encodes: Vec<VideoCodec>,
+}
+
+/// Who wants what of my screen share (from the server's `share_watchers`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ShareDemand {
+    /// How many watch; `None` until the server says (an older one never does: assume someone).
+    pub watchers: Option<u16>,
+    /// How many of them watch the low layer; `None` from a server that knows no layers.
+    pub low: Option<u16>,
+    /// The codec the full layer should be in.
+    pub codec: VideoCodec,
+}
+
+impl ShareDemand {
+    /// Someone watches the full layer (or the server knows no layers and nobody said none).
+    pub fn wants_high(&self) -> bool {
+        match (self.watchers, self.low) {
+            (Some(all), Some(low)) => all > low,
+            (Some(all), None) => all > 0,
+            (None, _) => true,
+        }
+    }
+
+    pub fn wants_low(&self) -> bool {
+        self.low.is_some_and(|n| n > 0)
+    }
 }
 
 /// Video frame streams' priority: below the control stream's (0).
@@ -46,7 +88,7 @@ pub struct RemoteFrame {
 impl Core {
     /// Starts sharing my screen in my voice room; frames go in with [`Core::send_screen_frame`].
     /// The server refuses without `STREAM` (the error arrives as [`CoreEvent::Error`]).
-    pub fn start_screen_share(&self) -> Result<()> {
+    pub fn start_screen_share(&self, caps: ShareCaps) -> Result<()> {
         let control = {
             let mut state = self.voice().state();
             let session = state
@@ -56,11 +98,55 @@ impl Core {
                 .ok_or_else(|| CoreError::Refused("Join a voice channel first".into()))?;
             session.my_share = true;
             session.my_watchers = None;
+            session.my_low = None;
+            session.my_codec = VideoCodec::H264;
             session.control.clone()
         };
-        let _ = control.send(ClientControl::ShareStart {});
+        let _ = control.send(ClientControl::ShareStart {
+            low_layer: caps.low_layer,
+            encodes: caps.encodes,
+        });
         self.emit(CoreEvent::ScreenShares);
         Ok(())
+    }
+
+    /// My running share can send something else than it said at the start (its hardware
+    /// encoder failed: no low layer, H.264 only).
+    pub fn set_share_caps(&self, caps: ShareCaps) {
+        let control = self
+            .voice()
+            .state()
+            .session
+            .as_ref()
+            .filter(|s| s.my_share)
+            .map(|s| s.control.clone());
+        if let Some(control) = control {
+            let _ = control.send(ClientControl::ShareStart {
+                low_layer: caps.low_layer,
+                encodes: caps.encodes,
+            });
+        }
+    }
+
+    /// The screen share codecs this device decodes besides H.264, told to the voice server
+    /// when joining.
+    pub fn set_video_decoders(&self, decodes: Vec<VideoCodec>) {
+        self.voice().state().decodes = decodes;
+    }
+
+    /// Who wants what of my share; the default while not sharing.
+    pub fn share_demand(&self) -> ShareDemand {
+        self.voice()
+            .state()
+            .session
+            .as_ref()
+            .filter(|s| s.my_share)
+            .map(|s| ShareDemand {
+                watchers: s.my_watchers,
+                low: s.my_low,
+                codec: s.my_codec,
+            })
+            .unwrap_or_default()
     }
 
     pub fn stop_screen_share(&self) {
@@ -69,6 +155,7 @@ impl Core {
             state.session.as_mut().filter(|s| s.my_share).map(|s| {
                 s.my_share = false;
                 s.my_watchers = None;
+                s.my_low = None;
                 s.control.clone()
             })
         };
@@ -114,33 +201,48 @@ impl Core {
         users
     }
 
-    /// Receives exactly these users' screen shares (others in my room); the rest are stopped.
-    pub fn watch_screens(&self, users: &[Id]) {
+    /// Receives exactly these users' screen shares (others in my room), each of the layer
+    /// given; the rest are stopped.
+    pub fn watch_screens(&self, users: &[(Id, VideoLayer)]) {
         let mut state = self.voice().state();
         let Some(s) = state.session.as_mut() else {
             return;
         };
-        let wanted: HashSet<u16> = s
+        let wanted: HashMap<u16, VideoLayer> = s
             .participants
             .iter()
-            .filter(|(pid, user)| users.contains(user) && s.sharing.contains(pid))
-            .map(|(&pid, _)| pid)
+            .filter(|(pid, _)| s.sharing.contains(pid))
+            .filter_map(|(&pid, user)| {
+                let (_, layer) = users.iter().find(|(u, _)| u == user)?;
+                Some((pid, *layer))
+            })
             .collect();
         // Their share volumes are looked up after the state lock is released.
         let mut started = Vec::new();
-        for &pid in wanted.difference(&s.watching) {
+        for (&pid, &layer) in &wanted {
+            let before = s.watching.get(&pid).copied();
+            if before == Some(layer) {
+                continue;
+            }
             let _ = s.control.send(ClientControl::Watch {
                 participant_id: pid,
                 watching: true,
+                layer,
             });
-            if let Some(&user) = s.participants.get(&pid) {
+            if before.is_none()
+                && let Some(&user) = s.participants.get(&pid)
+            {
                 started.push((pid, user));
             }
         }
-        for &pid in s.watching.difference(&wanted) {
+        for &pid in s.watching.keys() {
+            if wanted.contains_key(&pid) {
+                continue;
+            }
             let _ = s.control.send(ClientControl::Watch {
                 participant_id: pid,
                 watching: false,
+                layer: VideoLayer::High,
             });
             self.voice().engine.remove_share(pid);
         }
@@ -237,6 +339,10 @@ impl Core {
         };
         let header = VideoHeader {
             keyframe: frame.keyframe,
+            reference: frame.reference,
+            recovery: frame.recovery,
+            low: frame.low,
+            codec: frame.codec,
             sender_id: 0,
             width: frame.width,
             height: frame.height,
@@ -303,7 +409,7 @@ impl Core {
                 // Whose frame it was is unknown: every watched share may have a hole now.
                 let watched = self.with_session(generation, |s| {
                     s.watching
-                        .iter()
+                        .keys()
                         .filter_map(|id| Some((*id, *s.participants.get(id)?)))
                         .collect::<Vec<_>>()
                 });
@@ -320,7 +426,7 @@ impl Core {
             stats.frame(data.len(), header.keyframe, begin.elapsed());
             let who = self.with_session(generation, |s| {
                 s.watching
-                    .contains(&header.sender_id)
+                    .contains_key(&header.sender_id)
                     .then(|| s.participants.get(&header.sender_id).copied())
                     .flatten()
                     .map(|user| (s.inst.clone(), user))

@@ -19,7 +19,8 @@ use hermes_proto::id::Id;
 use hermes_proto::models::ChannelKind;
 use hermes_proto::permissions::Permissions;
 use hermes_proto::voice::{
-    self, AudioKind, ClientControl, KickReason, Participant, ServerControl, VideoHeader,
+    self, AudioKind, ClientControl, KickReason, Participant, ServerControl, VideoCodec,
+    VideoHeader, VideoLayer,
 };
 use quinn::crypto::rustls::QuicClientConfig;
 use tokio::sync::{mpsc, oneshot};
@@ -42,7 +43,7 @@ mod transport;
 
 use keys::*;
 use screen::*;
-pub use screen::{RemoteFrame, ScreenFrame, ShareSendStats};
+pub use screen::{RemoteFrame, ScreenFrame, ShareCaps, ShareDemand, ShareSendStats};
 pub use transport::*;
 
 pub const RECONNECT_ATTEMPTS: u32 = 5;
@@ -133,6 +134,8 @@ struct State {
     next_generation: u64,
     self_mute: bool,
     self_deaf: bool,
+    /// Screen share codecs this device decodes besides H.264 (set by the UI).
+    decodes: Vec<VideoCodec>,
     server_mute: bool,
     server_deaf: bool,
     /// inst → user → locally muted.
@@ -183,7 +186,8 @@ struct Session {
     /// Others in the room sharing their screen.
     sharing: HashSet<u16>,
     /// Shares this client receives.
-    watching: HashSet<u16>,
+    /// The shares I receive, and of which layer.
+    watching: HashMap<u16, VideoLayer>,
     /// The server forwards share audio (`ready.share_audio`).
     share_audio: bool,
     /// My own screen share runs.
@@ -191,6 +195,10 @@ struct Session {
     /// How many watch my share (`share_watchers`); `None` until the server says, which an older
     /// server never does: then frames are always sent.
     my_watchers: Option<u16>,
+    /// How many of them watch my low layer; `None` from a server that knows no layers.
+    my_low: Option<u16>,
+    /// The codec the server wants my full layer in.
+    my_codec: VideoCodec,
     status: VoiceStatus,
     connected_once: bool,
     /// The engine's voice loss counts when this call connected.
@@ -868,10 +876,12 @@ impl Core {
                 participants: HashMap::new(),
                 me: None,
                 sharing: HashSet::new(),
-                watching: HashSet::new(),
+                watching: HashMap::new(),
                 share_audio: false,
                 my_share: false,
                 my_watchers: None,
+                my_low: None,
+                my_codec: VideoCodec::H264,
                 status: VoiceStatus::Connecting,
                 connected_once: false,
                 loss_base: None,
@@ -1003,10 +1013,12 @@ impl Core {
             Err(err) => return End::Failed(format!("Voice connection failed: {err}")),
         };
         let (mute, deaf) = Self::self_flags(&self.voice().state());
+        let decodes = self.voice().state().decodes.clone();
         let auth = ClientControl::Auth {
             token: join.token.clone(),
             self_mute: mute,
             self_deaf: deaf,
+            decodes,
         };
         if write(&mut send, &auth).await.is_err() {
             return End::Failed("Voice connection failed".into());
@@ -1057,6 +1069,7 @@ impl Core {
                                 s.watching.clear();
                                 s.my_share = false;
                                 s.my_watchers = None;
+                                s.my_low = None;
                             });
                             self.emit(CoreEvent::ScreenShares);
                         }
@@ -1076,11 +1089,18 @@ impl Core {
                             self.voice().engine.remove_share(participant_id);
                             self.emit(CoreEvent::ScreenShares);
                         }
-                        ServerControl::KeyframeRequested {} => self.emit(CoreEvent::KeyframeRequested),
-                        ServerControl::ShareWatchers { count } => {
+                        ServerControl::KeyframeRequested { layer, recovery } => {
+                            self.emit(CoreEvent::KeyframeRequested {
+                                low: layer == VideoLayer::Low,
+                                recovery,
+                            });
+                        }
+                        ServerControl::ShareWatchers { count, low, codec } => {
                             self.with_session(generation, |s| {
                                 if s.my_share {
                                     s.my_watchers = Some(count);
+                                    s.my_low = low;
+                                    s.my_codec = codec;
                                 }
                             });
                             self.emit(CoreEvent::ScreenShares);
@@ -1139,7 +1159,7 @@ impl Core {
                                 .state()
                                 .session
                                 .as_ref()
-                                .is_some_and(|s| s.watching.contains(&sender));
+                                .is_some_and(|s| s.watching.contains_key(&sender));
                             if watched {
                                 self.voice().engine.receive_share(sender, plain);
                             }

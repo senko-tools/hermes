@@ -12,7 +12,8 @@ use hermes_client_core::audio::{FRAME, Io, VirtualIo, dsp};
 use hermes_client_core::gateway::ConnStatus;
 use hermes_client_core::proto::api::{CreateInviteRequest, VoiceStatePatchRequest};
 use hermes_client_core::proto::id::Id;
-use hermes_client_core::voice::ScreenFrame;
+use hermes_client_core::proto::voice::VideoLayer;
+use hermes_client_core::voice::{ScreenFrame, ShareCaps};
 use hermes_client_core::{Core, CoreEvent, CoreEvents, CoreOptions, InstanceId, VoiceStatus};
 use hermes_server::config::Config;
 
@@ -490,7 +491,10 @@ async fn screen_shares_flow_to_watchers() {
     let mut p = pair("share").await;
     let (inst, general) = (p.inst.clone(), p.general);
     let alice_id = me(&p.alice, &inst);
-    assert!(p.alice.start_screen_share().is_err(), "not in voice yet");
+    assert!(
+        p.alice.start_screen_share(ShareCaps::default()).is_err(),
+        "not in voice yet"
+    );
     p.alice.join_voice(&inst, general).await.unwrap();
     p.bob.join_voice(&inst, general).await.unwrap();
     let (sink, mut frames) = tokio::sync::mpsc::channel(8);
@@ -509,17 +513,17 @@ async fn screen_shares_flow_to_watchers() {
         "everyone in the room sees the same code"
     );
 
-    p.alice.start_screen_share().unwrap();
+    p.alice.start_screen_share(ShareCaps::default()).unwrap();
     assert!(p.alice.sharing_screen());
     eventually("nobody watches yet", || p.alice.share_watchers() == Some(0)).await;
     eventually("bob sees the share", || {
         p.bob.screen_sharers() == [(inst.clone(), alice_id)]
     })
     .await;
-    p.bob.watch_screens(&[alice_id]);
+    p.bob.watch_screens(&[(alice_id, VideoLayer::High)]);
     eventually("bob watches", || p.alice.share_watchers() == Some(1)).await;
     wait_for(&mut p.alice_events, "a keyframe request", |e| {
-        matches!(e, CoreEvent::KeyframeRequested)
+        matches!(e, CoreEvent::KeyframeRequested { .. })
     })
     .await;
     let frame = |keyframe, timestamp| ScreenFrame {
@@ -528,6 +532,7 @@ async fn screen_shares_flow_to_watchers() {
         height: 360,
         timestamp,
         data: vec![0, 0, 0, 1, 0x65, 1, 2, 3],
+        ..ScreenFrame::default()
     };
     assert!(p.alice.send_screen_frame(frame(true, 0)));
     let got = tokio::time::timeout(WAIT, frames.recv())
@@ -589,9 +594,9 @@ async fn share_transport_benchmark() {
     p.bob.join_voice(&inst, general).await.unwrap();
     let (sink, mut frames) = tokio::sync::mpsc::channel(64);
     p.bob.set_screen_sink(sink);
-    p.alice.start_screen_share().unwrap();
+    p.alice.start_screen_share(ShareCaps::default()).unwrap();
     eventually("bob sees the share", || !p.bob.screen_sharers().is_empty()).await;
-    p.bob.watch_screens(&[alice_id]);
+    p.bob.watch_screens(&[(alice_id, VideoLayer::High)]);
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     let started = std::time::Instant::now();
@@ -615,6 +620,7 @@ async fn share_transport_benchmark() {
                     height: 2160,
                     timestamp,
                     data,
+                    ..ScreenFrame::default()
                 }) {
                     refused += 1;
                 }
