@@ -332,6 +332,8 @@ pub struct General {
     pub folded_settings: Vec<String>,
     /// Shows what only developers and admins need, such as copying IDs from menus.
     pub developer_mode: bool,
+    /// Experimental: a call and chats can open in windows of their own.
+    pub experimental_windows: bool,
     /// Portable mode only: sign-ins and encryption keys are kept in `tokens.toml` in this folder
     /// instead of the system's credential store, so the folder works on another computer. Read
     /// on start.
@@ -387,6 +389,7 @@ impl Default for General {
             ask_where_to_save: false,
             folded_settings: Vec::new(),
             developer_mode: false,
+            experimental_windows: false,
             sign_ins_in_folder: false,
             log_days: crate::logs::DEFAULT_LOG_DAYS,
             hint_scroll_delay_ms: 500,
