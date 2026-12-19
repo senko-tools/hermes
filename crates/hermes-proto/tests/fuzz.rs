@@ -68,11 +68,21 @@ fn datagrams_never_panic() {
         width: 1280,
         height: 720,
         timestamp: 33,
+        ..VideoHeader::default()
+    };
+    let layered = VideoHeader {
+        keyframe: false,
+        reference: true,
+        recovery: true,
+        low: true,
+        codec: hermes_proto::voice::VideoCodec::Hevc,
+        ..video
     };
     let seeds = [
         audio.encode(&[1, 2, 3, 4]),
         audio.encode_as(AudioKind::Share, &[5, 6]),
         video.encode().to_vec(),
+        layered.encode().to_vec(),
     ];
     for _ in 0..ROUNDS {
         let input = if rng.below(2) == 0 {

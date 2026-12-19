@@ -31,6 +31,14 @@ pub enum ClientControl {
         token: String,
         self_mute: bool,
         self_deaf: bool,
+        /// Screen share codecs this client decodes besides H.264 (which every client does).
+        /// Older clients leave it out: they get H.264 only.
+        #[serde(
+            default,
+            deserialize_with = "crate::compat::lenient_vec",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        decodes: Vec<VideoCodec>,
     },
     /// Move this connection to another room (after `/voice/join` or a `moved`).
     Switch {
@@ -46,12 +54,26 @@ pub enum ClientControl {
     },
     Leave {},
     /// I start sharing my screen (`STREAM`); frames follow on unidirectional streams.
-    ShareStart {},
+    ShareStart {
+        /// I can send a low layer too ([`VideoLayer::Low`]), while someone watches it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        low_layer: bool,
+        /// Codecs I can encode the full layer in besides H.264.
+        #[serde(
+            default,
+            deserialize_with = "crate::compat::lenient_vec",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        encodes: Vec<VideoCodec>,
+    },
     ShareStop {},
-    /// Start (or stop) receiving someone's screen share.
+    /// Start (or stop) receiving someone's screen share; again with another `layer` to switch
+    /// layers (the server keeps the full one if the sharer sends no low one).
     Watch {
         participant_id: u16,
         watching: bool,
+        #[serde(default, skip_serializing_if = "VideoLayer::is_high")]
+        layer: VideoLayer,
     },
     /// Ask a sharer for a keyframe (a frame was lost or the picture is broken).
     RequestKeyframe {
@@ -120,12 +142,26 @@ pub enum ServerControl {
     ShareStopped {
         participant_id: u16,
     },
-    /// Someone started watching your share or lost a frame: send a keyframe next.
-    KeyframeRequested {},
+    /// Someone started watching your share or lost a frame: send a keyframe of `layer` next,
+    /// or with `recovery` a recovery frame (everyone who lost frames still has the last
+    /// reference frame); an encoder without long-term references sends a keyframe instead.
+    KeyframeRequested {
+        #[serde(default, skip_serializing_if = "VideoLayer::is_high")]
+        layer: VideoLayer,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        recovery: bool,
+    },
     /// How many members watch your share: sent after `share_start` and whenever it changes.
     /// While it is 0, frames go nowhere, so a sharer may stop capturing and encoding.
     ShareWatchers {
         count: u16,
+        /// How many of them watch the low layer. Older servers leave it out (they know no
+        /// layers: send the full one only, and step down when keyframes are asked for often).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        low: Option<u16>,
+        /// The codec for the full layer: the best that every one of its watchers decodes.
+        #[serde(default, skip_serializing_if = "VideoCodec::is_h264")]
+        codec: VideoCodec,
     },
     /// Someone's sender key, sealed for you (a [`crate::e2ee::VoiceKey`] as JSON).
     VoiceKey {
@@ -229,6 +265,8 @@ pub enum PacketError {
     TooLarge,
     BadVersion(u8),
     UnknownType(u8),
+    /// A video frame in a codec this version does not know.
+    UnknownCodec(u8),
 }
 
 impl AudioHeader {
@@ -344,6 +382,63 @@ pub const VIDEO_CONNECTION_WINDOW: u32 = 16 * 1024 * 1024;
 pub const VIDEO_SEND_WINDOW: u32 = 2 * MAX_VIDEO_FRAME as u32;
 
 const FLAG_KEYFRAME: u8 = 1;
+const FLAG_REFERENCE: u8 = 1 << 1;
+const FLAG_RECOVERY: u8 = 1 << 2;
+const FLAG_LOW: u8 = 1 << 3;
+const CODEC_SHIFT: u8 = 4;
+const CODEC_MASK: u8 = 0b11 << CODEC_SHIFT;
+
+/// The video codec of a screen share's frames. H.264 is the one every client decodes; the
+/// others only go to watchers who said they decode them (`auth`'s `decodes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoCodec {
+    #[default]
+    H264,
+    Hevc,
+    Av1,
+}
+
+impl VideoCodec {
+    /// Best first: what a sharer uses when every watcher of its layer decodes it.
+    pub const BEST_FIRST: [VideoCodec; 3] = [VideoCodec::Av1, VideoCodec::Hevc, VideoCodec::H264];
+
+    pub fn is_h264(&self) -> bool {
+        *self == VideoCodec::H264
+    }
+
+    fn bits(self) -> u8 {
+        match self {
+            VideoCodec::H264 => 0,
+            VideoCodec::Hevc => 1,
+            VideoCodec::Av1 => 2,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VideoCodec::H264 => "H.264",
+            VideoCodec::Hevc => "HEVC",
+            VideoCodec::Av1 => "AV1",
+        }
+    }
+}
+
+/// Which of a share's two streams: the full one, or a small one (about 720p, 30 fps, always
+/// H.264) for small tiles and watchers whose link cannot take the full one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoLayer {
+    #[default]
+    High,
+    Low,
+}
+
+impl VideoLayer {
+    pub fn is_high(&self) -> bool {
+        *self == VideoLayer::High
+    }
+}
 
 /// The header of a screen share frame. One frame (an H.264 access unit in Annex B form) is
 /// sent per QUIC unidirectional stream: the header, then the bitstream, then the end of the
@@ -352,15 +447,26 @@ const FLAG_KEYFRAME: u8 = 1;
 /// ```text
 /// offset size field
 /// 0      1    version_and_type   high nibble = version (2), low nibble = type (2 = video)
-/// 1      1    flags              bit0 = keyframe
+/// 1      1    flags              bit0 = keyframe, bit1 = reference, bit2 = recovery,
+///                                bit3 = low layer, bits 4-5 = codec (0 H.264, 1 HEVC, 2 AV1)
 /// 2      2    sender_id          participant_id (the server overwrites it)
 /// 4      2    width              pixels, even, 2..=3840
 /// 6      2    height             pixels, even, 2..=3840
 /// 8      4    timestamp          milliseconds since the share started
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// A *reference* frame is kept by the encoder as its long-term reference; a *recovery* frame
+/// refers to nothing older than the last reference frame. A watcher that lost frames but still
+/// has that reference can carry on at a recovery frame, which is far smaller than a keyframe.
+/// Older clients leave these bits at 0 and ignore them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VideoHeader {
     pub keyframe: bool,
+    pub reference: bool,
+    pub recovery: bool,
+    /// A frame of the low layer ([`VideoLayer::Low`]).
+    pub low: bool,
+    pub codec: VideoCodec,
     pub sender_id: u16,
     pub width: u16,
     pub height: u16,
@@ -371,7 +477,12 @@ impl VideoHeader {
     pub fn encode(&self) -> [u8; VIDEO_HEADER_LEN] {
         let mut out = [0u8; VIDEO_HEADER_LEN];
         out[0] = (PACKET_VERSION << 4) | PACKET_TYPE_VIDEO;
-        out[1] = if self.keyframe { FLAG_KEYFRAME } else { 0 };
+        let flag = |on: bool, bit: u8| if on { bit } else { 0 };
+        out[1] = flag(self.keyframe, FLAG_KEYFRAME)
+            | flag(self.reference, FLAG_REFERENCE)
+            | flag(self.recovery, FLAG_RECOVERY)
+            | flag(self.low, FLAG_LOW)
+            | (self.codec.bits() << CODEC_SHIFT);
         out[2..4].copy_from_slice(&self.sender_id.to_be_bytes());
         out[4..6].copy_from_slice(&self.width.to_be_bytes());
         out[6..8].copy_from_slice(&self.height.to_be_bytes());
@@ -392,8 +503,18 @@ impl VideoHeader {
         if kind != PACKET_TYPE_VIDEO {
             return Err(PacketError::UnknownType(kind));
         }
+        let codec = match (data[1] & CODEC_MASK) >> CODEC_SHIFT {
+            0 => VideoCodec::H264,
+            1 => VideoCodec::Hevc,
+            2 => VideoCodec::Av1,
+            other => return Err(PacketError::UnknownCodec(other)),
+        };
         let header = VideoHeader {
             keyframe: data[1] & FLAG_KEYFRAME != 0,
+            reference: data[1] & FLAG_REFERENCE != 0,
+            recovery: data[1] & FLAG_RECOVERY != 0,
+            low: data[1] & FLAG_LOW != 0,
+            codec,
             sender_id: u16::from_be_bytes([data[2], data[3]]),
             width: u16::from_be_bytes([data[4], data[5]]),
             height: u16::from_be_bytes([data[6], data[7]]),
@@ -521,6 +642,7 @@ mod tests {
             token: "t".into(),
             self_mute: false,
             self_deaf: true,
+            decodes: Vec::new(),
         };
         assert_eq!(
             serde_json::to_value(&msg).unwrap(),
@@ -580,9 +702,29 @@ mod tests {
             width: 1280,
             height: 720,
             timestamp: 123_456,
+            ..VideoHeader::default()
         };
         let mut bytes = header.encode().to_vec();
         assert_eq!(VideoHeader::decode(&bytes), Ok(header));
+        // An older client's header: only the keyframe bit.
+        assert_eq!(bytes[1], 1);
+        for codec in VideoCodec::BEST_FIRST {
+            let new = VideoHeader {
+                keyframe: false,
+                reference: true,
+                recovery: true,
+                low: true,
+                codec,
+                ..header
+            };
+            assert_eq!(VideoHeader::decode(&new.encode()), Ok(new));
+        }
+        let mut unknown = bytes.clone();
+        unknown[1] |= 0b11 << 4;
+        assert_eq!(
+            VideoHeader::decode(&unknown),
+            Err(PacketError::UnknownCodec(3))
+        );
         set_video_sender_id(&mut bytes, 9);
         assert_eq!(VideoHeader::decode(&bytes).unwrap().sender_id, 9);
         assert_eq!(
@@ -608,11 +750,24 @@ mod tests {
     #[test]
     fn share_control_messages_round_trip() {
         for msg in [
-            ClientControl::ShareStart {},
+            ClientControl::ShareStart {
+                low_layer: false,
+                encodes: Vec::new(),
+            },
+            ClientControl::ShareStart {
+                low_layer: true,
+                encodes: vec![VideoCodec::Hevc],
+            },
             ClientControl::ShareStop {},
             ClientControl::Watch {
                 participant_id: 3,
                 watching: true,
+                layer: VideoLayer::High,
+            },
+            ClientControl::Watch {
+                participant_id: 3,
+                watching: true,
+                layer: VideoLayer::Low,
             },
             ClientControl::RequestKeyframe { participant_id: 3 },
         ] {
@@ -624,12 +779,50 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(ready, ServerControl::Ready { sharing, .. } if sharing.is_empty()));
-        let watchers = ServerControl::ShareWatchers { count: 2 };
+        let watchers = ServerControl::ShareWatchers {
+            count: 2,
+            low: None,
+            codec: VideoCodec::H264,
+        };
         let json = serde_json::to_string(&watchers).unwrap();
         assert_eq!(json, r#"{"op":"share_watchers","d":{"count":2}}"#);
         assert_eq!(
             serde_json::from_str::<ServerControl>(&json).unwrap(),
             watchers
+        );
+        // Older messages still read, and newer fields read where an older client ignores them.
+        assert_eq!(
+            serde_json::from_str::<ClientControl>(r#"{"op":"share_start","d":{}}"#).unwrap(),
+            ClientControl::ShareStart {
+                low_layer: false,
+                encodes: Vec::new()
+            }
+        );
+        assert_eq!(
+            serde_json::from_str::<ServerControl>(r#"{"op":"keyframe_requested","d":{}}"#).unwrap(),
+            ServerControl::KeyframeRequested {
+                layer: VideoLayer::High,
+                recovery: false
+            }
+        );
+        let newer = ServerControl::ShareWatchers {
+            count: 3,
+            low: Some(1),
+            codec: VideoCodec::Hevc,
+        };
+        let json = serde_json::to_string(&newer).unwrap();
+        assert_eq!(
+            json,
+            r#"{"op":"share_watchers","d":{"count":3,"low":1,"codec":"hevc"}}"#
+        );
+        assert_eq!(serde_json::from_str::<ServerControl>(&json).unwrap(), newer);
+        // A codec this version does not know is dropped, not an error.
+        let auth: ClientControl = serde_json::from_str(
+            r#"{"op":"auth","d":{"token":"t","self_mute":false,"self_deaf":false,"decodes":["vvc","hevc"]}}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(auth, ClientControl::Auth { decodes, .. } if decodes == [VideoCodec::Hevc])
         );
     }
 }
