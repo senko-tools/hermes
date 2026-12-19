@@ -12,6 +12,8 @@ How to write it:
 
 ### Changed (screen share)
 - The upload limit defaults to Automatic: it follows the share's size and frame rate and slows down on a slow link. A limit you picked yourself stays.
+- The voice panel's loss now counts voice that did not arrive (rebuilt or covered up), not the connection's resent packets; Diagnostics shows those as "Resent".
+- Screen share video waits behind the call's control messages when both are sent at once.
   done, and leave out anything that was added and taken back before the release.
 - Use `### New`, `### Changed` and `### Fixed` headings, `-` lists, and indent by two spaces to
 - Screen shares on slow or busy connections keep their lag low: a frame is not encoded while earlier ones still wait on the link, the bitrate follows what the connection carries, a watcher who falls behind is skipped until they catch up instead of being sent seconds of backlog, and sharing runs below normal priority so games keep the processor

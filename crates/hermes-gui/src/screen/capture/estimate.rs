@@ -31,6 +31,8 @@ pub const ESTIMATE_SETTLE: Duration = Duration::from_secs(6);
 pub const ESTIMATE_LOW_FOR: Duration = Duration::from_secs(3);
 /// After a cut, this long without trouble before going up again.
 const UP_AFTER: Duration = Duration::from_secs(2);
+/// Fewer packets sent than this say nothing about loss.
+const LOSS_SAMPLE: u64 = 30;
 /// Going down: to this share of what got through (or of the bitrate, if more got through).
 const DOWN: f64 = 0.9;
 /// Going up: this much more per step, while below where the link was last full.
@@ -99,15 +101,20 @@ impl Estimate {
             return Verdict::Hold;
         }
         self.last_step = Some(now);
-        let lost_percent = match self
-            .counters
-            .replace((stats.lost_packets, stats.sent_packets))
-        {
-            Some((lost, sent)) if stats.sent_packets > sent => {
+        // Loss over at least `LOSS_SAMPLE` packets: three lost of seven (a still screen sends
+        // little) said "43 % lost" on a link that lost nothing worth knowing. A smaller window
+        // keeps adding up until it is big enough.
+        let lost_percent = match self.counters {
+            Some((lost, sent)) if stats.sent_packets >= sent + LOSS_SAMPLE => {
+                self.counters = Some((stats.lost_packets, stats.sent_packets));
                 stats.lost_packets.saturating_sub(lost) as f64 * 100.0
                     / (stats.sent_packets - sent) as f64
             }
-            _ => 0.0,
+            Some(_) => 0.0,
+            None => {
+                self.counters = Some((stats.lost_packets, stats.sent_packets));
+                0.0
+            }
         };
         let queueing = stats.ack_delay.saturating_sub(stats.min_rtt);
         let carried = stats.acked_bits_per_sec;
@@ -215,6 +222,24 @@ mod tests {
             e.update(at(2600), &stats(30, 3_800_000, 0, 500), false),
             Verdict::Up(3_965_760)
         );
+    }
+
+    #[test]
+    fn a_few_packets_say_nothing_about_loss() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut e = Estimate::new(4_000_000, 500_000, 8_000_000);
+        e.update(at(0), &stats(30, 4_000_000, 0, 1000), false);
+        // A still screen: 3 of 7 packets lost is no reason to cut.
+        assert!(!matches!(
+            e.update(at(500), &stats(30, 300_000, 3, 1007), false),
+            Verdict::Down(_)
+        ));
+        // They still count once enough packets went out: 18 of 40.
+        assert!(matches!(
+            e.update(at(1000), &stats(30, 300_000, 18, 1040), false),
+            Verdict::Down(_)
+        ));
     }
 
     #[test]

@@ -64,7 +64,7 @@ pub(crate) fn send_lines(live: Option<&SendLive>, net: Option<&ShareSendStats>) 
             net.lost_packets as f64 * 100.0 / net.sent_packets as f64
         };
         lines.push(format!(
-            "RTT {} ms (best {} ms) · {loss:.1} % lost since joining",
+            "RTT {} ms (best {} ms) · {loss:.1} % resent since joining",
             net.rtt.as_millis(),
             net.min_rtt.as_millis()
         ));
@@ -144,7 +144,7 @@ mod tests {
         );
         assert_eq!(
             lines[2],
-            "RTT 32 ms (best 28 ms) · 0.1 % lost since joining"
+            "RTT 32 ms (best 28 ms) · 0.1 % resent since joining"
         );
         assert_eq!(send_lines(None, None), ["Waiting for numbers…"]);
     }

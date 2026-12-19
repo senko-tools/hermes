@@ -89,7 +89,9 @@ pub(super) fn net_graphs() -> Vec<Graph> {
             value: |s| s.ping_ms as f32,
         },
         Graph {
-            name: "Loss",
+            // The connection's packets that had to be sent again (video, voice and control
+            // together); the voice panel shows the voice actually lost.
+            name: "Resent",
             unit: |v| format!("{v:.1} %"),
             floor: 2.,
             color: theme::danger(),

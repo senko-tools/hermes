@@ -28,6 +28,9 @@ pub struct ScreenFrame {
     pub data: Vec<u8>,
 }
 
+/// Video frame streams' priority: below the control stream's (0).
+const VIDEO_PRIORITY: i32 = -1;
+
 /// A frame of someone else's screen share, for the UI's decoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteFrame {
@@ -488,6 +491,9 @@ pub(super) async fn write_screen(
             lock(&track).done(id, Instant::now(), false);
             return;
         };
+        // Behind the control stream (keyframe requests, mute changes) when both have data.
+        // Voice goes in datagrams, which quinn puts in a packet before any stream data.
+        let _ = stream.set_priority(VIDEO_PRIORITY);
         if stream.write_all(&frame).await.is_ok() {
             let _ = stream.finish();
             let keyframe = VideoHeader::decode(&frame).is_ok_and(|h| h.keyframe);
