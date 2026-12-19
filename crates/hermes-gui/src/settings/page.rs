@@ -221,6 +221,13 @@ impl Shell {
                 (voice.media_volume as f32).clamp(0., 1.),
             ),
             (
+                SliderKind::OverlayOpacity,
+                0.,
+                100.,
+                1.,
+                (voice.overlay_opacity as f32 * 100.).clamp(0., 100.),
+            ),
+            (
                 SliderKind::ScrollSpeed,
                 0.5,
                 3.,
@@ -600,6 +607,7 @@ impl Shell {
             SliderKind::Ducking => voice.ducking_db = value as u32,
             SliderKind::SoundsVolume => voice.sounds_volume = rounded(value) as _,
             SliderKind::MediaVolume => voice.media_volume = rounded(value) as _,
+            SliderKind::OverlayOpacity => voice.overlay_opacity = f64::from(value.round()) / 100.,
             SliderKind::ScrollSpeed => self.config.general.scroll_speed = rounded(value) as _,
             SliderKind::HintDelay => self.config.general.hint_scroll_delay_ms = value as u32,
         }
@@ -664,8 +672,7 @@ impl Shell {
         voice: &hermes_client_core::config::Voice,
         cx: &mut Context<Self>,
     ) {
-        let settings = hermes_client_core::voice::audio_settings(voice);
-        if let Err(err) = self.core.set_audio_settings(settings) {
+        if let Err(err) = self.core.set_voice_config(voice.clone()) {
             self.error(format!("setting not saved: {err}"), cx);
         }
         self.apply_config(cx);

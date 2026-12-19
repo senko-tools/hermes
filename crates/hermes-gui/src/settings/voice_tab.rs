@@ -15,10 +15,6 @@ const JOIN_ON: [(config::JoinOn, &str); 2] = [
 /// How wide the sliders beside their name are.
 const SLIDER_W: f32 = 240.;
 
-/// How opaque the voice overlay's panel can be.
-const OVERLAY_OPACITY: [(f64, &str); 4] =
-    [(0.5, "50 %"), (0.7, "70 %"), (0.85, "85 %"), (1.0, "100 %")];
-
 impl Shell {
     pub(super) fn tab_voice(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         let v = &self.config.voice;
@@ -39,7 +35,7 @@ impl Shell {
                 ),
             ],
         );
-        let overlay = self.voice_overlay(cx);
+        let overlay = self.voice_overlay(page, cx);
         // TODO(settings rework): joining belongs on another page; it waits here at the bottom
         // until that page is reworked.
         let joining = section(
@@ -313,7 +309,7 @@ impl Shell {
     }
 
     /// The voice overlay: a small window on top of games while in a call.
-    fn voice_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn voice_overlay(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         let v = &self.config.voice;
         let wayland = cfg!(target_os = "linux") && !crate::desktop::window::can_click_through();
         let mut rows = vec![setting_fit(
@@ -330,24 +326,11 @@ impl Shell {
         )];
         rows.push(setting_fit(
             "Overlay opacity",
-            "",
-            crate::ui::segmented(
-                self,
-                "overlay-opacity",
-                OVERLAY_OPACITY
-                    .iter()
-                    .map(|(_, name)| Segment::new(*name))
-                    .collect(),
-                OVERLAY_OPACITY
-                    .iter()
-                    .position(|(o, _)| (*o - v.overlay_opacity).abs() < 0.01),
-                true,
-                |this, n, _, cx| {
-                    let value = OVERLAY_OPACITY[n].0;
-                    this.change_voice(cx, move |voice| voice.overlay_opacity = value);
-                },
-                cx,
+            &format!(
+                "{:.0} %. Names and icons stay readable.",
+                v.overlay_opacity.clamp(0., 1.) * 100.
             ),
+            sized(SLIDER_W, self.slider(page, SliderKind::OverlayOpacity)),
         ));
         if crate::desktop::window::can_click_through() {
             let key = self

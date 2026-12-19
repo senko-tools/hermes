@@ -118,7 +118,7 @@ impl Shell {
     fn render_overlay(&mut self, cx: &mut Context<Self>) -> (AnyElement, usize, bool) {
         let through =
             self.config.voice.overlay_click_through && crate::desktop::window::can_click_through();
-        let opacity = self.config.voice.overlay_opacity.clamp(0.3, 1.) as f32;
+        let opacity = self.config.voice.overlay_opacity.clamp(0., 1.) as f32;
         let Some((inst, channel)) = self.core.voice_channel() else {
             return (div().into_any_element(), 0, through);
         };

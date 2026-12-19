@@ -140,6 +140,7 @@ enum SliderKind {
     ReleaseDelay,
     SoundsVolume,
     MediaVolume,
+    OverlayOpacity,
     ScrollSpeed,
     HintDelay,
 }

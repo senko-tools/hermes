@@ -11,6 +11,14 @@ How to write it:
 - Before a release, rename `## Unreleased` to `## <version>` (e.g. `## 1.4.2`). The release
   workflow stops if that section is missing.
 
+## Unreleased
+
+### Changed
+- Overlay opacity is a slider from 0 to 100 %; the overlay follows it while you drag, and names and icons stay readable even at 0 %
+
+### Fixed
+- The overlay's settings in Settings, Voice (show the overlay, opacity, clicks go through) now save; before, they flipped straight back
+
 ## 1.5.1
 
 ### New
