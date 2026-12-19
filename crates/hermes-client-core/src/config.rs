@@ -208,6 +208,16 @@ choice! {
 }
 
 choice! {
+    /// `voice.overlay_corner`: the corner of its screen the voice overlay sits in.
+    OverlayCorner, default TopLeft {
+        TopLeft = "top_left",
+        TopRight = "top_right",
+        BottomLeft = "bottom_left",
+        BottomRight = "bottom_right",
+    }
+}
+
+choice! {
     /// `voice.mode`: when the microphone goes through.
     VoiceMode, default VoiceActivity {
         VoiceActivity = "voice_activity",
@@ -578,13 +588,19 @@ pub struct Voice {
     pub share_sound: bool,
     /// Screen share tiles show their numbers (frame rate, delay, bitrate, encoder) on top.
     pub share_stats: bool,
-    /// The voice overlay (a small window on top of other apps: who is in the call and who
-    /// speaks) opens with each call.
+    /// The voice overlay (the people in the call, on top of other apps in a corner of a
+    /// screen; clicks always go through it) opens with each call.
     pub overlay: bool,
-    /// How opaque the overlay's panel is, 0 to 1.
+    /// How opaque the overlay's avatars, names and icons are, 0 to 1. At 0 it is not drawn at all.
     pub overlay_opacity: f64,
-    /// Clicks go through the overlay to the app under it.
-    pub overlay_click_through: bool,
+    /// The corner the overlay sits in.
+    pub overlay_corner: OverlayCorner,
+    /// The screen the overlay is on (the display's id); empty = the main screen.
+    pub overlay_screen: String,
+    /// The overlay shows names beside the avatars; off, avatars only.
+    pub overlay_names: bool,
+    /// A dark shadow behind the overlay's names and icons, so they show on bright games.
+    pub overlay_shadow: bool,
 }
 
 impl Default for Voice {
@@ -625,7 +641,10 @@ impl Default for Voice {
             share_stats: false,
             overlay: false,
             overlay_opacity: 0.85,
-            overlay_click_through: false,
+            overlay_corner: OverlayCorner::TopLeft,
+            overlay_screen: String::new(),
+            overlay_names: true,
+            overlay_shadow: true,
         }
     }
 }
@@ -894,6 +913,10 @@ impl ClientConfig {
     }
 }
 
+/// Keys that were once read and are now left alone without a warning: the voice overlay's
+/// click-through switch (clicks always go through it since 1.5.2).
+const RETIRED_KEYS: [&str; 1] = ["voice.overlay_click_through"];
+
 /// Tables whose keys are free-form.
 const OPEN_TABLES: [&str; 3] = ["keys", "tui.keys", "sidebar.server_account"];
 
@@ -911,6 +934,7 @@ fn unknown_keys(value: &toml::Value, known: &toml::Value, path: &str, out: &mut 
                 };
                 match known.get(key) {
                     Some(known_child) => unknown_keys(child, known_child, &child_path, out),
+                    None if RETIRED_KEYS.contains(&child_path.as_str()) => {}
                     None => out.push(format!("unknown key `{child_path}` (ignored)")),
                 }
             }
@@ -1382,6 +1406,8 @@ mode = \"push_to_talk\"
             [buffer]
             group_minutes = 3
             groop = 1
+            [voice]
+            overlay_click_through = true
             [keys]
             anything = "F1"
             [tui.keys]

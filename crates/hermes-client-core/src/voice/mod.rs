@@ -1438,11 +1438,13 @@ mod tests {
         let mut voice = core.config().voice;
         voice.overlay = true;
         voice.overlay_opacity = 0.4;
-        voice.overlay_click_through = true;
+        voice.overlay_corner = config::OverlayCorner::BottomRight;
+        voice.overlay_names = false;
         voice.sounds = false;
         core.set_voice_config(voice).unwrap();
         let saved = core.config().voice;
-        assert!(saved.overlay && saved.overlay_click_through);
+        assert!(saved.overlay && !saved.overlay_names);
+        assert_eq!(saved.overlay_corner, config::OverlayCorner::BottomRight);
         assert!((saved.overlay_opacity - 0.4).abs() < 1e-9);
         assert!(!saved.sounds, "the engine's own fields are saved too");
     }
