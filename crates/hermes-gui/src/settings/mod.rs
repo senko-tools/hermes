@@ -301,6 +301,8 @@ pub struct SettingsPage {
     fine_timers: Option<crate::desktop::window::FineTimers>,
     font: Entity<SelectState<Vec<DeviceChoice>>>,
     mono_font: Entity<SelectState<Vec<DeviceChoice>>>,
+    /// The screen the voice overlay is on.
+    overlay_screen: Entity<SelectState<Vec<DeviceChoice>>>,
     time_format: Entity<InputState>,
     date_format: Entity<InputState>,
     /// Searching every setting by name and hint.

@@ -88,6 +88,31 @@ impl Shell {
         };
         let (font_input, font_events) = font_select(&font.family, |c| &mut c.font.family);
         let (mono_input, mono_events) = font_select(&font.mono_family, |c| &mut c.font.mono_family);
+        let (overlay_screen, overlay_screen_events) = {
+            let choices: Vec<DeviceChoice> = crate::voice::overlay_screens(cx)
+                .into_iter()
+                .map(|(value, name)| DeviceChoice {
+                    value,
+                    name: name.into(),
+                })
+                .collect();
+            let selected = choices
+                .iter()
+                .position(|c| c.value == voice.overlay_screen)
+                .unwrap_or(0);
+            let state =
+                cx.new(|cx| SelectState::new(choices, Some(IndexPath::new(selected)), window, cx));
+            let events = cx.subscribe(
+                &state,
+                |this, _, event: &SelectEvent<Vec<DeviceChoice>>, cx| {
+                    if let SelectEvent::Confirm(Some(value)) = event {
+                        let value = value.clone();
+                        this.change_voice(cx, move |voice| voice.overlay_screen = value);
+                    }
+                },
+            );
+            (state, events)
+        };
         let time_format = text_field(
             self.config.buffer.timestamp_format.clone(),
             "%H:%M",
@@ -122,6 +147,7 @@ impl Shell {
             }),
             font_events,
             mono_events,
+            overlay_screen_events,
             cx.subscribe_in(&time_format, window, |this, input, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     let value = input.read(cx).value().to_string();
@@ -289,6 +315,7 @@ impl Shell {
             fine_timers: None,
             font: font_input,
             mono_font: mono_input,
+            overlay_screen,
             time_format,
             date_format,
             search,

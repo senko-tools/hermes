@@ -100,7 +100,7 @@ impl Shell {
         })
         .detach();
 
-        // The global mute and overlay keys.
+        // The global mute key.
         self.register_global_keys(cx);
         if self.global_keys.is_some() {
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -110,9 +110,6 @@ impl Shell {
                     let result = this.update(cx, |this, cx| {
                         match this.global_keys.as_ref().and_then(|k| k.which(id)) {
                             Some(ptt::GlobalKey::Mute) => this.toggle_mute(cx),
-                            Some(ptt::GlobalKey::OverlayClickThrough) => {
-                                this.toggle_overlay_click_through(cx);
-                            }
                             None => {}
                         }
                         cx.notify();
@@ -190,10 +187,7 @@ impl Shell {
 
     pub fn register_global_keys(&mut self, cx: &mut Context<Self>) {
         let combo = |name: &str| self.config.keys.get(name).cloned().unwrap_or_default();
-        let (mute, overlay) = (
-            combo(crate::keybinds::GLOBAL_MUTE),
-            combo(crate::keybinds::GLOBAL_OVERLAY),
-        );
+        let mute = combo(crate::keybinds::GLOBAL_MUTE);
         let Some(keys) = &mut self.global_keys else {
             return;
         };
@@ -202,11 +196,6 @@ impl Shell {
             && let Err(err) = keys.set_mute(&mute)
         {
             failed.push(format!("[keys] {}: {err}", crate::keybinds::GLOBAL_MUTE));
-        }
-        if keys.overlay_combo != overlay
-            && let Err(err) = keys.set_overlay(&overlay)
-        {
-            failed.push(format!("[keys] {}: {err}", crate::keybinds::GLOBAL_OVERLAY));
         }
         for warning in failed {
             self.warn(warning, cx);

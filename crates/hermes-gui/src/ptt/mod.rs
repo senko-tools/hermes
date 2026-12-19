@@ -282,8 +282,6 @@ pub fn poll(
 pub enum GlobalKey {
     /// Mutes or unmutes the microphone.
     Mute,
-    /// Turns the voice overlay's click-through on or off (not on Wayland).
-    OverlayClickThrough,
 }
 
 /// The registered global keys. Must be created on the main thread (the event loop's).
@@ -291,15 +289,12 @@ pub struct GlobalKeys {
     inner: Inner,
     /// The `[keys] toggle_mute_global` text that the mute key came from.
     pub combo: String,
-    /// The `[keys] overlay_click_through_global` text the overlay's key came from.
-    pub overlay_combo: String,
 }
 
 enum Inner {
     Hotkey {
         manager: global_hotkey::GlobalHotKeyManager,
         mute: Option<global_hotkey::hotkey::HotKey>,
-        overlay: Option<global_hotkey::hotkey::HotKey>,
     },
     /// Wayland: the GlobalShortcuts portal binds it.
     #[cfg(target_os = "linux")]
@@ -313,50 +308,25 @@ impl GlobalKeys {
             return Ok(GlobalKeys {
                 inner: Inner::Portal,
                 combo: String::new(),
-                overlay_combo: String::new(),
             });
         }
         Ok(GlobalKeys {
             inner: Inner::Hotkey {
                 manager: global_hotkey::GlobalHotKeyManager::new().map_err(|e| e.to_string())?,
                 mute: None,
-                overlay: None,
             },
             combo: String::new(),
-            overlay_combo: String::new(),
         })
     }
 
     /// Which key a press of the registered hot key `id` was.
     pub fn which(&self, id: u32) -> Option<GlobalKey> {
         match &self.inner {
-            Inner::Hotkey { mute, overlay, .. } => {
-                if mute.is_some_and(|k| k.id() == id) {
-                    Some(GlobalKey::Mute)
-                } else if overlay.is_some_and(|k| k.id() == id) {
-                    Some(GlobalKey::OverlayClickThrough)
-                } else {
-                    None
-                }
-            }
+            Inner::Hotkey { mute, .. } => mute
+                .is_some_and(|k| k.id() == id)
+                .then_some(GlobalKey::Mute),
             #[cfg(target_os = "linux")]
             Inner::Portal => Some(GlobalKey::Mute),
-        }
-    }
-
-    /// Registers `combo` as the overlay's click-through key; empty unregisters. Not on Wayland,
-    /// where the overlay cannot let clicks through.
-    pub fn set_overlay(&mut self, combo: &str) -> Result<(), String> {
-        if combo == self.overlay_combo {
-            return Ok(());
-        }
-        self.overlay_combo = combo.to_owned();
-        match &mut self.inner {
-            Inner::Hotkey {
-                manager, overlay, ..
-            } => register(manager, overlay, combo),
-            #[cfg(target_os = "linux")]
-            Inner::Portal => Ok(()),
         }
     }
 

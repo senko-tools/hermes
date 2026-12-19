@@ -196,6 +196,7 @@ impl Shell {
             screen_latest: None,
             popped_out: None,
             overlay: Default::default(),
+            overlay_place: None,
             call_window: Default::default(),
             call_window_key: None,
             chat_windows: Default::default(),

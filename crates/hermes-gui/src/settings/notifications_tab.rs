@@ -242,7 +242,7 @@ impl Shell {
 
     /// Keys that work while another app (a game) has the focus. Unbound until set.
     fn global_keys_group(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
-        let mut keys: Vec<(&'static str, &'static str, &'static str)> = vec![(
+        let keys: Vec<(&'static str, &'static str, &'static str)> = vec![(
             crate::keybinds::GLOBAL_MUTE,
             "Mute or unmute",
             if cfg!(target_os = "linux") {
@@ -251,13 +251,6 @@ impl Shell {
                 ""
             },
         )];
-        if crate::desktop::window::can_click_through() {
-            keys.push((
-                crate::keybinds::GLOBAL_OVERLAY,
-                "Overlay clicks go through",
-                "Turns clicking through the voice overlay on and off.",
-            ));
-        }
         let rows = keys
             .into_iter()
             .map(|(name, title, hint)| {

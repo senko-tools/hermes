@@ -144,9 +144,9 @@ const ALIASES: [(KeyAction, &str); 2] = [
 /// `global-hotkey` instead of being a window keybind (see `crate::ptt`).
 pub const GLOBAL_MUTE: &str = "toggle_mute_global";
 
-/// `[keys]` entry of the global key that turns the voice overlay's click-through on and off
-/// (unbound by default): a window that lets clicks through cannot be clicked to stop it.
-pub const GLOBAL_OVERLAY: &str = "overlay_click_through_global";
+/// `[keys]` entries that were once read and are now left alone without a warning: the voice
+/// overlay's click-through key (clicks always go through it since 1.5.2).
+const RETIRED: [&str; 1] = ["overlay_click_through_global"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Combo {
@@ -243,7 +243,7 @@ impl Keybinds {
         let mut warnings = Vec::new();
         for name in keys.keys() {
             if name != GLOBAL_MUTE
-                && name != GLOBAL_OVERLAY
+                && !RETIRED.contains(&name.as_str())
                 && !ACTIONS.iter().any(|(_, n, ..)| n == name)
             {
                 warnings.push(format!("[keys] unknown action `{name}` (ignored)"));

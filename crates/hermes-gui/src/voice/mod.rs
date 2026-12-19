@@ -30,6 +30,7 @@ mod call;
 mod call_window;
 mod network;
 mod overlay;
+pub use overlay::{OverlayPlace, overlay_screens};
 mod panel;
 mod room;
 mod share;

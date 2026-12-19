@@ -458,6 +458,8 @@ pub struct Shell {
     pub popped_out: crate::screen::popout::PoppedOut,
     /// The voice overlay window (`voice::overlay`).
     pub overlay: surface::ExtraWindow,
+    /// Where the open (or opening) overlay was placed; another place opens it again.
+    pub overlay_place: Option<crate::voice::OverlayPlace>,
     /// The call in a window of its own (`voice::call_window`), and which call.
     pub call_window: surface::ExtraWindow,
     pub call_window_key: Option<ChannelKey>,

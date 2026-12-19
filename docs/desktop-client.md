@@ -300,11 +300,15 @@ Every extra window shows only its content, as the share pop-out does (`screen/po
 `window_place` under its own name.
 - **Voice overlay** (`voice/overlay.rs`, normal opt-in feature): a gpui `WindowKind::PopUp` (borderless,
   topmost, no taskbar entry), transparent, opened without focus while in a call with `[voice] overlay`
-  on (`Shell::sync_overlay`, run each frame of the main window). Dragged by the call's name.
-  Click-through is `WS_EX_LAYERED | WS_EX_TRANSPARENT` on Windows and an empty XFixes input shape on
-  X11 (`desktop::window::set_click_through`); Wayland can do neither always-on-top nor click-through.
-  `[keys] overlay_click_through_global` toggles it from any app (`ptt::GlobalKeys`, beside the global
-  mute key).
+  on and `overlay_opacity` above 0 (`Shell::sync_overlay`, run each frame of the main window; at 0 %
+  there is no window). Only the list of people, no background, buttons or title; opacity fades the
+  list itself. The window has a fixed size (room for the longest list) and sits in `overlay_corner` of
+  the screen `overlay_screen` (a display uuid, "" = main) with the list in that corner of it, so it
+  never moves; a change of corner, screen or `overlay_names` opens it again (`OverlayPlace`). The
+  optional shadow (`overlay_shadow`) is a black copy of each name and icon 1 px down and right (gpui
+  has no text shadow). Clicks always go through: `WS_EX_LAYERED | WS_EX_TRANSPARENT` on Windows and an
+  empty XFixes input shape on X11 (`desktop::window::set_click_through`); Wayland can do neither
+  always-on-top nor click-through. The old `[keys] overlay_click_through_global` is ignored.
 - **One window owns the transient UI** (`shell/surface.rs`): menus, dialogs, popups, the viewer and the
   selection draw in the window last pressed or typed in (`Shell.surface`); a press in another window
   closes what was open and moves them there. Presses are heard through `window.on_mouse_event` (a

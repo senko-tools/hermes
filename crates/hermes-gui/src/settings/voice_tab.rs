@@ -12,6 +12,14 @@ const JOIN_ON: [(config::JoinOn, &str); 2] = [
     (config::JoinOn::SingleClick, "Single click"),
 ];
 
+/// The corners the voice overlay can sit in.
+const OVERLAY_CORNERS: [(config::OverlayCorner, &str); 4] = [
+    (config::OverlayCorner::TopLeft, "Top left"),
+    (config::OverlayCorner::TopRight, "Top right"),
+    (config::OverlayCorner::BottomLeft, "Bottom left"),
+    (config::OverlayCorner::BottomRight, "Bottom right"),
+];
+
 /// How wide the sliders beside their name are.
 const SLIDER_W: f32 = 240.;
 
@@ -308,57 +316,83 @@ impl Shell {
         .into_any_element()
     }
 
-    /// The voice overlay: a small window on top of games while in a call.
+    /// The voice overlay: the people in the call, in a corner of a screen, on top of games.
     fn voice_overlay(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         let v = &self.config.voice;
         let wayland = cfg!(target_os = "linux") && !crate::desktop::window::can_click_through();
-        let mut rows = vec![setting_fit(
-            "Show the overlay in calls",
-            if wayland {
-                "A small window with who is in the call and who speaks. Wayland cannot keep it on \
-                 top of other windows, so here it is an ordinary window."
-            } else {
-                "A small window on top of other apps with who is in the call and who speaks. It \
-                 shows over games in borderless or windowed mode, not in exclusive fullscreen. \
-                 Drag it by the call's name."
-            },
-            self.voice_switch("overlay", v.overlay, |v, on| v.overlay = on, cx),
-        )];
-        rows.push(setting_fit(
-            "Overlay opacity",
-            &format!(
-                "{:.0} %. Names and icons stay readable.",
-                v.overlay_opacity.clamp(0., 1.) * 100.
+        let percent = (v.overlay_opacity.clamp(0., 1.) * 100.).round();
+        let rows = vec![
+            setting_fit(
+                "Show the overlay in calls",
+                if wayland {
+                    "Who is in the call and who speaks. Wayland cannot keep it on top of other \
+                     windows or let clicks through, so here it is an ordinary window."
+                } else {
+                    "Who is in the call and who speaks, on top of other apps. It shows over games \
+                     in borderless or windowed mode, not in exclusive fullscreen, and clicks go \
+                     through it."
+                },
+                self.voice_switch("overlay", v.overlay, |v, on| v.overlay = on, cx),
             ),
-            sized(SLIDER_W, self.slider(page, SliderKind::OverlayOpacity)),
-        ));
-        if crate::desktop::window::can_click_through() {
-            let key = self
-                .config
-                .keys
-                .get(crate::keybinds::GLOBAL_OVERLAY)
-                .filter(|k| !k.trim().is_empty())
-                .cloned();
-            let hint = match key {
-                Some(key) => format!(
-                    "Clicks go to the app under the overlay, and its buttons hide. {key} turns \
-                     this on and off from any app."
-                ),
-                None => "Clicks go to the app under the overlay, and its buttons hide. Set a \
-                         key in Keybinds to turn this on and off from any app."
-                    .to_owned(),
-            };
-            rows.push(setting_fit(
-                "Clicks go through the overlay",
-                &hint,
-                self.voice_switch(
-                    "overlay-click-through",
-                    v.overlay_click_through,
-                    |v, on| v.overlay_click_through = on,
+            setting_fit(
+                "Overlay opacity",
+                &if percent <= 0. {
+                    "0 %: off, nothing is drawn.".to_owned()
+                } else {
+                    format!("{percent:.0} %")
+                },
+                sized(SLIDER_W, self.slider(page, SliderKind::OverlayOpacity)),
+            ),
+            setting_fit(
+                "Corner",
+                "",
+                crate::ui::segmented(
+                    self,
+                    "overlay-corner",
+                    OVERLAY_CORNERS
+                        .iter()
+                        .map(|(_, name)| Segment::new(*name))
+                        .collect(),
+                    OVERLAY_CORNERS
+                        .iter()
+                        .position(|(c, _)| *c == v.overlay_corner),
+                    true,
+                    |this, n, _, cx| {
+                        let value = OVERLAY_CORNERS[n].0;
+                        this.change_voice(cx, move |voice| voice.overlay_corner = value);
+                    },
                     cx,
                 ),
-            ));
-        }
+            ),
+            setting_fit(
+                "Screen",
+                "",
+                sized(
+                    SLIDER_W,
+                    crate::ui::dropdown(&page.overlay_screen, DropWidth::Wide).w_full(),
+                ),
+            ),
+            setting_fit(
+                "Show names",
+                "Off: avatars only.",
+                self.voice_switch(
+                    "overlay-names",
+                    v.overlay_names,
+                    |v, on| v.overlay_names = on,
+                    cx,
+                ),
+            ),
+            setting_fit(
+                "Shadow behind names and icons",
+                "Keeps them readable over bright games.",
+                self.voice_switch(
+                    "overlay-shadow",
+                    v.overlay_shadow,
+                    |v, on| v.overlay_shadow = on,
+                    cx,
+                ),
+            ),
+        ];
         section("Overlay", "", rows)
     }
 

@@ -14,10 +14,13 @@ How to write it:
 ## Unreleased
 
 ### Changed
-- Overlay opacity is a slider from 0 to 100 %; the overlay follows it while you drag, and names and icons stay readable even at 0 %
+- The voice overlay is now just the list of people in a corner of a screen you pick (Settings, Voice), with no background: its opacity slider (0 to 100 %) fades the avatars and names, and 0 % turns it off
+  - Names can be hidden to show avatars only, and a dark shadow (on by default) keeps names and icons readable over bright games
+  - Clicks always go through it, so its click-through switch and key are gone
+  - It is turned on and set up only in Settings, Voice: the overlay button in the voice panel is gone
 
 ### Fixed
-- The overlay's settings in Settings, Voice (show the overlay, opacity, clicks go through) now save; before, they flipped straight back
+- The overlay's settings in Settings, Voice (show the overlay and its opacity) now save; before, they flipped straight back
 
 ## 1.5.1
 
