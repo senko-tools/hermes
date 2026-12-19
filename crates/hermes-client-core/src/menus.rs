@@ -103,6 +103,8 @@ pub enum Action {
     // Channel
     MarkRead,
     ShowPins,
+    /// The chat in a window of its own (experimental, `general.experimental_windows`).
+    OpenInWindow,
     JoinVoice,
     EditChannel,
     ChannelPermissions,
@@ -238,6 +240,7 @@ impl Action {
             Action::Unmute => "Unmute",
             Action::MarkRead => "Mark as read",
             Action::ShowPins => "Pinned messages",
+            Action::OpenInWindow => "Open in new window",
             Action::JoinVoice => "Join voice",
             Action::EditChannel => "Edit channel…",
             Action::ChannelPermissions => "Permissions…",
@@ -485,6 +488,7 @@ impl Action {
                 | Action::CopySpaceId
                 | Action::MarkRead
                 | Action::ShowPins
+                | Action::OpenInWindow
                 | Action::CopyChannelId
                 | Action::CopyText
                 | Action::CopyMessageId
@@ -558,6 +562,8 @@ pub struct Extra {
     pub saved: bool,
     /// Developer mode: menus offer copying IDs.
     pub developer: bool,
+    /// Experimental windows are on: a chat's menu offers its own window.
+    pub more_windows: bool,
     /// A server's place in the rail: whether it is first and whether it is last, so
     /// "Move up" and "Move down" only show where they do something. `None`: offer both.
     pub rail_ends: Option<(bool, bool)>,
@@ -706,6 +712,9 @@ pub fn entries_with(
                         out.push(None);
                     }
                     push(&mut out, [Action::MarkRead, Action::ShowPins]);
+                    if extra.more_windows {
+                        push(&mut out, [Action::OpenInWindow]);
+                    }
                     push(&mut out, [Action::JoinVoice]);
                     out.push(None);
                     notification_entries(s, *channel, Some(NotificationLevel::All), &mut out);
@@ -727,6 +736,9 @@ pub fn entries_with(
                         push(&mut out, [Action::JoinVoice]);
                     } else {
                         push(&mut out, [Action::MarkRead, Action::ShowPins]);
+                        if extra.more_windows {
+                            push(&mut out, [Action::OpenInWindow]);
+                        }
                     }
                     out.push(None);
                     notification_entries(s, *channel, None, &mut out);
@@ -1410,6 +1422,25 @@ mod tests {
         ] {
             assert_eq!(more.group(), Some("More"), "{more:?}");
         }
+    }
+
+    #[test]
+    fn a_chat_offers_its_own_window_only_with_experimental_windows() {
+        let s = crate::testing::fixtures::store();
+        let target = Target::Channel("h".into(), Id(11));
+        let with = |more_windows| {
+            actions(&entries_with(
+                &target,
+                &ConnStatus::Connected,
+                Some(&s),
+                Extra {
+                    more_windows,
+                    ..Extra::default()
+                },
+            ))
+        };
+        assert!(!with(false).contains(&Action::OpenInWindow));
+        assert!(with(true).contains(&Action::OpenInWindow));
     }
 
     fn member_entries(s: &InstanceStore, locally_muted: bool) -> Vec<Action> {
