@@ -5,25 +5,11 @@ notes from the section with its version number, and the desktop app shows them b
 
 How to write it:
 - Add lines under `## Unreleased` as things are made. Say what people will notice, not how it was
-
-### Fixed (screen share picture)
-- No more "pulse" every few seconds: keyframes are no longer sent on a timer, and a keyframe for someone who starts watching no longer comes out blotchy and discoloured.
-- Fine lines (a terminal's scanlines, thin text) no longer turn into wide stripes when a share is scaled down, on the sharer's side or in a smaller tile or window. Watchers with a GPU decoder now also spend less processor time per picture.
-
-### Changed (screen share)
-- The upload limit defaults to Automatic: it follows the share's size and frame rate and slows down on a slow link. A limit you picked yourself stays.
-- The voice panel's loss now counts voice that did not arrive (rebuilt or covered up), not the connection's resent packets; Diagnostics shows those as "Resent".
-- Screen share video waits behind the call's control messages when both are sent at once.
   done, and leave out anything that was added and taken back before the release.
 - Use `### New`, `### Changed` and `### Fixed` headings, `-` lists, and indent by two spaces to
-- Screen shares on slow or busy connections keep their lag low: a frame is not encoded while earlier ones still wait on the link, the bitrate follows what the connection carries, a watcher who falls behind is skipped until they catch up instead of being sent seconds of backlog, and sharing runs below normal priority so games keep the processor
-- Screen share stats: a button on a share (or S in its own window, or Settings) shows its frame rate, delay, bitrate, encoder and how the connection keeps up, on both the sharer's and the watcher's side
   nest a list. Keep each item on one line, however long; the app wraps it.
 - Before a release, rename `## Unreleased` to `## <version>` (e.g. `## 1.4.2`). The release
   workflow stops if that section is missing.
-
-### Security
-- Updated serde_json (a crafted message could overflow the server's stack), zstd, url and curve25519-dalek for published advisories; CI now checks advisories and licences with cargo-deny
 
 ## Unreleased
 
@@ -62,6 +48,9 @@ How to write it:
   - Or with a recovery key: set one up once, keep it safe, and it brings everything back even if all your devices are gone
   - A gentle card in an encrypted DM suggests setting one up, once
 - Server health for instance admins (Settings, Administration): connections, waiting events, voice rooms and shares, how long voice waits for its lock, and storage, with a Refresh button; the server console's new health command shows the same
+- Screen share stats: a button on a share (or S in its own window, or Settings) shows its frame rate, delay, bitrate, encoder and how the connection keeps up, on both the sharer's and the watcher's side
+- Screen shares go out in HEVC when everyone watching the full picture can decode it on their GPU (Windows with Microsoft's HEVC Video Extensions): a sharper picture for the same bandwidth; anyone else gets H.264 as before
+- Small share tiles get a lighter stream (720p at 30 fps), and someone whose connection cannot keep up with the full share is moved to it for a while; the sharer makes it only while someone watches it
 
 ### Changed
 - A device that comes back with the keys it had before no longer raises a "New device" warning
@@ -93,6 +82,11 @@ How to write it:
 - When this device's keys can't be saved, are gone from the credential store or can't be opened, Hermes says so plainly instead of blaming a damaged file or the device
 - An encrypted channel message that can't be read yet says why: waiting for a member to share keys, waiting for approval, or written before this device and never shared
 - The text cursor stops blinking and stays shown 10 seconds after your last key or click, so a window left open with the message box focused draws nothing
+- The upload limit defaults to Automatic: it follows the share's size and frame rate and slows down on a slow link. A limit you picked yourself stays.
+- The voice panel's loss now counts voice that did not arrive (rebuilt or covered up), not the connection's resent packets; Diagnostics shows those as "Resent".
+- Screen share video waits behind the call's control messages when both are sent at once.
+- Someone who lost part of a share picks up again from a small recovery frame instead of a full keyframe, so the others watching no longer see a burst
+- Screen shares on slow or busy connections keep their lag low: a frame is not encoded while earlier ones still wait on the link, the bitrate follows what the connection carries, a watcher who falls behind is skipped until they catch up instead of being sent seconds of backlog, and sharing runs below normal priority so games keep the processor
 
 ### Fixed
 - Switching between channels no longer makes the message box fade out and back in; only the messages change
@@ -111,6 +105,11 @@ How to write it:
 - Copying selected messages with Markdown off copies the text as shown, not formatted
 - A font in Settings that is not installed on this computer falls back to Hermes' own JetBrainsMono Nerd Font instead of one Windows picks, so code blocks stay monospaced
 - Sharing a window runs at full frame rate on the GPU instead of about one frame a second
+- No more "pulse" every few seconds: keyframes are no longer sent on a timer, and a keyframe for someone who starts watching no longer comes out blotchy and discoloured.
+- Fine lines (a terminal's scanlines, thin text) no longer turn into wide stripes when a share is scaled down, on the sharer's side or in a smaller tile or window. Watchers with a GPU decoder now also spend less processor time per picture.
+
+### Security
+- Updated serde_json (a crafted message could overflow the server's stack), zstd, url and curve25519-dalek for published advisories; CI now checks advisories and licences with cargo-deny
 
 ## 1.4.4
 

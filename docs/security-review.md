@@ -66,4 +66,7 @@ system were read again.
   packets ≤ 1000 bytes, sender overwritten by the server), H.264 screen shares (OpenH264 2.7.0
   from source, frames ≤ 512 KiB and ≤ 3840×3840, decoded on their own thread, only from people
   in your call you watch). Keep all three up to date: OpenH264 had a decoder heap overflow fixed
-  in 2.6.0 (CVE-2025-27091).
+  in 2.6.0 (CVE-2025-27091). On Windows, H.264 goes to Windows' own decoder (Windows Update) and
+  HEVC to Microsoft's HEVC Video Extensions (the Store keeps it up to date), only on the GPU and
+  only to clients that said they decode it; the server never sends a codec a client did not
+  list, so a sharer cannot force one on others. AV1 is not offered yet.
