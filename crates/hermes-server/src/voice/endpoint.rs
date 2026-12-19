@@ -303,6 +303,8 @@ async fn write_video(
         let Ok(mut stream) = conn.open_uni().await else {
             return;
         };
+        // Behind the control stream when both have data (voice datagrams go first anyway).
+        let _ = stream.set_priority(-1);
         if stream.write_all(&frame).await.is_err() {
             backlog.done(id);
             continue;
