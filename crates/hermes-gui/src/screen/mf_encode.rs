@@ -1,7 +1,11 @@
-//! Hardware H.264 encoding with Media Foundation: the encoder of the GPU the screen is connected
-//! to (NVENC, AMF or Quick Sync, behind Windows' own interface), fed NV12 pictures that never
-//! leave the GPU ([`super::gpu_convert`]). The output is the same Annex B H.264 the software
-//! encoder makes, so watchers do not care which one made it.
+//! Hardware H.264 and HEVC encoding with Media Foundation: the encoder of the GPU the screen is
+//! connected to (NVENC, AMF or Quick Sync, behind Windows' own interface), fed NV12 pictures
+//! that never leave the GPU ([`super::gpu_convert`]). The H.264 output is the same Annex B the
+//! software encoder makes, so watchers do not care which one made it.
+//!
+//! Where the encoder keeps a long-term reference frame, a watcher that lost frames can carry
+//! on at a *recovery frame* that refers only to it: far smaller than a keyframe, so the other
+//! watchers do not get a burst.
 //!
 //! Hardware encoders are asynchronous: they say when they want a picture
 //! (`METransformNeedInput`) and when one is encoded (`METransformHaveOutput`). A thread of its
@@ -12,6 +16,7 @@
 // Media Foundation and Direct3D are COM APIs: every call is `unsafe`.
 #![allow(unsafe_code)]
 
+use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::time::{Duration, Instant};
 
@@ -21,12 +26,13 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate,
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonQualityVsSpeed,
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
-    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVEncVideoMaxQP,
-    CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer, IMFActivate, IMFAttributes,
-    IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
-    MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, METransformHaveOutput, METransformNeedInput,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE,
-    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame,
+    CODECAPI_AVEncVideoLTRBufferControl, CODECAPI_AVEncVideoMarkLTRFrame, CODECAPI_AVEncVideoMaxQP,
+    CODECAPI_AVEncVideoUseLTRFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer, IMFActivate,
+    IMFAttributes, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample,
+    IMFTransform, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, METransformHaveOutput,
+    METransformNeedInput, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+    MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE,
     MF_MT_YUV_MATRIX, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
     MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType,
@@ -37,14 +43,16 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_MESSAGE_NOTIFY_END_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
     MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES,
     MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MFTEnum2, MFVideoFormat_H264,
-    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoTransferMatrix_BT601,
-    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High,
+    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
+    MFVideoTransferMatrix_BT601, eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High,
+    eAVEncH265VProfile_Main_420_8,
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{Interface, PWSTR};
 
 use super::gpu_convert::Nv12;
+use hermes_client_core::proto::voice::VideoCodec;
 
 /// How long the encoder may take to want the next picture before the share is given up.
 const INPUT_TIMEOUT: Duration = Duration::from_millis(500);
@@ -62,16 +70,44 @@ fn failed(what: &str) -> impl Fn(windows::core::Error) -> String + '_ {
     move |err| format!("{what}: {err}")
 }
 
-/// One encoded access unit and whether it is a keyframe.
-pub type Encoded = (Vec<u8>, bool);
+/// What to make of the next picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrameKind {
+    pub keyframe: bool,
+    /// Keep it as the long-term reference (in place of the last one).
+    pub reference: bool,
+    /// Refer only to the long-term reference: a recovery frame.
+    pub recovery: bool,
+}
 
-/// A hardware H.264 encoder for pictures of one size.
+/// One encoded access unit.
+#[derive(Debug, Clone, Default)]
+pub struct Encoded {
+    pub data: Vec<u8>,
+    pub keyframe: bool,
+    /// The encoder keeps it as its long-term reference.
+    pub reference: bool,
+    /// It refers to nothing older than the long-term reference.
+    pub recovery: bool,
+}
+
+/// The long-term reference setting: one frame, kept until replaced ("trust until" mode).
+const LONG_TERM_REFERENCES: u32 = 0x1_0001;
+/// Which long-term reference a recovery frame uses: the only one, and nothing else.
+const USE_LONG_TERM: u32 = 0x1_0001;
+
+/// A hardware encoder for pictures of one size, in one codec.
 pub struct MfEncoder {
     transform: IMFTransform,
     /// The encoder's events (asynchronous encoders, which hardware ones are), from
     /// [`event_thread`].
     events: Option<std::sync::mpsc::Receiver<u32>>,
-    codec: Option<ICodecAPI>,
+    api: Option<ICodecAPI>,
+    pub codec: VideoCodec,
+    /// The encoder took the long-term reference setting: recovery frames work.
+    pub long_term: bool,
+    /// Pictures handed over and not out yet: their time stamp and what was asked of them.
+    pending: VecDeque<(i64, FrameKind)>,
     _manager: IMFDXGIDeviceManager,
     /// What made the encoder: shut down with it, as Media Foundation asks of hardware encoders.
     activate: IMFActivate,
@@ -87,14 +123,15 @@ pub struct MfEncoder {
 }
 
 impl MfEncoder {
-    /// The hardware encoder of the GPU `luid` (the one `device` is on), for `width`×`height`
-    /// NV12 pictures at `fps`, at `bitrate` bits per second.
+    /// The hardware `codec` encoder of the GPU `luid` (the one `device` is on), for
+    /// `width`×`height` NV12 pictures at `fps`, at `bitrate` bits per second.
     pub fn new(
         device: &ID3D11Device,
         luid: LUID,
         (width, height): (u32, u32),
         fps: u32,
         bitrate: u32,
+        codec: VideoCodec,
     ) -> Result<MfEncoder, String> {
         // SAFETY: initialization calls without pointers; a successful MFStartup is balanced by an
         // MFShutdown below (no encoder) or in `Drop`.
@@ -105,10 +142,10 @@ impl MfEncoder {
         }
         let mut errors = Vec::new();
         // SAFETY: balances the MFStartup above: no encoder exists to do it in `Drop`.
-        for activate in enumerate(luid).inspect_err(|_| unsafe {
+        for activate in enumerate(luid, codec).inspect_err(|_| unsafe {
             let _ = MFShutdown();
         })? {
-            match configure(&activate, device, (width, height), fps, bitrate) {
+            match configure(&activate, device, (width, height), fps, bitrate, codec) {
                 Ok(encoder) => return Ok(encoder),
                 Err(err) => {
                     errors.push(err);
@@ -127,7 +164,7 @@ impl MfEncoder {
             let _ = MFShutdown();
         }
         Err(if errors.is_empty() {
-            "no hardware H.264 encoder on this GPU".to_owned()
+            format!("no hardware {} encoder on this GPU", codec.label())
         } else {
             errors.join("; ")
         })
@@ -135,7 +172,7 @@ impl MfEncoder {
 
     /// What the encoder says it is set to, for the logs: drivers may refuse or adjust settings.
     pub fn settings(&self) -> String {
-        let Some(codec) = &self.codec else {
+        let Some(codec) = &self.api else {
             return "not readable".to_owned();
         };
         let read = |api: &windows::core::GUID| unsafe {
@@ -146,8 +183,9 @@ impl MfEncoder {
                 .map_or("?".to_owned(), |v| v.to_string())
         };
         format!(
-            "rate control {}, mean {} bit/s, max {} bit/s, buffer {} bits, quality {}, \
-             keyframe every {}, max QP {}",
+            "{}, rate control {}, mean {} bit/s, max {} bit/s, buffer {} bits, quality {}, \
+             keyframe every {}, max QP {}, long-term reference {}",
+            self.codec.label(),
             read(&CODECAPI_AVEncCommonRateControlMode),
             read(&CODECAPI_AVEncCommonMeanBitRate),
             read(&CODECAPI_AVEncCommonMaxBitRate),
@@ -155,12 +193,13 @@ impl MfEncoder {
             read(&CODECAPI_AVEncCommonQualityVsSpeed),
             read(&CODECAPI_AVEncMPVGOPSize),
             read(&CODECAPI_AVEncVideoMaxQP),
+            if self.long_term { "yes" } else { "no" },
         )
     }
 
     /// Changes the bitrate of the next pictures.
     pub fn set_bitrate(&self, bitrate: u32) {
-        if let Some(codec) = &self.codec {
+        if let Some(codec) = &self.api {
             // SAFETY: a COM call on the live codec API with a VARIANT that lives through it.
             unsafe {
                 let _ = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate));
@@ -169,14 +208,37 @@ impl MfEncoder {
         }
     }
 
-    /// Encodes one picture (a keyframe if `keyframe`). Returns what came out: usually that
-    /// picture, sometimes nothing yet (the encoder works one picture behind).
-    pub fn encode(&mut self, picture: &Nv12, keyframe: bool) -> Result<Vec<Encoded>, String> {
+    /// Encodes one picture as `kind` asks (reference and recovery only where the encoder keeps
+    /// long-term references). Returns what came out: usually that picture, sometimes nothing
+    /// yet (the encoder works one picture behind).
+    pub fn encode(&mut self, picture: &Nv12, kind: FrameKind) -> Result<Vec<Encoded>, String> {
+        let kind = FrameKind {
+            reference: kind.reference && self.long_term,
+            recovery: kind.recovery && self.long_term && !kind.keyframe,
+            ..kind
+        };
         let sample = self.sample(&picture.texture)?;
-        if keyframe && let Some(codec) = &self.codec {
-            // SAFETY: a COM call on the live codec API with a VARIANT that lives through it.
+        // SAFETY: the sample time was just set on the live sample.
+        let time = unsafe { sample.GetSampleTime().unwrap_or(-1) };
+        self.pending.push_back((time, kind));
+        while self.pending.len() > 16 {
+            self.pending.pop_front();
+        }
+        if let Some(codec) = &self.api {
+            // SAFETY: COM calls on the live codec API with VARIANTs that live through them.
             unsafe {
-                let _ = codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
+                if kind.keyframe {
+                    let _ = codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
+                }
+                if kind.recovery {
+                    let _ = codec.SetValue(
+                        &CODECAPI_AVEncVideoUseLTRFrame,
+                        &VARIANT::from(USE_LONG_TERM),
+                    );
+                }
+                if kind.reference {
+                    let _ = codec.SetValue(&CODECAPI_AVEncVideoMarkLTRFrame, &VARIANT::from(0u32));
+                }
             }
         }
         let mut out = Vec::new();
@@ -186,6 +248,24 @@ impl MfEncoder {
             self.encode_sync(&sample, &mut out)?;
         }
         Ok(out)
+    }
+
+    /// [`MfEncoder::encode`] for tests: a keyframe or not; what came out as (data, keyframe).
+    #[cfg(test)]
+    pub fn encode_plain(
+        &mut self,
+        picture: &Nv12,
+        keyframe: bool,
+    ) -> Result<Vec<(Vec<u8>, bool)>, String> {
+        let kind = FrameKind {
+            keyframe,
+            ..FrameKind::default()
+        };
+        Ok(self
+            .encode(picture, kind)?
+            .into_iter()
+            .map(|e| (e.data, e.keyframe))
+            .collect())
     }
 
     /// A sample holding the GPU picture, stamped with its time.
@@ -330,8 +410,25 @@ impl MfEncoder {
             let keyframe = sample
                 .GetUINT32(&MFSampleExtension_CleanPoint)
                 .is_ok_and(|v| v != 0)
-                || has_idr(&data);
-            out.push((data, keyframe));
+                || has_idr(&data, self.codec);
+            // What was asked of this picture, found by its time stamp.
+            let time = sample.GetSampleTime().unwrap_or(-2);
+            let mut kind = FrameKind::default();
+            while let Some(&(t, k)) = self.pending.front() {
+                if t > time {
+                    break;
+                }
+                self.pending.pop_front();
+                if t == time {
+                    kind = k;
+                }
+            }
+            out.push(Encoded {
+                data,
+                keyframe,
+                reference: kind.reference,
+                recovery: kind.recovery && !keyframe,
+            });
             Ok(())
         }
     }
@@ -355,17 +452,25 @@ impl Drop for MfEncoder {
     }
 }
 
-/// The hardware H.264 encoders of the GPU `luid`, best first.
-/// The names of the hardware H.264 encoders on any GPU (diagnostics): none means screen
-/// sharing encodes in software.
-pub fn hardware_encoder_names() -> Result<Vec<String>, String> {
+/// The Media Foundation format of a codec.
+pub fn subtype(codec: VideoCodec) -> windows::core::GUID {
+    match codec {
+        VideoCodec::H264 => MFVideoFormat_H264,
+        VideoCodec::Hevc => MFVideoFormat_HEVC,
+        VideoCodec::Av1 => windows::Win32::Media::MediaFoundation::MFVideoFormat_AV1,
+    }
+}
+
+/// The names of the hardware `codec` encoders on any GPU (diagnostics, and whether a share
+/// can offer that codec): none for H.264 means screen sharing encodes in software.
+pub fn hardware_encoder_names(codec: VideoCodec) -> Result<Vec<String>, String> {
     let input = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
         guidSubtype: MFVideoFormat_NV12,
     };
     let output = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_H264,
+        guidSubtype: subtype(codec),
     };
     // SAFETY: a successful MFStartup is balanced by the MFShutdown at the end. MFTEnum2 returns
     // a CoTaskMem array of `count` activation objects, each holding one reference: each is moved
@@ -405,14 +510,15 @@ pub fn hardware_encoder_names() -> Result<Vec<String>, String> {
     }
 }
 
-fn enumerate(luid: LUID) -> Result<Vec<IMFActivate>, String> {
+/// The hardware `codec` encoders of the GPU `luid`, best first.
+fn enumerate(luid: LUID, codec: VideoCodec) -> Result<Vec<IMFActivate>, String> {
     let input = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
         guidSubtype: MFVideoFormat_NV12,
     };
     let output = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_H264,
+        guidSubtype: subtype(codec),
     };
     // SAFETY: MFTEnum2 returns a CoTaskMem array of `count` activation objects, each holding one
     // reference. Each is moved out with `take` (leaving `None`, so nothing is released twice)
@@ -459,6 +565,7 @@ fn configure(
     (width, height): (u32, u32),
     fps: u32,
     bitrate: u32,
+    codec_kind: VideoCodec,
 ) -> Result<MfEncoder, String> {
     // SAFETY: COM calls on interfaces owned here, with arguments that live through each call.
     // `manager.as_raw()` is a live device manager (the transform takes its own reference, and the
@@ -549,10 +656,24 @@ fn configure(
                 VARIANT::from(max_qp(width, height)),
             );
         }
+        // One long-term reference frame, for recovery frames.
+        let long_term = codec.as_ref().is_some_and(|codec| {
+            codec
+                .SetValue(
+                    &CODECAPI_AVEncVideoLTRBufferControl,
+                    &VARIANT::from(LONG_TERM_REFERENCES),
+                )
+                .inspect_err(|err| tracing::debug!("the encoder has no long-term reference: {err}"))
+                .is_ok()
+        });
 
-        let output = media_type(MFVideoFormat_H264, (width, height), fps)?;
+        let output = media_type(subtype(codec_kind), (width, height), fps)?;
         let _ = output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate);
-        let _ = output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32);
+        let profile = match codec_kind {
+            VideoCodec::Hevc => eAVEncH265VProfile_Main_420_8.0 as u32,
+            _ => eAVEncH264VProfile_High.0 as u32,
+        };
+        let _ = output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile);
         transform
             .SetOutputType(0, &output, 0)
             .map_err(failed("encoder output format"))?;
@@ -583,7 +704,10 @@ fn configure(
         Ok(MfEncoder {
             transform,
             events,
-            codec,
+            api: codec,
+            codec: codec_kind,
+            long_term,
+            pending: VecDeque::new(),
             _manager: manager,
             activate: activate.clone(),
             credits: 0,
@@ -738,10 +862,16 @@ fn read_sample(sample: &IMFSample) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Whether an Annex B access unit holds an IDR picture (NAL unit type 5).
-pub fn has_idr(data: &[u8]) -> bool {
-    data.windows(4)
-        .any(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 5)
+/// Whether an Annex B access unit holds a picture that starts the stream over: an IDR picture
+/// (H.264 NAL unit type 5; HEVC types 19 and 20) or an HEVC CRA (21).
+pub fn has_idr(data: &[u8], codec: VideoCodec) -> bool {
+    data.windows(4).any(|w| {
+        w[..3] == [0, 0, 1]
+            && match codec {
+                VideoCodec::Hevc => (19..=21).contains(&((w[3] >> 1) & 0x3f)),
+                _ => w[3] & 0x1f == 5,
+            }
+    })
 }
 
 #[cfg(test)]
@@ -751,12 +881,23 @@ mod tests {
     #[test]
     fn idr_pictures_are_found() {
         // SPS, PPS, IDR slice.
-        assert!(has_idr(&[
-            0, 0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3
-        ]));
+        let h264 = VideoCodec::H264;
+        assert!(has_idr(
+            &[0, 0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3],
+            h264
+        ));
         // A non-IDR slice only.
-        assert!(!has_idr(&[0, 0, 0, 1, 0x41, 9, 9]));
-        assert!(!has_idr(&[]));
+        assert!(!has_idr(&[0, 0, 0, 1, 0x41, 9, 9], h264));
+        assert!(!has_idr(&[], h264));
+        // HEVC: VPS, SPS, PPS, IDR_W_RADL; then a trailing picture.
+        let hevc = VideoCodec::Hevc;
+        assert!(has_idr(
+            &[
+                0, 0, 0, 1, 0x40, 1, 0, 0, 1, 0x42, 1, 0, 0, 1, 0x44, 1, 0, 0, 1, 0x26, 1
+            ],
+            hevc
+        ));
+        assert!(!has_idr(&[0, 0, 0, 1, 0x02, 1, 9], hevc));
         assert_eq!(buffer_size(80_000_000), 12_000_000);
         assert_eq!(buffer_size(8_000_000), 2_000_000);
     }

@@ -268,6 +268,7 @@ fn gpu_quality_scanline_stages() {
                 (ow as u32, oh as u32),
                 60,
                 bitrate,
+                hermes_client_core::proto::voice::VideoCodec::H264,
             )
             .unwrap();
             let mut stream = Vec::new();
@@ -275,7 +276,7 @@ fn gpu_quality_scanline_stages() {
                 let nv12 = convert.convert(&source).unwrap();
                 stream.extend(
                     encoder
-                        .encode(&nv12, n == 0)
+                        .encode_plain(&nv12, n == 0)
                         .unwrap()
                         .into_iter()
                         .map(|e| e.0),
@@ -307,7 +308,9 @@ fn gpu_quality_scanline_stages() {
                 let took = begin.elapsed();
                 let fitted_drawn = bilinear(&fitted, fw as usize, fh as usize, (tw, th));
                 // Windows' decoder, scaling on the GPU itself.
-                let mut gpu = super::codec::Decoder::new().unwrap();
+                let mut gpu =
+                    super::codec::Decoder::new(hermes_client_core::proto::voice::VideoCodec::H264)
+                        .unwrap();
                 gpu.set_shown((tw as u32, th as u32));
                 let mut gpu_picture = None;
                 let mut gpu_took = std::time::Duration::ZERO;
@@ -442,13 +445,14 @@ fn gpu_quality_keyframes_look_like_the_frames_around_them() {
             (w as u32, h as u32),
             60,
             bitrate,
+            hermes_client_core::proto::voice::VideoCodec::H264,
         )
         .unwrap();
         println!("{} kbit/s: {}", bitrate / 1000, encoder.settings());
         let mut stream = Vec::new();
         for n in 0..60 {
             let nv12 = convert.convert(&source).unwrap();
-            for (data, key) in encoder.encode(&nv12, n == 0 || n == 30).unwrap() {
+            for (data, key) in encoder.encode_plain(&nv12, n == 0 || n == 30).unwrap() {
                 stream.push((n, data, key));
             }
         }
@@ -490,5 +494,203 @@ fn gpu_quality_keyframes_look_like_the_frames_around_them() {
                 before - worst_key
             );
         }
+    }
+}
+
+/// Which hardware encoders and decoders Media Foundation lists for each codec (a probe, prints
+/// only): `cargo test -p hermes-gui gpu_probe -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs a GPU; prints what it finds"]
+fn gpu_probe_codecs() {
+    use windows::Win32::Media::MediaFoundation::*;
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
+    // SAFETY: as in mf_encode's enumeration: each activation object is taken out once and the
+    // array is freed once.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        MFStartup(MF_VERSION, MFSTARTUP_LITE).unwrap();
+        for (name, format) in [
+            ("H.264", MFVideoFormat_H264),
+            ("HEVC", MFVideoFormat_HEVC),
+            ("AV1", MFVideoFormat_AV1),
+        ] {
+            for (what, category, input, output) in [
+                (
+                    "encoder",
+                    MFT_CATEGORY_VIDEO_ENCODER,
+                    MFVideoFormat_NV12,
+                    format,
+                ),
+                (
+                    "decoder",
+                    MFT_CATEGORY_VIDEO_DECODER,
+                    format,
+                    MFVideoFormat_NV12,
+                ),
+            ] {
+                for (flags_name, flags) in [
+                    ("hardware", MFT_ENUM_FLAG_HARDWARE),
+                    (
+                        "software+store",
+                        MFT_ENUM_FLAG_SYNCMFT
+                            | MFT_ENUM_FLAG_ASYNCMFT
+                            | MFT_ENUM_FLAG_LOCALMFT
+                            | MFT_ENUM_FLAG_UNTRUSTED_STOREMFT,
+                    ),
+                ] {
+                    let i = MFT_REGISTER_TYPE_INFO {
+                        guidMajorType: MFMediaType_Video,
+                        guidSubtype: input,
+                    };
+                    let o = MFT_REGISTER_TYPE_INFO {
+                        guidMajorType: MFMediaType_Video,
+                        guidSubtype: output,
+                    };
+                    let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+                    let mut count = 0u32;
+                    let found = MFTEnumEx(
+                        category,
+                        flags | MFT_ENUM_FLAG_SORTANDFILTER,
+                        Some(&i),
+                        Some(&o),
+                        &mut list,
+                        &mut count,
+                    );
+                    let mut names = Vec::new();
+                    if found.is_ok() && !list.is_null() {
+                        for n in 0..count as usize {
+                            if let Some(a) = (*list.add(n)).take() {
+                                let mut name = windows::core::PWSTR::null();
+                                let mut len = 0;
+                                if a.GetAllocatedString(
+                                    &MFT_FRIENDLY_NAME_Attribute,
+                                    &mut name,
+                                    &mut len,
+                                )
+                                .is_ok()
+                                {
+                                    names.push(name.to_string().unwrap_or_default());
+                                    CoTaskMemFree(Some(name.0 as *const _));
+                                }
+                            }
+                        }
+                        CoTaskMemFree(Some(list as *const _));
+                    }
+                    println!("{name} {what} ({flags_name}): {names:?} {found:?}");
+                }
+            }
+        }
+        let made: windows::core::Result<IMFTransform> =
+            windows::Win32::System::Com::CoCreateInstance(
+                &CLSID_MSH265DecoderMFT,
+                None,
+                windows::Win32::System::Com::CLSCTX_INPROC_SERVER,
+            );
+        println!(
+            "CLSID_MSH265DecoderMFT: {}",
+            if made.is_ok() { "made" } else { "refused" }
+        );
+        if let Ok(t) = made
+            && let Ok(a) = t.GetAttributes()
+        {
+            println!("  D3D11 aware: {:?}", a.GetUINT32(&MF_SA_D3D11_AWARE));
+        }
+    }
+}
+
+/// A watcher that missed frames of a scrolling screen carries on at a recovery frame (it
+/// refers only to the long-term reference the watcher still has) instead of a keyframe, in
+/// H.264 and in HEVC: its picture is whole again, and the recovery frame is smaller than a
+/// keyframe. `cargo test -p hermes-gui gpu_quality_recovery -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs a GPU with hardware H.264 and HEVC encoders"]
+fn gpu_quality_recovery_frames_replace_keyframes() {
+    use super::mf_encode::{FrameKind, MfEncoder};
+    use hermes_client_core::proto::voice::VideoCodec;
+    let device = device();
+    let (w, h) = (1280usize, 720usize);
+    let base = desktop(w, h * 2);
+    // A still desktop with one window whose text scrolls (the middle third).
+    let shot = |n: usize| -> Vec<u8> {
+        let mut pixels = base[..h * w * 4].to_vec();
+        let off = (n * 4) % h;
+        for y in h / 3..2 * h / 3 {
+            let from = ((y + off) % (2 * h)) * w * 4;
+            pixels[y * w * 4..(y + 1) * w * 4].copy_from_slice(&base[from..from + w * 4]);
+        }
+        pixels
+    };
+    let mut convert = GpuConvert::new(
+        &device.device,
+        (w as u32, h as u32),
+        (w as u32, h as u32),
+        60,
+    )
+    .unwrap();
+    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+        let mut encoder = MfEncoder::new(
+            &device.device,
+            device.luid,
+            (w as u32, h as u32),
+            60,
+            6_000_000,
+            codec,
+        )
+        .unwrap();
+        println!("{}: {}", encoder.name, encoder.settings());
+        assert!(encoder.long_term, "the encoder keeps a long-term reference");
+        let mut watcher = super::codec::Decoder::new(codec).unwrap();
+        let mut sizes = std::collections::HashMap::new();
+        let mut quality = std::collections::HashMap::new();
+        for n in 0..70usize {
+            let source = bgra(&device, w as u32, h as u32, &shot(n));
+            let nv12 = convert.convert(&source).unwrap();
+            let want = luma(&device, &nv12);
+            let kind = FrameKind {
+                // A new reference now and then, as a share makes one (frame 15, which the
+                // watcher still gets); frame 45 is a keyframe for comparison.
+                keyframe: n == 0 || n == 45,
+                reference: n == 0 || n == 15,
+                recovery: n == 40,
+            };
+            for out in encoder.encode(&nv12, kind).unwrap() {
+                sizes.insert(n, out.data.len());
+                if n == 40 {
+                    assert!(
+                        out.recovery && !out.keyframe,
+                        "frame 40 is a recovery frame"
+                    );
+                }
+                if n == 0 {
+                    assert!(out.keyframe && out.reference);
+                }
+                // Frames 20 to 39 never reach this watcher.
+                if (20..40).contains(&n) {
+                    continue;
+                }
+                if let Some(p) = watcher.decode(&out.data).unwrap()
+                    && p.y().len() >= want.len()
+                {
+                    quality.insert(n, psnr(&p.y()[..want.len()], &want));
+                }
+            }
+        }
+        let q = |n| quality.get(&n).copied().unwrap_or(0.0);
+        println!(
+            "{}: frame 19 {:.1} dB; recovery frame 40: {} bytes, {:.1} dB, frame 44 {:.1} dB; \
+             keyframe 45: {} bytes",
+            codec.label(),
+            q(19),
+            sizes[&40],
+            q(40),
+            q(44),
+            sizes[&45],
+        );
+        assert!(q(40) > 28.0, "the watcher's picture is whole again");
+        assert!(q(44) > 28.0);
+        assert!(
+            sizes[&40] < sizes[&45],
+            "a recovery frame is smaller than a keyframe"
+        );
     }
 }

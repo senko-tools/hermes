@@ -3,6 +3,9 @@
 //! GPU with video support) it decodes on the CPU, with several threads. Either way it hands out
 //! NV12 pictures in memory, which `super::to_bgra` turns into images.
 //!
+//! HEVC comes from Microsoft's "HEVC Video Extensions" (a Store package, kept up to date by the
+//! Store), and only on the GPU: [`hardware_decoders`] offers it only where the GPU decodes it.
+//!
 //! A GPU picture is read back through a staging texture of our own: Media Foundation's own way
 //! (locking the buffer) stalls for about 8 ms per picture whatever its size, against about 1 ms
 //! for the decoding itself.
@@ -18,30 +21,34 @@ use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-    D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
-    ID3D11Texture2D,
+    D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device,
+    ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, ID3D11VideoDevice,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_MSH264DecoderMFT, IMF2DBuffer2, IMFDXGIBuffer, IMFDXGIDeviceManager, IMFMediaBuffer,
-    IMFMediaType, IMFSample, IMFTransform, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    CLSID_MSH264DecoderMFT, IMF2DBuffer2, IMFActivate, IMFDXGIBuffer, IMFDXGIDeviceManager,
+    IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MF_E_TRANSFORM_NEED_MORE_INPUT,
     MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE,
     MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MF_VERSION,
     MF2DBuffer_LockFlags_Read, MFCreateDXGIDeviceManager, MFCreateMediaType, MFCreateMemoryBuffer,
     MFCreateSample, MFMediaType_Video, MFSTARTUP_LITE, MFShutdown, MFStartup,
+    MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_LOCALMFT,
+    MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_ENUM_FLAG_UNTRUSTED_STOREMFT,
     MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
-    MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoArea,
-    MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoArea, MFVideoFormat_NV12,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
 };
 use windows::core::Interface;
 
 use super::codec::Picture;
 use super::gpu_shrink::GpuShrink;
-use hermes_client_core::proto::voice::MAX_VIDEO_DIMENSION;
+use super::mf_encode::subtype;
+use hermes_client_core::proto::voice::{MAX_VIDEO_DIMENSION, VideoCodec};
 
 fn failed(what: &str) -> impl Fn(windows::core::Error) -> String + '_ {
     move |err| format!("{what}: {err}")
@@ -69,7 +76,7 @@ pub struct MfDecoder {
 }
 
 impl MfDecoder {
-    pub fn new() -> Result<MfDecoder, String> {
+    pub fn new(codec: VideoCodec) -> Result<MfDecoder, String> {
         // SAFETY: initialization calls without pointers; a successful MFStartup is balanced by the
         // MFShutdown below (on failure) or in `Drop`.
         unsafe {
@@ -77,7 +84,7 @@ impl MfDecoder {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             MFStartup(MF_VERSION, MFSTARTUP_LITE).map_err(failed("Media Foundation"))?;
         }
-        let made = Self::make();
+        let made = Self::make(codec);
         if made.is_err() {
             // SAFETY: balances the MFStartup above: no decoder exists to do it in `Drop`.
             unsafe {
@@ -87,14 +94,20 @@ impl MfDecoder {
         made
     }
 
-    fn make() -> Result<MfDecoder, String> {
+    fn make(codec: VideoCodec) -> Result<MfDecoder, String> {
         // SAFETY: COM calls on interfaces owned here, with arguments that live through each call.
         // `manager.as_raw()` is a live device manager (the transform takes its own reference, and
         // the decoder keeps `manager` as well).
         unsafe {
-            let transform: IMFTransform =
-                CoCreateInstance(&CLSID_MSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)
-                    .map_err(failed("H.264 decoder"))?;
+            let transform: IMFTransform = match codec {
+                VideoCodec::H264 => {
+                    CoCreateInstance(&CLSID_MSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)
+                        .map_err(failed("H.264 decoder"))?
+                }
+                other => installed_decoder(other)?
+                    .ActivateObject()
+                    .map_err(failed("decoder"))?,
+            };
             let attributes = transform
                 .GetAttributes()
                 .map_err(failed("decoder attributes"))?;
@@ -119,8 +132,15 @@ impl MfDecoder {
                 .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
                 .map_err(failed("media type"))?;
             input
-                .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)
+                .SetGUID(&MF_MT_SUBTYPE, &subtype(codec))
                 .map_err(failed("media type"))?;
+            // The HEVC decoder offers no output before it knows a size; the stream's own comes
+            // with its first keyframe, as a format change.
+            if !codec.is_h264() {
+                input
+                    .SetUINT64(&MF_MT_FRAME_SIZE, (1920u64 << 32) | 1080)
+                    .map_err(failed("media type"))?;
+            }
             transform
                 .SetInputType(0, &input, 0)
                 .map_err(failed("decoder input format"))?;
@@ -137,6 +157,10 @@ impl MfDecoder {
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)
                 .map_err(failed("starting the decoder"))?;
             let hardware = gpu.is_some();
+            // HEVC on the CPU would cost a game far more than H.264 does.
+            if !hardware && !codec.is_h264() {
+                return Err(format!("{} decoding needs the GPU", codec.label()));
+            }
             let (device, manager) = gpu.unzip();
             let gpu = device.and_then(|d| {
                 let context = d.GetImmediateContext().ok()?;
@@ -342,6 +366,88 @@ impl Drop for MfDecoder {
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
             let _ = MFShutdown();
         }
+    }
+}
+
+/// The first decoder of `codec` that Media Foundation lists, the Store's codec packages
+/// included.
+fn installed_decoder(codec: VideoCodec) -> Result<IMFActivate, String> {
+    let input = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: subtype(codec),
+    };
+    let output = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_NV12,
+    };
+    // SAFETY: MFTEnumEx returns a CoTaskMem array of `count` activation objects, each holding
+    // one reference. Each is moved out with `take` (leaving `None`, so nothing is released
+    // twice) before the array is freed, once.
+    unsafe {
+        let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+        let mut count = 0u32;
+        MFTEnumEx(
+            MFT_CATEGORY_VIDEO_DECODER,
+            MFT_ENUM_FLAG_SYNCMFT
+                | MFT_ENUM_FLAG_ASYNCMFT
+                | MFT_ENUM_FLAG_LOCALMFT
+                | MFT_ENUM_FLAG_UNTRUSTED_STOREMFT
+                | MFT_ENUM_FLAG_SORTANDFILTER,
+            Some(&input),
+            Some(&output),
+            &mut list,
+            &mut count,
+        )
+        .map_err(failed("decoder search"))?;
+        let mut found = Vec::new();
+        if !list.is_null() {
+            for i in 0..count as usize {
+                if let Some(activate) = (*list.add(i)).take() {
+                    found.push(activate);
+                }
+            }
+            CoTaskMemFree(Some(list as *const _));
+        }
+        found
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("no {} decoder installed", codec.label()))
+    }
+}
+
+/// The share codecs besides H.264 this computer decodes on its GPU: HEVC where the HEVC Video
+/// Extensions are installed and the GPU decodes HEVC Main. AV1 is never offered yet: it is
+/// untested (no AV1 GPU was at hand) and the extension falls back to the CPU on older GPUs.
+pub fn hardware_decoders() -> Vec<VideoCodec> {
+    // SAFETY: a successful MFStartup is balanced by the MFShutdown at the end; the rest are COM
+    // calls on interfaces owned here.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if MFStartup(MF_VERSION, MFSTARTUP_LITE).is_err() {
+            return Vec::new();
+        }
+        let gpu_decodes = |profile: windows::core::GUID| -> bool {
+            let Ok((device, _)) = gpu_device() else {
+                return false;
+            };
+            let Ok(video) = device.cast::<ID3D11VideoDevice>() else {
+                return false;
+            };
+            (0..video.GetVideoDecoderProfileCount()).any(|i| {
+                video.GetVideoDecoderProfile(i).ok() == Some(profile)
+                    && video
+                        .CheckVideoDecoderFormat(&profile, DXGI_FORMAT_NV12)
+                        .is_ok_and(|ok| ok.as_bool())
+            })
+        };
+        let mut codecs = Vec::new();
+        if installed_decoder(VideoCodec::Hevc).is_ok()
+            && gpu_decodes(D3D11_DECODER_PROFILE_HEVC_VLD_MAIN)
+        {
+            codecs.push(VideoCodec::Hevc);
+        }
+        let _ = MFShutdown();
+        codecs
     }
 }
 

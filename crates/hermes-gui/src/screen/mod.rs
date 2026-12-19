@@ -40,6 +40,7 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::{AppContext as _, Context, RenderImage, Window};
 use hermes_client_core::proto::id::Id;
+use hermes_client_core::proto::voice::{VideoCodec, VideoLayer};
 use hermes_client_core::voice::RemoteFrame;
 use hermes_client_core::{Core, InstanceId};
 use image::Frame;
@@ -63,6 +64,10 @@ const STATS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 /// screen. (Checked every [`STATS_EVERY`] as frames come in, so the last decoders stay until
 /// somebody's share is watched again.)
 const DECODER_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
+/// A share shown at most this tall (device pixels) asks for the low layer (about 720p, 30 fps),
+/// which looks the same there; at least [`LARGE_SHARE_HEIGHT`] tall, for the full one.
+const SMALL_SHARE_HEIGHT: u32 = 560;
+const LARGE_SHARE_HEIGHT: u32 = 700;
 
 /// The latest picture of a share I watch, ready to draw.
 pub struct Share {
@@ -214,6 +219,9 @@ pub struct Latest {
     /// The largest width and height a share shows at now, in device pixels.
     show_width: AtomicU32,
     show_height: AtomicU32,
+    /// Shares whose full layer could not be decoded here (no decoder for its codec): they are
+    /// watched on their low layer.
+    undecodable: Mutex<std::collections::HashSet<(InstanceId, Id)>>,
 }
 
 impl Latest {
@@ -235,6 +243,23 @@ impl Latest {
             .expect("latest pictures")
             .drain()
             .collect()
+    }
+
+    fn cannot_decode(&self, key: (InstanceId, Id)) {
+        self.undecodable.lock().expect("undecodable").insert(key);
+    }
+
+    /// The full layer of this share could not be decoded here.
+    pub fn undecodable(&self, key: &(InstanceId, Id)) -> bool {
+        self.undecodable.lock().expect("undecodable").contains(key)
+    }
+
+    /// The size shares show at now, in device pixels (0 x 0 before they are drawn).
+    pub fn shown_size(&self) -> (u32, u32) {
+        (
+            self.show_width.load(Ordering::Relaxed),
+            self.show_height.load(Ordering::Relaxed),
+        )
     }
 
     /// Tells the decoder how large shares show, so it does not convert pixels nobody sees.
@@ -598,9 +623,40 @@ impl Shell {
         {
             watched.push(*user);
         }
-        if watched != self.watched_now {
-            self.core.watch_screens(&watched);
-            self.watched_now.clone_from(&watched);
+        // Shown small (a tile among several), a share's low layer looks the same and costs both
+        // ends far less; in its own window, or large, the full one. A band between the two
+        // keeps a size near the edge from switching back and forth.
+        if let Some(latest) = &self.screen_latest {
+            let (_, height) = latest.shown_size();
+            if height > 0 && height <= SMALL_SHARE_HEIGHT {
+                self.shares_small = true;
+            } else if height >= LARGE_SHARE_HEIGHT {
+                self.shares_small = false;
+            }
+        }
+        let layers: Vec<(Id, VideoLayer)> = watched
+            .iter()
+            .map(|user| {
+                let alone = popped.as_ref().is_some_and(|(_, u)| u == user);
+                let undecodable = self.screen_latest.as_ref().is_some_and(|latest| {
+                    self.core
+                        .voice_channel()
+                        .is_some_and(|(inst, _)| latest.undecodable(&(inst, *user)))
+                });
+                let low = undecodable || (self.shares_small && !alone);
+                (
+                    *user,
+                    if low {
+                        VideoLayer::Low
+                    } else {
+                        VideoLayer::High
+                    },
+                )
+            })
+            .collect();
+        if layers != self.watched_now {
+            self.core.watch_screens(&layers);
+            self.watched_now = layers;
         }
         let gone: Vec<(InstanceId, Id)> = self
             .screens
@@ -647,7 +703,7 @@ impl Shell {
             self.start_portal_share(cx);
             return;
         }
-        if let Err(err) = self.core.start_screen_share() {
+        if let Err(err) = self.core.start_screen_share(share_caps()) {
             self.error(err.to_string(), cx);
             return;
         }
@@ -698,7 +754,10 @@ impl Shell {
             if this.capture.is_some() || this.core.voice_channel().is_none() {
                 return;
             }
-            if let Err(err) = this.core.start_screen_share() {
+            if let Err(err) = this
+                .core
+                .start_screen_share(hermes_client_core::voice::ShareCaps::default())
+            {
                 this.error(err.to_string(), cx);
                 return;
             }
@@ -746,7 +805,7 @@ impl Shell {
 /// Decodes frames per sharer until the sink closes. A broken picture resets that sharer's
 /// decoder and asks them for a keyframe; pictures the window has no time for are dropped.
 fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>, latest: &Latest) {
-    let mut decoders: HashMap<(InstanceId, Id), (codec::Decoder, std::time::Instant)> =
+    let mut decoders: HashMap<(InstanceId, Id), (codec::Decoder, std::time::Instant, VideoCodec)> =
         HashMap::new();
     let mut stats: HashMap<Id, DecodeStats> = HashMap::new();
     let mut requested: HashMap<Id, std::time::Instant> = HashMap::new();
@@ -775,7 +834,7 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
                 .map(|(key, w)| {
                     let decoder = decoders
                         .get(key)
-                        .map(|(d, _)| d.kind().to_string())
+                        .map(|(d, _, c)| format!("{}, {}", c.label(), d.kind()))
                         .unwrap_or_default();
                     (key.clone(), (now, w.take(secs, decoder)))
                 })
@@ -801,6 +860,12 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
         let key = (frame.inst.clone(), frame.user);
         let window = live.entry(key.clone()).or_default();
         window.arrived(epoch, &frame);
+        // Another codec (the sharer switched, or the layer changed): a decoder for it, from
+        // its first keyframe.
+        let codec = frame.header.codec;
+        if decoders.get(&key).is_some_and(|(_, _, c)| *c != codec) {
+            decoders.remove(&key);
+        }
         if !decoders.contains_key(&key) {
             // A fresh decoder can only start at a keyframe.
             if !frame.header.keyframe {
@@ -808,22 +873,25 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
                 want_keyframe(frame.user);
                 continue;
             }
-            match codec::Decoder::new() {
+            match codec::Decoder::new(codec) {
                 Ok(decoder) => {
                     tracing::info!(
-                        "screen share of {}: decoding with {}",
+                        "screen share of {}: decoding {} with {}",
                         frame.user,
+                        codec.label(),
                         decoder.kind()
                     );
-                    decoders.insert(key.clone(), (decoder, begin));
+                    decoders.insert(key.clone(), (decoder, begin, codec));
                 }
                 Err(err) => {
+                    // This share's full layer can then only be watched from its low one.
                     tracing::warn!("screen share decoder: {err}");
+                    latest.cannot_decode(key);
                     continue;
                 }
             }
         }
-        let Some((decoder, last_frame)) = decoders.get_mut(&key) else {
+        let Some((decoder, last_frame, _)) = decoders.get_mut(&key) else {
             continue;
         };
         *last_frame = begin;
@@ -904,8 +972,11 @@ pub fn background_priority() {
 }
 
 /// Drops the decoders that got no frame for [`DECODER_IDLE`].
-fn drop_idle<K, D>(decoders: &mut HashMap<K, (D, std::time::Instant)>, now: std::time::Instant) {
-    decoders.retain(|_, (_, last_frame)| now.duration_since(*last_frame) < DECODER_IDLE);
+fn drop_idle<K, D, C>(
+    decoders: &mut HashMap<K, (D, std::time::Instant, C)>,
+    now: std::time::Instant,
+) {
+    decoders.retain(|_, (_, last_frame, _)| now.duration_since(*last_frame) < DECODER_IDLE);
 }
 
 fn micros(d: std::time::Duration) -> u64 {
@@ -916,12 +987,53 @@ fn micros(d: std::time::Duration) -> u64 {
 pub fn hardware_encoders() -> Result<Vec<String>, String> {
     #[cfg(windows)]
     {
-        mf_encode::hardware_encoder_names()
+        mf_encode::hardware_encoder_names(VideoCodec::H264)
     }
     #[cfg(not(windows))]
     {
         Ok(Vec::new())
     }
+}
+
+/// What a share from this computer can send: a low layer and HEVC need a hardware encoder
+/// (the software one has no time for a second stream). Looked up once.
+pub fn share_caps() -> hermes_client_core::voice::ShareCaps {
+    static CAPS: std::sync::OnceLock<hermes_client_core::voice::ShareCaps> =
+        std::sync::OnceLock::new();
+    CAPS.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            let has = |codec| {
+                mf_encode::hardware_encoder_names(codec).is_ok_and(|names| !names.is_empty())
+            };
+            hermes_client_core::voice::ShareCaps {
+                low_layer: has(VideoCodec::H264),
+                encodes: [VideoCodec::Hevc].into_iter().filter(|c| has(*c)).collect(),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            hermes_client_core::voice::ShareCaps::default()
+        }
+    })
+    .clone()
+}
+
+/// The share codecs besides H.264 this computer decodes on its GPU. Looked up once.
+pub fn video_decoders() -> Vec<VideoCodec> {
+    static CODECS: std::sync::OnceLock<Vec<VideoCodec>> = std::sync::OnceLock::new();
+    CODECS
+        .get_or_init(|| {
+            #[cfg(windows)]
+            {
+                mf_decode::hardware_decoders()
+            }
+            #[cfg(not(windows))]
+            {
+                Vec::new()
+            }
+        })
+        .clone()
 }
 
 #[cfg(test)]
@@ -1128,7 +1240,7 @@ mod tests {
     #[test]
     fn idle_decoders_are_dropped() {
         let start = std::time::Instant::now();
-        let mut decoders = HashMap::from([("gone", ((), start)), ("live", ((), start))]);
+        let mut decoders = HashMap::from([("gone", ((), start, ())), ("live", ((), start, ()))]);
         drop_idle(&mut decoders, start + DECODER_IDLE / 2);
         assert_eq!(decoders.len(), 2, "nothing is idle yet");
         decoders.get_mut("live").unwrap().1 = start + DECODER_IDLE / 2;

@@ -17,6 +17,24 @@ impl Shell {
             start_hidden,
         } = boot;
         let config = core.config();
+        // Which share codecs the GPU decodes (told to voice servers on joining) and what a share
+        // can send: looked up once, off the window's thread.
+        {
+            let core = core.clone();
+            let _ = std::thread::Builder::new()
+                .name("hermes-codecs".into())
+                .spawn(move || {
+                    core.set_video_decoders(crate::screen::video_decoders());
+                    let caps = crate::screen::share_caps();
+                    tracing::info!(
+                        "screen share: decodes {:?} besides H.264; sends a low layer: {}, \
+                         encodes {:?} besides H.264",
+                        crate::screen::video_decoders(),
+                        caps.low_layer,
+                        caps.encodes
+                    );
+                });
+        }
         let (keybinds, key_warnings) = Keybinds::from_config(&config.keys);
         let collapsed = core
             .paths()
@@ -172,6 +190,7 @@ impl Shell {
             enlarged_share: None,
             watching_shares: HashSet::new(),
             watched_now: Vec::new(),
+            shares_small: false,
             screen_latest: None,
             popped_out: None,
             tray,

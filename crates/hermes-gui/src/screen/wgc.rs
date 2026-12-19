@@ -463,16 +463,23 @@ mod tests {
                     GpuConvert::new(capture.device(), (shot.width, shot.height), size, FPS)
                         .expect("converter"),
                 );
-                encoder = MfEncoder::new(capture.device(), capture.luid(), size, FPS, 8_000_000)
-                    .inspect_err(|err| println!("no hardware encoder: {err}"))
-                    .ok();
+                encoder = MfEncoder::new(
+                    capture.device(),
+                    capture.luid(),
+                    size,
+                    FPS,
+                    8_000_000,
+                    hermes_client_core::proto::voice::VideoCodec::H264,
+                )
+                .inspect_err(|err| println!("no hardware encoder: {err}"))
+                .ok();
             }
             let (Some(convert), Some(encoder)) = (convert.as_mut(), encoder.as_mut()) else {
                 continue;
             };
             let nv12 = convert.convert(&shot.texture).expect("conversion");
             let begin = Instant::now();
-            let out = encoder.encode(&nv12, encoded == 0).expect("encoding");
+            let out = encoder.encode_plain(&nv12, encoded == 0).expect("encoding");
             encode_time += begin.elapsed();
             encoded += 1;
             bytes += out.iter().map(|(data, _)| data.len()).sum::<usize>();

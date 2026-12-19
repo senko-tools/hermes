@@ -444,8 +444,10 @@ pub struct Shell {
     /// The screen shares I chose to watch (forgotten when the share or my call ends). They are
     /// received only while their voice room shows, so a hidden room costs nothing.
     pub watching_shares: HashSet<ChannelKey>,
-    /// What the core was last told to receive.
-    pub watched_now: Vec<Id>,
+    /// What the core was last told to receive, and of which layer.
+    pub watched_now: Vec<(Id, hermes_client_core::proto::voice::VideoLayer)>,
+    /// Shares in the voice room show small enough for their low layer.
+    pub shares_small: bool,
     pub screen_latest: Option<Arc<Latest>>,
     /// A share shown in a window of its own.
     pub popped_out: crate::screen::popout::PoppedOut,

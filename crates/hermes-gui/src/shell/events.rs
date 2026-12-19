@@ -165,9 +165,9 @@ impl Shell {
                 caller,
             } => self.incoming_call(inst, channel, caller, cx),
             CoreEvent::CallRingStopped { inst, channel } => self.call_ring_stopped(&inst, channel),
-            CoreEvent::KeyframeRequested => {
+            CoreEvent::KeyframeRequested { low, recovery } => {
                 if let Some(capture) = &self.capture {
-                    capture.request_keyframe();
+                    capture.request_keyframe(low, recovery);
                 }
             }
             CoreEvent::VoiceStatus(_) => self.update_tray_voice(),

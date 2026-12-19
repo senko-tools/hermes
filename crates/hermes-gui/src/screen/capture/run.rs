@@ -400,7 +400,8 @@ pub(super) fn run_hardware(
 ) -> Result<(), String> {
     use super::estimate::{ESTIMATE_FLOOR, ESTIMATE_LOW_FOR, ESTIMATE_SETTLE, Estimate, Verdict};
     use crate::screen::gpu_convert::{GpuConvert, Nv12};
-    use crate::screen::mf_encode::MfEncoder;
+    use crate::screen::mf_encode::{FrameKind, MfEncoder};
+    use hermes_client_core::proto::voice::VideoCodec;
     use hermes_client_core::voice::ScreenFrame;
 
     /// Keyframe requests within this window beyond the first mean watchers are losing frames.
@@ -431,6 +432,14 @@ pub(super) fn run_hardware(
     let mut input_size: Option<(u32, u32)> = None;
     // Since when the estimate has been too low for this size (a dip alone does not count).
     let mut low_since: Option<Instant> = None;
+    // What this share said it can send; HEVC is dropped if its encoder fails.
+    let mut caps = crate::screen::share_caps();
+    // When the full layer's encoder last marked a long-term reference frame.
+    let mut reference_at: Option<Instant> = None;
+    let mut low = LowLayer::new();
+    // The newest captured picture (the source's own copy, kept up to date by it), its size and
+    // the full layer's size: a low layer that starts on a still screen begins from it.
+    let mut last_shot: Option<LastShot> = None;
     while !stop.load(Ordering::Relaxed) && core.sharing_screen() {
         if core.share_watchers() == Some(0) {
             if !idle {
@@ -477,6 +486,8 @@ pub(super) fn run_hardware(
                 convert = None;
                 encoder = None;
                 last = None;
+                last_shot = None;
+                low = LowLayer::new();
                 keyframe.store(true, Ordering::Relaxed);
                 continue;
             }
@@ -488,11 +499,27 @@ pub(super) fn run_hardware(
             }
             Err(ShotError::Other(err)) => return Err(err),
         };
+        let demand = core.share_demand();
+        // The codec the server wants the full layer in, if this computer can make it.
+        let codec = if caps.encodes.contains(&demand.codec) {
+            demand.codec
+        } else {
+            VideoCodec::H264
+        };
+        let low_due = caps.low_layer && demand.wants_low() && low.due(Instant::now());
         let picture = match shot {
             Some(shot) => {
                 let input = (shot.width, shot.height);
                 input_size = Some(input);
                 let want = target(quality, preference, adapt.level(), input);
+                last_shot = Some((shot.texture.clone(), input, want.size));
+                if low_due && let Err(err) = low.picture(&source, &shot.texture, input, want.size) {
+                    // The full layer goes on alone.
+                    tracing::warn!("screen share: no low layer ({err})");
+                    low = LowLayer::new();
+                    caps.low_layer = false;
+                    core.set_share_caps(caps.clone());
+                }
                 if convert
                     .as_ref()
                     .is_none_or(|c| (c.input_size(), c.output_size()) != (input, want.size))
@@ -505,7 +532,8 @@ pub(super) fn run_hardware(
                     )?);
                 }
                 let same = |t: Target| (t.fps, t.size) == (want.fps, want.size);
-                if encoder.is_none() || !current.is_some_and(same) {
+                let other_codec = encoder.as_ref().is_some_and(|e| e.codec != codec);
+                if encoder.is_none() || !current.is_some_and(same) || other_codec {
                     // What the link carried so far still holds for the new size. The estimate
                     // may go up to what the full size needs, so it can tell when a step back
                     // up fits; the encoder gets no more than this size needs.
@@ -513,9 +541,33 @@ pub(super) fn run_hardware(
                     let estimate = estimate
                         .get_or_insert_with(|| Estimate::new(want.bitrate, ESTIMATE_FLOOR, top));
                     estimate.set_ceiling(top);
-                    let start = estimate.bitrate().min(want.bitrate);
-                    let created =
-                        MfEncoder::new(source.device(), source.luid(), want.size, want.fps, start)?;
+                    let start = low.leave(estimate.bitrate()).min(want.bitrate);
+                    let created = match MfEncoder::new(
+                        source.device(),
+                        source.luid(),
+                        want.size,
+                        want.fps,
+                        start,
+                        codec,
+                    ) {
+                        Ok(created) => created,
+                        Err(err) if !codec.is_h264() => {
+                            // The server is told: the full layer goes on in H.264.
+                            tracing::warn!("screen share: no {} encoder ({err})", codec.label());
+                            caps.encodes.clear();
+                            core.set_share_caps(caps.clone());
+                            MfEncoder::new(
+                                source.device(),
+                                source.luid(),
+                                want.size,
+                                want.fps,
+                                start,
+                                VideoCodec::H264,
+                            )?
+                        }
+                        Err(err) => return Err(err),
+                    };
+                    reference_at = None;
                     tracing::info!(
                         "screen share: {}x{} at {} fps, {} kbit/s (up to {}), with {}",
                         want.size.0,
@@ -533,7 +585,7 @@ pub(super) fn run_hardware(
                     && let Some(estimate) = estimate.as_mut()
                 {
                     estimate.set_ceiling(target(quality, preference, 0, input).bitrate);
-                    encoder.set_bitrate(estimate.bitrate().min(want.bitrate));
+                    encoder.set_bitrate(low.leave(estimate.bitrate()).min(want.bitrate));
                 }
                 current = Some(want);
                 let Some(convert) = convert.as_mut() else {
@@ -550,6 +602,7 @@ pub(super) fn run_hardware(
             // An unchanged screen sends nothing, except the last picture again when a keyframe
             // is due (someone started watching, or after a refused frame) or now and then.
             None if keyframe.load(Ordering::Relaxed)
+                || tuning.recovery.load(Ordering::Relaxed)
                 || last_sent.elapsed() >= REPEAT_EVERY
                 || (resync && last_keyframe.is_none_or(|t| t.elapsed() >= RESYNC_GAP)) =>
             {
@@ -557,6 +610,8 @@ pub(super) fn run_hardware(
             }
             None => None,
         };
+        // Nobody watches the full layer (everyone is on the low one): it is not encoded.
+        let picture = picture.filter(|_| demand.wants_high());
         let mut behind = false;
         // My frames still wait on the link: another one would only queue behind them. Not
         // encoding it keeps the picture decodable; a keyframe that is due waits too.
@@ -566,17 +621,29 @@ pub(super) fn run_hardware(
             && let Some(encoder) = encoder.as_mut()
         {
             let requested = keyframe.load(Ordering::Relaxed);
+            let recovery_wanted = tuning.recovery.load(Ordering::Relaxed);
             let first = last_keyframe.is_none();
             let resync_due = resync && last_keyframe.is_none_or(|t| t.elapsed() >= RESYNC_GAP);
-            let key = requested || first || resync_due;
+            // A recovery frame needs a long-term reference to refer to.
+            let can_recover = encoder.long_term && reference_at.is_some();
+            let key = requested || first || resync_due || (recovery_wanted && !can_recover);
             if link_behind {
                 stats.held.fetch_add(1, Ordering::Relaxed);
             } else if resync && !key {
                 stats.dropped.fetch_add(1, Ordering::Relaxed);
             } else {
                 keyframe.store(false, Ordering::Relaxed);
+                tuning.recovery.store(false, Ordering::Relaxed);
+                let recovery = recovery_wanted && !key;
+                let kind = FrameKind {
+                    keyframe: key,
+                    recovery,
+                    reference: key
+                        || (!recovery
+                            && reference_at.is_none_or(|t| t.elapsed() >= REFERENCE_EVERY)),
+                };
                 let encode_begin = Instant::now();
-                let encoded = encoder.encode(&picture, key)?;
+                let encoded = encoder.encode(&picture, kind)?;
                 let took = encode_begin.elapsed();
                 stats.encode_us.fetch_add(micros(took), Ordering::Relaxed);
                 // The GPU cannot keep up with this frame rate and size.
@@ -586,20 +653,31 @@ pub(super) fn run_hardware(
                     behind = true;
                 }
                 last_sent = Instant::now();
-                for (data, is_key) in encoded {
+                for out in encoded {
                     stats.sent.fetch_add(1, Ordering::Relaxed);
-                    stats.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
-                    if is_key {
+                    stats
+                        .bytes
+                        .fetch_add(out.data.len() as u64, Ordering::Relaxed);
+                    if out.keyframe {
                         stats.keyframes.fetch_add(1, Ordering::Relaxed);
                         last_keyframe = Some(Instant::now());
                         resync = false;
                     }
+                    if out.reference {
+                        reference_at = Some(Instant::now());
+                    } else if out.keyframe {
+                        reference_at = None;
+                    }
                     let sent = core.send_screen_frame(ScreenFrame {
-                        keyframe: is_key,
+                        keyframe: out.keyframe,
+                        reference: out.reference,
+                        recovery: out.recovery,
+                        low: false,
+                        codec: encoder.codec,
                         width: u16::try_from(picture.width).unwrap_or(u16::MAX),
                         height: u16::try_from(picture.height).unwrap_or(u16::MAX),
                         timestamp: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
-                        data,
+                        data: out.data,
                     });
                     if !sent {
                         // My connection is behind.
@@ -610,8 +688,32 @@ pub(super) fn run_hardware(
                 }
             }
         }
-        // Watchers losing frames: the server asks for keyframes again and again.
+        // The low layer, at its own pace (only while someone watches it).
+        if caps.low_layer {
+            if demand.wants_low() {
+                if low_due
+                    && !low.has_picture()
+                    && let Some((texture, input, full)) = &last_shot
+                    && let Err(err) = low.picture(&source, texture, *input, *full)
+                {
+                    tracing::warn!("screen share: no low layer ({err})");
+                }
+                if !link_behind && let Err(err) = low.encode(core, tuning, started, low_due, &stats)
+                {
+                    tracing::warn!("screen share: no low layer ({err})");
+                    low = LowLayer::new();
+                    caps.low_layer = false;
+                    core.set_share_caps(caps.clone());
+                }
+            } else {
+                low.unwanted(Instant::now());
+            }
+        }
+        // Watchers losing frames: the server asks for keyframes again and again. A server that
+        // knows layers moves such watchers to the low layer instead; then only this share's
+        // own link (the estimate) steps it down.
         let now = Instant::now();
+        let layered_server = demand.low.is_some();
         let total = tuning.requests.load(Ordering::Relaxed);
         for _ in seen_requests..total {
             requests.push_back(now);
@@ -625,7 +727,7 @@ pub(super) fn run_hardware(
         }
         if requests.len() > 2 {
             requests.clear();
-            behind = true;
+            behind |= !layered_server;
         }
         // The bitrate follows what the link carries; far below what this size and frame rate
         // need, the share steps down the preference's way instead of blurring.
@@ -633,9 +735,12 @@ pub(super) fn run_hardware(
         if let (Some(estimate), Some(net)) = (estimate.as_mut(), net.as_ref()) {
             if let Verdict::Down(bitrate) | Verdict::Up(bitrate) =
                 estimate.update(now, net, link_behind)
-                && let Some(encoder) = &encoder
             {
-                encoder.set_bitrate(current.map_or(bitrate, |t| bitrate.min(t.bitrate)));
+                low.set_link(bitrate);
+                if let Some(encoder) = &encoder {
+                    let bitrate = low.leave(bitrate);
+                    encoder.set_bitrate(current.map_or(bitrate, |t| bitrate.min(t.bitrate)));
+                }
             }
             // After a step the estimate gets time to climb to the new size's bitrate.
             if let Some(target) = current
@@ -686,7 +791,7 @@ pub(super) fn run_hardware(
             let what = encoder
                 .as_ref()
                 .map_or(format!("{}hardware", source.kind()), |e| {
-                    format!("{}GPU, {}", source.kind(), e.name)
+                    format!("{}GPU, {}{}", source.kind(), e.name, low.describe())
                 });
             let fps = current.map_or(quality.fps, |t| t.fps);
             log_stats(&stats, stats_since.elapsed(), size, fps, &what);
@@ -694,6 +799,278 @@ pub(super) fn run_hardware(
         }
     }
     Ok(())
+}
+
+/// The newest captured picture, its size and the full layer's size.
+#[cfg(windows)]
+type LastShot = (
+    windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    (u32, u32),
+    (u32, u32),
+);
+
+/// A frame of the full layer becomes the encoder's new long-term reference this often (and
+/// every keyframe does): recovery frames refer to it, so a newer one keeps them small; a
+/// watcher that missed the newest needs a keyframe instead.
+#[cfg(windows)]
+const REFERENCE_EVERY: Duration = Duration::from_secs(2);
+
+/// The low layer's frame rate, largest size and bits per pixel per frame (less than the full
+/// layer's 0.1: it shows small, and goes to the links that could not take the full one).
+#[cfg(windows)]
+const LOW_FPS: u32 = 30;
+#[cfg(windows)]
+const LOW_SIZE: (u32, u32) = (1280, 720);
+#[cfg(windows)]
+const LOW_SMALLER: (u32, u32) = (854, 480);
+#[cfg(windows)]
+const LOW_BITS_PER_PIXEL: f64 = 0.05;
+/// Unwatched this long, the low layer's encoder is closed.
+#[cfg(windows)]
+const LOW_IDLE: Duration = Duration::from_secs(10);
+
+/// The share's low layer: a second, small H.264 stream from the same captured pictures, for
+/// small tiles and watchers whose link cannot take the full one. Made only while someone
+/// watches it.
+#[cfg(windows)]
+struct LowLayer {
+    convert: Option<crate::screen::gpu_convert::GpuConvert>,
+    encoder: Option<crate::screen::mf_encode::MfEncoder>,
+    last: Option<crate::screen::gpu_convert::Nv12>,
+    /// A new picture waits to be encoded.
+    fresh: bool,
+    next: Instant,
+    last_sent: Instant,
+    last_keyframe: Option<Instant>,
+    reference_at: Option<Instant>,
+    /// A frame was refused: the next one must be a keyframe.
+    resync: bool,
+    unwanted_since: Option<Instant>,
+    /// Its bitrate, and what the link carries (the estimate).
+    bitrate: u32,
+    link: Option<u32>,
+}
+
+#[cfg(windows)]
+impl LowLayer {
+    fn new() -> Self {
+        LowLayer {
+            convert: None,
+            encoder: None,
+            last: None,
+            fresh: false,
+            next: Instant::now(),
+            last_sent: Instant::now(),
+            last_keyframe: None,
+            reference_at: None,
+            resync: false,
+            unwanted_since: None,
+            bitrate: 0,
+            link: None,
+        }
+    }
+
+    /// It has a picture to encode (else it waits for one).
+    fn has_picture(&self) -> bool {
+        self.last.is_some()
+    }
+
+    /// A low layer frame is due.
+    fn due(&self, now: Instant) -> bool {
+        now >= self.next
+    }
+
+    /// What the link carries now (the estimate): the low layer takes at most a third of it.
+    fn set_link(&mut self, bitrate: u32) {
+        self.link = Some(bitrate);
+        let target = self.target_bitrate();
+        if let Some(encoder) = &self.encoder
+            && target != self.bitrate
+        {
+            encoder.set_bitrate(target);
+            self.bitrate = target;
+        }
+    }
+
+    fn target_bitrate(&self) -> u32 {
+        let size = self.last.as_ref().map_or(LOW_SIZE, |p| (p.width, p.height));
+        let full = (f64::from(size.0) * f64::from(size.1) * f64::from(LOW_FPS) * LOW_BITS_PER_PIXEL)
+            .clamp(300_000.0, 3_000_000.0) as u32;
+        self.link
+            .map_or(full, |link| full.min(link / 3).max(200_000))
+    }
+
+    /// What is left of `link` for the full layer while this one runs.
+    fn leave(&self, link: u32) -> u32 {
+        if self.encoder.is_some() {
+            link.saturating_sub(self.bitrate).max(link / 2)
+        } else {
+            link
+        }
+    }
+
+    /// The low layer's size for a captured `input` whose full layer is `full`.
+    fn size(input: (u32, u32), full: (u32, u32)) -> (u32, u32) {
+        let bound = if full.1 <= LOW_SIZE.1 {
+            LOW_SMALLER
+        } else {
+            LOW_SIZE
+        };
+        let scale = (f64::from(bound.0) / f64::from(input.0.max(1)))
+            .min(f64::from(bound.1) / f64::from(input.1.max(1)))
+            .min(1.0);
+        let even = |n: f64| ((n as u32) & !1).max(2);
+        (
+            even(f64::from(input.0) * scale),
+            even(f64::from(input.1) * scale),
+        )
+    }
+
+    /// Scales a newly captured picture for the low layer (and sets up its encoder).
+    fn picture(
+        &mut self,
+        source: &impl GpuSource,
+        texture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+        input: (u32, u32),
+        full: (u32, u32),
+    ) -> Result<(), String> {
+        use crate::screen::gpu_convert::GpuConvert;
+        use crate::screen::mf_encode::MfEncoder;
+        use hermes_client_core::proto::voice::VideoCodec;
+        let size = Self::size(input, full);
+        if self
+            .convert
+            .as_ref()
+            .is_none_or(|c| (c.input_size(), c.output_size()) != (input, size))
+        {
+            self.convert = Some(GpuConvert::new(source.device(), input, size, LOW_FPS)?);
+        }
+        let encoder_size = self.last.as_ref().map(|p| (p.width, p.height));
+        let convert = self.convert.as_mut().ok_or("no converter")?;
+        let nv12 = convert.convert(texture)?;
+        if self.encoder.is_none() || encoder_size != Some(size) {
+            self.last = Some(nv12.clone());
+            self.bitrate = self.target_bitrate();
+            let encoder = MfEncoder::new(
+                source.device(),
+                source.luid(),
+                size,
+                LOW_FPS,
+                self.bitrate,
+                VideoCodec::H264,
+            )?;
+            tracing::info!(
+                "screen share low layer: {}x{} at {LOW_FPS} fps, {} kbit/s, with {}",
+                size.0,
+                size.1,
+                self.bitrate / 1000,
+                encoder.name
+            );
+            self.encoder = Some(encoder);
+            self.last_keyframe = None;
+            self.reference_at = None;
+        }
+        self.last = Some(nv12);
+        self.fresh = true;
+        Ok(())
+    }
+
+    /// Encodes and sends the low layer's next frame if one is due: a new picture, or the last
+    /// one again for a keyframe or recovery frame the server asked for, or now and then on a
+    /// still screen.
+    fn encode(
+        &mut self,
+        core: &Core,
+        tuning: &Tuning,
+        started: Instant,
+        due: bool,
+        stats: &Stats,
+    ) -> Result<(), String> {
+        use crate::screen::mf_encode::FrameKind;
+        use hermes_client_core::proto::voice::VideoCodec;
+        use hermes_client_core::voice::ScreenFrame;
+        self.unwanted_since = None;
+        let now = Instant::now();
+        let requested = tuning.low_keyframe.load(Ordering::Relaxed);
+        let recovery_wanted = tuning.low_recovery.load(Ordering::Relaxed);
+        let (Some(encoder), Some(picture)) = (self.encoder.as_mut(), self.last.as_ref()) else {
+            return Ok(());
+        };
+        let repeat = self.last_sent.elapsed() >= REPEAT_EVERY;
+        if !(due && (self.fresh || requested || recovery_wanted || repeat)) {
+            return Ok(());
+        }
+        self.next = now + Duration::from_secs(1) / LOW_FPS;
+        let first = self.last_keyframe.is_none();
+        let resync_due =
+            self.resync && self.last_keyframe.is_none_or(|t| t.elapsed() >= RESYNC_GAP);
+        let can_recover = encoder.long_term && self.reference_at.is_some();
+        let key = requested || first || resync_due || (recovery_wanted && !can_recover);
+        if self.resync && !key {
+            return Ok(());
+        }
+        tuning.low_keyframe.store(false, Ordering::Relaxed);
+        tuning.low_recovery.store(false, Ordering::Relaxed);
+        self.fresh = false;
+        let recovery = recovery_wanted && !key;
+        let kind = FrameKind {
+            keyframe: key,
+            recovery,
+            reference: key
+                || (!recovery
+                    && self
+                        .reference_at
+                        .is_none_or(|t| t.elapsed() >= REFERENCE_EVERY)),
+        };
+        self.last_sent = now;
+        for out in encoder.encode(picture, kind)? {
+            stats
+                .bytes
+                .fetch_add(out.data.len() as u64, Ordering::Relaxed);
+            if out.keyframe {
+                self.last_keyframe = Some(Instant::now());
+                self.resync = false;
+            }
+            if out.reference {
+                self.reference_at = Some(Instant::now());
+            } else if out.keyframe {
+                self.reference_at = None;
+            }
+            let sent = core.send_screen_frame(ScreenFrame {
+                keyframe: out.keyframe,
+                reference: out.reference,
+                recovery: out.recovery,
+                low: true,
+                codec: VideoCodec::H264,
+                width: u16::try_from(picture.width).unwrap_or(u16::MAX),
+                height: u16::try_from(picture.height).unwrap_or(u16::MAX),
+                timestamp: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
+                data: out.data,
+            });
+            if !sent {
+                stats.refused.fetch_add(1, Ordering::Relaxed);
+                self.resync = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Nobody watches the low layer: its encoder closes after a while.
+    fn unwanted(&mut self, now: Instant) {
+        let since = *self.unwanted_since.get_or_insert(now);
+        if self.encoder.is_some() && now.duration_since(since) >= LOW_IDLE {
+            tracing::info!("screen share low layer: nobody watches it, stopped");
+            *self = LowLayer::new();
+        }
+    }
+
+    /// For the log line: the low layer's size, if it runs.
+    fn describe(&self) -> String {
+        match (&self.encoder, &self.last) {
+            (Some(_), Some(p)) => format!(", low layer {}x{}", p.width, p.height),
+            _ => String::new(),
+        }
+    }
 }
 
 /// The CPU path: takes a picture `quality.fps` times a second (only when the screen changed,
@@ -859,8 +1236,12 @@ pub(super) fn encode_loop(
     stats: &Stats,
 ) {
     crate::screen::background_priority();
-    use hermes_client_core::voice::ScreenFrame;
+    use hermes_client_core::voice::{ScreenFrame, ShareCaps};
 
+    // The software encoder makes the full layer only, in H.264.
+    if crate::screen::share_caps() != ShareCaps::default() {
+        core.set_share_caps(ShareCaps::default());
+    }
     let started = Instant::now();
     let mut encoder: Option<crate::screen::codec::Encoder> = None;
     let mut last_keyframe: Option<Instant> = None;
@@ -918,6 +1299,7 @@ pub(super) fn encode_loop(
                     height: u16::try_from(frame.height).unwrap_or(u16::MAX),
                     timestamp: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
                     data,
+                    ..ScreenFrame::default()
                 });
                 if !sent {
                     // Dropped (the connection is behind): resynchronize watchers.

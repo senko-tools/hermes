@@ -275,8 +275,15 @@ impl Adapt {
 #[derive(Debug, Default)]
 struct Tuning {
     preference: AtomicU8,
-    /// Keyframes the server asked for (watchers lost frames, or started watching).
+    /// Keyframes of the full layer the server asked for (watchers lost frames, or started
+    /// watching).
     requests: AtomicU32,
+    /// A recovery frame of the full layer is wanted (a keyframe where the encoder has no
+    /// long-term reference).
+    recovery: AtomicBool,
+    /// The same for the low layer.
+    low_keyframe: AtomicBool,
+    low_recovery: AtomicBool,
 }
 
 /// A still screen sends its last picture again this often (as an ordinary frame, a few bytes),
@@ -409,10 +416,21 @@ impl Capture {
         })
     }
 
-    /// The server asked for a keyframe: the next frame is one.
-    pub fn request_keyframe(&self) {
-        self.tuning.requests.fetch_add(1, Ordering::Relaxed);
-        self.keyframe.store(true, Ordering::Relaxed);
+    /// The server asked for a keyframe of a layer, or a recovery frame (everyone who lost
+    /// frames still has the long-term reference): the next frame of that layer is one.
+    pub fn request_keyframe(&self, low: bool, recovery: bool) {
+        match (low, recovery) {
+            (true, true) => self.tuning.low_recovery.store(true, Ordering::Relaxed),
+            (true, false) => self.tuning.low_keyframe.store(true, Ordering::Relaxed),
+            (false, recovery) => {
+                self.tuning.requests.fetch_add(1, Ordering::Relaxed);
+                if recovery {
+                    self.tuning.recovery.store(true, Ordering::Relaxed);
+                } else {
+                    self.keyframe.store(true, Ordering::Relaxed);
+                }
+            }
+        }
     }
 
     /// Changes the preference of the running share (from its next frame).
@@ -643,7 +661,9 @@ mod tests {
             delta.len(),
             begin.elapsed()
         );
-        let mut decoder = super::super::codec::Decoder::new().unwrap();
+        let mut decoder =
+            super::super::codec::Decoder::new(hermes_client_core::proto::voice::VideoCodec::H264)
+                .unwrap();
         let begin = Instant::now();
         let picture = decoder.decode(&key).unwrap().unwrap();
         println!("dxgi decoded in {:?}", begin.elapsed());
@@ -729,6 +749,7 @@ mod tests {
             (w as u32, h as u32),
             60,
             bitrate,
+            hermes_client_core::proto::voice::VideoCodec::H264,
         )
         .unwrap();
         let mut sizes = Vec::new();
@@ -769,7 +790,7 @@ mod tests {
             }
             let nv12 = convert.convert(&texture).unwrap();
             let begin = Instant::now();
-            for (data, is_key) in encoder.encode(&nv12, n == 0).unwrap() {
+            for (data, is_key) in encoder.encode_plain(&nv12, n == 0).unwrap() {
                 if !is_key {
                     sizes.push(data.len());
                 }
@@ -854,6 +875,7 @@ mod tests {
                 output,
                 60,
                 hardware_bitrate(output.0, output.1, 60),
+                hermes_client_core::proto::voice::VideoCodec::H264,
             )
             .unwrap();
             let mut frames = Vec::new();
@@ -861,7 +883,7 @@ mod tests {
             for n in 0..60 {
                 let begin = Instant::now();
                 let nv12 = convert.convert(&shot.texture).unwrap();
-                frames.extend(encoder.encode(&nv12, n == 0).unwrap());
+                frames.extend(encoder.encode_plain(&nv12, n == 0).unwrap());
                 times.push(begin.elapsed());
             }
             times.sort();
@@ -881,7 +903,10 @@ mod tests {
                 key.len(),
                 delta,
             );
-            let mut decoder = super::super::codec::Decoder::new().unwrap();
+            let mut decoder = super::super::codec::Decoder::new(
+                hermes_client_core::proto::voice::VideoCodec::H264,
+            )
+            .unwrap();
             let begin = Instant::now();
             let picture = decoder.decode(&key).unwrap().expect("a decoded picture");
             println!("  OpenH264 decoded its keyframe in {:?}", begin.elapsed());
@@ -889,7 +914,10 @@ mod tests {
             for (data, _) in &frames[1..] {
                 decoder.decode(data).unwrap();
             }
-            let mut best = super::super::codec::Decoder::new().unwrap();
+            let mut best = super::super::codec::Decoder::new(
+                hermes_client_core::proto::voice::VideoCodec::H264,
+            )
+            .unwrap();
             let mut times = Vec::new();
             for (data, _) in &frames {
                 let begin = Instant::now();

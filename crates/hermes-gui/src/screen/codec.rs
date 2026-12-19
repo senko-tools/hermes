@@ -12,7 +12,7 @@ use openh264::encoder::{
 };
 use openh264::formats::{BgraSliceU8, RgbaSliceU8, YUVBuffer, YUVSource};
 
-use hermes_client_core::proto::voice::MAX_VIDEO_DIMENSION;
+use hermes_client_core::proto::voice::{MAX_VIDEO_DIMENSION, VideoCodec};
 
 /// Target bitrate of a share (bits per second): about 0.1 bit per pixel per frame, at least
 /// 1.5 Mbit/s and at most 16 Mbit/s (which keeps keyframes well under the 2 MiB frame limit).
@@ -192,13 +192,23 @@ enum Inner {
 }
 
 impl Decoder {
-    /// The best decoder here: on Windows its own (on the GPU where possible), else OpenH264.
-    pub fn new() -> Result<Decoder, String> {
+    /// The best decoder of `codec` here: on Windows its own (on the GPU where possible), else
+    /// OpenH264 (H.264 only).
+    pub fn new(codec: VideoCodec) -> Result<Decoder, String> {
+        #[cfg(windows)]
+        if !codec.is_h264() {
+            return super::mf_decode::MfDecoder::new(codec).map(|decoder| Decoder {
+                inner: Inner::MediaFoundation(decoder),
+            });
+        }
+        if !codec.is_h264() {
+            return Err(format!("no {} decoder here", codec.label()));
+        }
         #[cfg(windows)]
         {
             use std::sync::atomic::Ordering;
             if !MEDIA_FOUNDATION_FAILED.load(Ordering::Relaxed) {
-                match super::mf_decode::MfDecoder::new() {
+                match super::mf_decode::MfDecoder::new(VideoCodec::H264) {
                     Ok(decoder) => {
                         tracing::debug!(
                             "screen share decoding with Media Foundation ({})",
@@ -392,7 +402,7 @@ mod tests {
         assert!(Encoder::new(0, 0, 10.0, None).is_err());
 
         // Garbage never panics.
-        for decoder in [Decoder::software(), Decoder::new()] {
+        for decoder in [Decoder::software(), Decoder::new(VideoCodec::H264)] {
             let mut decoder = decoder.unwrap();
             let _ = decoder.decode(&[0, 0, 0, 1, 0x65, 0xff, 0x00, 0x12]);
             let _ = decoder.decode(&[0xde, 0xad, 0xbe, 0xef]);
@@ -419,7 +429,7 @@ mod tests {
         let mut encoder = Encoder::new(w, h, 30.0, None).unwrap();
         let (data, _) = encoder.encode(&frame, true).unwrap().unwrap();
         let reference = Decoder::software().unwrap().decode(&data).unwrap().unwrap();
-        let mut best = Decoder::new().unwrap();
+        let mut best = Decoder::new(VideoCodec::H264).unwrap();
         println!("decoding with {}", best.kind());
         // Some decoders want the access unit twice before the first picture comes out.
         let picture = match best.decode(&data).unwrap() {
