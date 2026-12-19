@@ -144,6 +144,10 @@ const ALIASES: [(KeyAction, &str); 2] = [
 /// `global-hotkey` instead of being a window keybind (see `crate::ptt`).
 pub const GLOBAL_MUTE: &str = "toggle_mute_global";
 
+/// `[keys]` entry of the global key that turns the voice overlay's click-through on and off
+/// (unbound by default): a window that lets clicks through cannot be clicked to stop it.
+pub const GLOBAL_OVERLAY: &str = "overlay_click_through_global";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Combo {
     pub ctrl: bool,
@@ -238,7 +242,10 @@ impl Keybinds {
     pub fn from_config(keys: &BTreeMap<String, String>) -> (Keybinds, Vec<String>) {
         let mut warnings = Vec::new();
         for name in keys.keys() {
-            if name != GLOBAL_MUTE && !ACTIONS.iter().any(|(_, n, ..)| n == name) {
+            if name != GLOBAL_MUTE
+                && name != GLOBAL_OVERLAY
+                && !ACTIONS.iter().any(|(_, n, ..)| n == name)
+            {
                 warnings.push(format!("[keys] unknown action `{name}` (ignored)"));
             }
         }

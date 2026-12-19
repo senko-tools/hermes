@@ -277,17 +277,29 @@ pub fn poll(
 ) {
 }
 
-/// The registered global mute key. Must be created on the main thread (the event loop's).
+/// A key that works in every app (`GlobalKeys`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlobalKey {
+    /// Mutes or unmutes the microphone.
+    Mute,
+    /// Turns the voice overlay's click-through on or off (not on Wayland).
+    OverlayClickThrough,
+}
+
+/// The registered global keys. Must be created on the main thread (the event loop's).
 pub struct GlobalKeys {
     inner: Inner,
-    /// The `[keys] toggle_mute_global` text that `mute` came from.
+    /// The `[keys] toggle_mute_global` text that the mute key came from.
     pub combo: String,
+    /// The `[keys] overlay_click_through_global` text the overlay's key came from.
+    pub overlay_combo: String,
 }
 
 enum Inner {
     Hotkey {
         manager: global_hotkey::GlobalHotKeyManager,
         mute: Option<global_hotkey::hotkey::HotKey>,
+        overlay: Option<global_hotkey::hotkey::HotKey>,
     },
     /// Wayland: the GlobalShortcuts portal binds it.
     #[cfg(target_os = "linux")]
@@ -301,15 +313,51 @@ impl GlobalKeys {
             return Ok(GlobalKeys {
                 inner: Inner::Portal,
                 combo: String::new(),
+                overlay_combo: String::new(),
             });
         }
         Ok(GlobalKeys {
             inner: Inner::Hotkey {
                 manager: global_hotkey::GlobalHotKeyManager::new().map_err(|e| e.to_string())?,
                 mute: None,
+                overlay: None,
             },
             combo: String::new(),
+            overlay_combo: String::new(),
         })
+    }
+
+    /// Which key a press of the registered hot key `id` was.
+    pub fn which(&self, id: u32) -> Option<GlobalKey> {
+        match &self.inner {
+            Inner::Hotkey { mute, overlay, .. } => {
+                if mute.is_some_and(|k| k.id() == id) {
+                    Some(GlobalKey::Mute)
+                } else if overlay.is_some_and(|k| k.id() == id) {
+                    Some(GlobalKey::OverlayClickThrough)
+                } else {
+                    None
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Inner::Portal => Some(GlobalKey::Mute),
+        }
+    }
+
+    /// Registers `combo` as the overlay's click-through key; empty unregisters. Not on Wayland,
+    /// where the overlay cannot let clicks through.
+    pub fn set_overlay(&mut self, combo: &str) -> Result<(), String> {
+        if combo == self.overlay_combo {
+            return Ok(());
+        }
+        self.overlay_combo = combo.to_owned();
+        match &mut self.inner {
+            Inner::Hotkey {
+                manager, overlay, ..
+            } => register(manager, overlay, combo),
+            #[cfg(target_os = "linux")]
+            Inner::Portal => Ok(()),
+        }
     }
 
     /// Registers `combo` (e.g. `Ctrl+Shift+F9`) as the global mute key; empty unregisters.
@@ -319,22 +367,7 @@ impl GlobalKeys {
         }
         self.combo = combo.to_owned();
         match &mut self.inner {
-            Inner::Hotkey { manager, mute } => {
-                if let Some(old) = mute.take() {
-                    let _ = manager.unregister(old);
-                }
-                if combo.trim().is_empty() {
-                    return Ok(());
-                }
-                let hotkey: global_hotkey::hotkey::HotKey = combo
-                    .parse()
-                    .map_err(|e| format!("`{combo}` is not a global key: {e}"))?;
-                manager
-                    .register(hotkey)
-                    .map_err(|e| format!("could not register `{combo}`: {e}"))?;
-                *mute = Some(hotkey);
-                Ok(())
-            }
+            Inner::Hotkey { manager, mute, .. } => register(manager, mute, combo),
             #[cfg(target_os = "linux")]
             Inner::Portal => {
                 if !combo.trim().is_empty() && portal::trigger(combo).is_none() {
@@ -347,11 +380,47 @@ impl GlobalKeys {
     }
 }
 
-/// Sends one message per press of a registered global key.
-pub fn global_presses(presses: tokio::sync::mpsc::UnboundedSender<()>) {
+/// Puts `combo` in `slot` instead of what was there; empty leaves it empty.
+fn register(
+    manager: &global_hotkey::GlobalHotKeyManager,
+    slot: &mut Option<global_hotkey::hotkey::HotKey>,
+    combo: &str,
+) -> Result<(), String> {
+    if let Some(old) = slot.take() {
+        let _ = manager.unregister(old);
+    }
+    if combo.trim().is_empty() {
+        return Ok(());
+    }
+    let hotkey: global_hotkey::hotkey::HotKey = combo
+        .parse()
+        .map_err(|e| format!("`{combo}` is not a global key: {e}"))?;
+    manager
+        .register(hotkey)
+        .map_err(|e| format!("could not register `{combo}`: {e}"))?;
+    *slot = Some(hotkey);
+    Ok(())
+}
+
+/// Sends the id of each registered global key pressed (`GlobalKeys::which` names it).
+pub fn global_presses(presses: tokio::sync::mpsc::UnboundedSender<u32>) {
     #[cfg(target_os = "linux")]
     if crate::desktop::wayland() {
-        portal::start_mute(presses);
+        // The portal binds only the mute key: each of its presses comes as id 0.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        portal::start_mute(tx);
+        let spawned = std::thread::Builder::new()
+            .name("hermes-global-keys".into())
+            .spawn(move || {
+                while rx.blocking_recv().is_some() {
+                    if presses.send(0).is_err() {
+                        break;
+                    }
+                }
+            });
+        if let Err(err) = spawned {
+            tracing::warn!("global keys: {err}");
+        }
         return;
     }
     let spawned = std::thread::Builder::new()
@@ -359,7 +428,9 @@ pub fn global_presses(presses: tokio::sync::mpsc::UnboundedSender<()>) {
         .spawn(move || {
             let receiver = global_hotkey::GlobalHotKeyEvent::receiver();
             while let Ok(event) = receiver.recv() {
-                if event.state == global_hotkey::HotKeyState::Pressed && presses.send(()).is_err() {
+                if event.state == global_hotkey::HotKeyState::Pressed
+                    && presses.send(event.id).is_err()
+                {
                     break;
                 }
             }

@@ -15,6 +15,10 @@ const JOIN_ON: [(config::JoinOn, &str); 2] = [
 /// How wide the sliders beside their name are.
 const SLIDER_W: f32 = 240.;
 
+/// How opaque the voice overlay's panel can be.
+const OVERLAY_OPACITY: [(f64, &str); 4] =
+    [(0.5, "50 %"), (0.7, "70 %"), (0.85, "85 %"), (1.0, "100 %")];
+
 impl Shell {
     pub(super) fn tab_voice(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         let v = &self.config.voice;
@@ -35,6 +39,7 @@ impl Shell {
                 ),
             ],
         );
+        let overlay = self.voice_overlay(cx);
         // TODO(settings rework): joining belongs on another page; it waits here at the bottom
         // until that page is reworked.
         let joining = section(
@@ -68,6 +73,7 @@ impl Shell {
                 self.voice_input(page, cx),
                 processing,
                 sounds,
+                overlay,
                 joining,
             ],
         )
@@ -304,6 +310,73 @@ impl Shell {
             cx,
         )
         .into_any_element()
+    }
+
+    /// The voice overlay: a small window on top of games while in a call.
+    fn voice_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        let v = &self.config.voice;
+        let wayland = cfg!(target_os = "linux") && !crate::desktop::window::can_click_through();
+        let mut rows = vec![setting_fit(
+            "Show the overlay in calls",
+            if wayland {
+                "A small window with who is in the call and who speaks. Wayland cannot keep it on \
+                 top of other windows, so here it is an ordinary window."
+            } else {
+                "A small window on top of other apps with who is in the call and who speaks. It \
+                 shows over games in borderless or windowed mode, not in exclusive fullscreen. \
+                 Drag it by the call's name."
+            },
+            self.voice_switch("overlay", v.overlay, |v, on| v.overlay = on, cx),
+        )];
+        rows.push(setting_fit(
+            "Overlay opacity",
+            "",
+            crate::ui::segmented(
+                self,
+                "overlay-opacity",
+                OVERLAY_OPACITY
+                    .iter()
+                    .map(|(_, name)| Segment::new(*name))
+                    .collect(),
+                OVERLAY_OPACITY
+                    .iter()
+                    .position(|(o, _)| (*o - v.overlay_opacity).abs() < 0.01),
+                true,
+                |this, n, _, cx| {
+                    let value = OVERLAY_OPACITY[n].0;
+                    this.change_voice(cx, move |voice| voice.overlay_opacity = value);
+                },
+                cx,
+            ),
+        ));
+        if crate::desktop::window::can_click_through() {
+            let key = self
+                .config
+                .keys
+                .get(crate::keybinds::GLOBAL_OVERLAY)
+                .filter(|k| !k.trim().is_empty())
+                .cloned();
+            let hint = match key {
+                Some(key) => format!(
+                    "Clicks go to the app under the overlay, and its buttons hide. {key} turns \
+                     this on and off from any app."
+                ),
+                None => "Clicks go to the app under the overlay, and its buttons hide. Set a \
+                         key in Keybinds to turn this on and off from any app."
+                    .to_owned(),
+            };
+            rows.push(setting_fit(
+                "Clicks go through the overlay",
+                &hint,
+                self.voice_switch(
+                    "overlay-click-through",
+                    v.overlay_click_through,
+                    |v, on| v.overlay_click_through = on,
+                    cx,
+                ),
+            ));
+        }
+        section("Overlay", "", rows)
     }
 
     /// What is done to the voice before it is sent; the fine-tuning folds away.

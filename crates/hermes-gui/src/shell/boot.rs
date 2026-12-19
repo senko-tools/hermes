@@ -193,6 +193,7 @@ impl Shell {
             shares_small: false,
             screen_latest: None,
             popped_out: None,
+            overlay: Default::default(),
             tray,
             global_keys: None,
             launched,

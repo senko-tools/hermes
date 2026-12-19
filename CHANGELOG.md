@@ -11,6 +11,13 @@ How to write it:
 - Before a release, rename `## Unreleased` to `## <version>` (e.g. `## 1.4.2`). The release
   workflow stops if that section is missing.
 
+## Unreleased
+
+### New
+- A voice overlay: a small window on top of your other apps that shows who is in the call and who is speaking, with mute, deafen and leave. Turn it on with the new button in the voice panel or in Settings, Voice; it opens with each call, works over games in borderless or windowed mode, and you drag it by the call's name
+  - Clicks can go through it to the game under it (Settings, Voice), with a key of your choice to turn that on and off from any app (Keybinds)
+- Keybinds has a "From any app" group, where the global mute key can now be set too
+
 ## 1.5.0
 
 ### New

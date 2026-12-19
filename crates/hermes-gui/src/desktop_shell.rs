@@ -100,15 +100,21 @@ impl Shell {
         })
         .detach();
 
-        // The global mute key.
+        // The global mute and overlay keys.
         self.register_global_keys(cx);
         if self.global_keys.is_some() {
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             ptt::global_presses(tx);
             cx.spawn(async move |this, cx| {
-                while rx.recv().await.is_some() {
+                while let Some(id) = rx.recv().await {
                     let result = this.update(cx, |this, cx| {
-                        this.toggle_mute(cx);
+                        match this.global_keys.as_ref().and_then(|k| k.which(id)) {
+                            Some(ptt::GlobalKey::Mute) => this.toggle_mute(cx),
+                            Some(ptt::GlobalKey::OverlayClickThrough) => {
+                                this.toggle_overlay_click_through(cx);
+                            }
+                            None => {}
+                        }
                         cx.notify();
                     });
                     if result.is_err() {
@@ -183,23 +189,27 @@ impl Shell {
     }
 
     pub fn register_global_keys(&mut self, cx: &mut Context<Self>) {
-        let combo = self
-            .config
-            .keys
-            .get(crate::keybinds::GLOBAL_MUTE)
-            .cloned()
-            .unwrap_or_default();
+        let combo = |name: &str| self.config.keys.get(name).cloned().unwrap_or_default();
+        let (mute, overlay) = (
+            combo(crate::keybinds::GLOBAL_MUTE),
+            combo(crate::keybinds::GLOBAL_OVERLAY),
+        );
         let Some(keys) = &mut self.global_keys else {
             return;
         };
-        if keys.combo == combo {
-            return;
+        let mut failed = Vec::new();
+        if keys.combo != mute
+            && let Err(err) = keys.set_mute(&mute)
+        {
+            failed.push(format!("[keys] {}: {err}", crate::keybinds::GLOBAL_MUTE));
         }
-        if let Err(err) = keys.set_mute(&combo) {
-            self.warn(
-                format!("[keys] {}: {err}", crate::keybinds::GLOBAL_MUTE),
-                cx,
-            );
+        if keys.overlay_combo != overlay
+            && let Err(err) = keys.set_overlay(&overlay)
+        {
+            failed.push(format!("[keys] {}: {err}", crate::keybinds::GLOBAL_OVERLAY));
+        }
+        for warning in failed {
+            self.warn(warning, cx);
         }
     }
 

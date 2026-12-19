@@ -240,6 +240,81 @@ impl Shell {
         true
     }
 
+    /// Keys that work while another app (a game) has the focus. Unbound until set.
+    fn global_keys_group(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
+        let mut keys: Vec<(&'static str, &'static str, &'static str)> = vec![(
+            crate::keybinds::GLOBAL_MUTE,
+            "Mute or unmute",
+            if cfg!(target_os = "linux") {
+                "On Wayland your desktop's shortcut settings may ask to confirm it."
+            } else {
+                ""
+            },
+        )];
+        if crate::desktop::window::can_click_through() {
+            keys.push((
+                crate::keybinds::GLOBAL_OVERLAY,
+                "Overlay clicks go through",
+                "Turns clicking through the voice overlay on and off.",
+            ));
+        }
+        let rows = keys
+            .into_iter()
+            .map(|(name, title, hint)| {
+                let combo = self.config.keys.get(name).cloned().unwrap_or_default();
+                let waiting = page.capturing_key == Some(name);
+                let bound = !combo.trim().is_empty();
+                setting_fit(
+                    title,
+                    if waiting {
+                        "Press the keys; Escape cancels."
+                    } else {
+                        hint
+                    },
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .when(bound, |d| d.child(key_caps(&combo)))
+                        .child(crate::ui::button(
+                            self,
+                            format!("bind-{name}"),
+                            if waiting {
+                                "Waiting…"
+                            } else if bound {
+                                "Change"
+                            } else {
+                                "Set"
+                            },
+                            ButtonKind::Secondary,
+                            true,
+                            move |this, _, cx| {
+                                if let Some(page) = &mut this.settings {
+                                    page.capturing_key = Some(name);
+                                }
+                                cx.notify();
+                            },
+                            cx,
+                        ))
+                        .when(bound, |d| {
+                            d.child(crate::ui::button(
+                                self,
+                                format!("unbind-{name}"),
+                                "Remove",
+                                ButtonKind::Secondary,
+                                true,
+                                move |this, _, cx| {
+                                    this.set_config(|c| _ = c.keys.remove(name), cx);
+                                },
+                                cx,
+                            ))
+                        }),
+                )
+            })
+            .collect();
+        group("From any app (also in games)", rows)
+    }
+
     pub(super) fn tab_keybinds(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         let mut groups: Vec<AnyElement> = KEY_GROUPS
             .iter()
@@ -307,6 +382,7 @@ impl Shell {
                 group(title, rows)
             })
             .collect();
+        groups.push(self.global_keys_group(page, cx));
         groups.push(group(
             "These do not change",
             vec![

@@ -294,6 +294,18 @@ Built on Ubuntu 22.04 (glibc 2.35), like the release. What differs from Windows,
 - **Logs:** `$XDG_STATE_HOME/hermes/logs` for the default config dir. Freeze reports list every
   thread's state and kernel wait in place of a minidump.
 
+## More windows (#105)
+Every extra window shows only its content, as the share pop-out does (`screen/popout.rs`): a
+`WeakEntity<Shell>`, drawn again through `cx.observe(&shell)` (never per vsync), its place kept by
+`window_place` under its own name.
+- **Voice overlay** (`voice/overlay.rs`, normal opt-in feature): a gpui `WindowKind::PopUp` (borderless,
+  topmost, no taskbar entry), transparent, opened without focus while in a call with `[voice] overlay`
+  on (`Shell::sync_overlay`, run each frame of the main window). Dragged by the call's name.
+  Click-through is `WS_EX_LAYERED | WS_EX_TRANSPARENT` on Windows and an empty XFixes input shape on
+  X11 (`desktop::window::set_click_through`); Wayland can do neither always-on-top nor click-through.
+  `[keys] overlay_click_through_global` toggles it from any app (`ptt::GlobalKeys`, beside the global
+  mute key).
+
 ## Not done yet, on purpose
 1. **Split panes:** after everything else. Their keybinds stay valid config but do nothing.
 2. **Full-colour shares (4:4:4):** H.264 sends colour at half size (one sample per 2x2 pixels), so ClearType

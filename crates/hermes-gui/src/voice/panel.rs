@@ -185,6 +185,7 @@ impl Shell {
                 }
                 cx.notify();
             }));
+        let overlay = self.overlay_voice_button("panel-overlay", cx);
         let share = self.share_voice_button("panel-share", cx);
         // The panel is narrow: its Leave keeps its square.
         let leave = self.leave_voice_button("panel-leave", false, cx);
@@ -211,6 +212,7 @@ impl Shell {
                                     .flex()
                                     .items_center()
                                     .gap(px(4.))
+                                    .child(overlay)
                                     .child(share)
                                     .child(leave)
                                     .into_any_element(),
@@ -391,6 +393,30 @@ impl Shell {
                 warning: None,
             },
             cx.listener(move |this, _, _, cx| this.share_button(cx)),
+            cx,
+        )
+    }
+
+    /// Shows or hides the voice overlay (`overlay.rs`), a small window on top of games.
+    pub(super) fn overlay_voice_button(
+        &self,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.voice_button(
+            VoiceButton {
+                on: self.config.voice.overlay,
+                tips: (
+                    "Show the overlay (on top of games)".into(),
+                    "Hide the overlay".into(),
+                ),
+                ..VoiceButton::new(id, assets::OVERLAY, Look::plain(theme::accent()), "")
+            },
+            cx.listener(|this, _, _, cx| {
+                let on = !this.config.voice.overlay;
+                this.set_config(|c| c.voice.overlay = on, cx);
+                cx.notify();
+            }),
             cx,
         )
     }

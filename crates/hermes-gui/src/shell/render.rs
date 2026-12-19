@@ -13,6 +13,7 @@ impl Render for Shell {
             .free_unused(self.viewer.as_ref().map(|v| &v.image), window);
         self.scale = window.scale_factor();
         self.viewport = window.viewport_size();
+        self.sync_overlay(cx);
         // This frame paints them again.
         self.popup_triggers.borrow_mut().clear();
         self.popup_bars.borrow_mut().clear();

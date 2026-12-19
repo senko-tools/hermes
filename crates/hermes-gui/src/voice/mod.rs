@@ -28,6 +28,7 @@ use crate::theme::{self, px};
 mod buttons;
 mod call;
 mod network;
+mod overlay;
 mod panel;
 mod room;
 mod share;
@@ -35,6 +36,7 @@ pub(crate) mod share_stats;
 mod volume_menu;
 pub use buttons::*;
 pub use network::*;
+pub use overlay::OverlayWindow;
 use panel::*;
 #[cfg(test)]
 use room::*;

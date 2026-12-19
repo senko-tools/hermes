@@ -451,6 +451,8 @@ pub struct Shell {
     pub screen_latest: Option<Arc<Latest>>,
     /// A share shown in a window of its own.
     pub popped_out: crate::screen::popout::PoppedOut,
+    /// The voice overlay window (`voice::overlay`).
+    pub overlay: crate::voice::OverlayWindow,
     pub launched: std::time::Instant,
     /// Whether a frame was rendered yet (the startup log).
     first_frame: std::cell::Cell<bool>,

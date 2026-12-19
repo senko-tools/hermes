@@ -78,6 +78,98 @@ pub fn set_visible(window: &Window, visible: bool) {
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn set_visible(_window: &Window, _visible: bool) {}
 
+/// Whether clicks can go through a window to the app under it here (`set_click_through`):
+/// Windows and X11, not Wayland.
+pub fn can_click_through() -> bool {
+    #[cfg(target_os = "linux")]
+    let linux = !crate::desktop::wayland();
+    #[cfg(not(target_os = "linux"))]
+    let linux = false;
+    cfg!(windows) || linux
+}
+
+/// Lets clicks (and the pointer) go through the window to whatever is under it, or not.
+/// Windows: a layered, transparent window; X11: an empty input shape.
+#[cfg(windows)]
+pub fn set_click_through(window: &Window, on: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
+        WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    };
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+        let hwnd = HWND(handle.hwnd.get() as *mut _);
+        let through = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
+        // SAFETY: the handle comes from the live window this call borrows; only its extended
+        // style changes.
+        #[allow(unsafe_code)]
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let wanted = if on {
+                style | through
+            } else {
+                style & !through
+            };
+            if wanted != style {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted);
+                // A layered window shows only once its layering is set: fully opaque (the
+                // panel's own colour carries its opacity).
+                if on {
+                    let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn set_click_through(window: &Window, on: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::shape::SK;
+    use x11rb::protocol::xfixes::ConnectionExt as _;
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let id = match handle.as_raw() {
+        RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok(),
+        RawWindowHandle::Xcb(h) => Some(h.window.get()),
+        _ => None,
+    };
+    let Some(id) = id else {
+        return;
+    };
+    let Ok((conn, _)) = x11rb::connect(None) else {
+        return;
+    };
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        conn.xfixes_query_version(5, 0)?.reply()?;
+        if on {
+            let region = conn.generate_id()?;
+            conn.xfixes_create_region(region, &[])?;
+            conn.xfixes_set_window_shape_region(id, SK::INPUT, 0, 0, region)?;
+            conn.xfixes_destroy_region(region)?;
+        } else {
+            conn.xfixes_set_window_shape_region(id, SK::INPUT, 0, 0, x11rb::NONE)?;
+        }
+        conn.flush()?;
+        Ok(())
+    })();
+    if let Err(err) = result {
+        tracing::warn!("overlay click-through: {err}");
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn set_click_through(_window: &Window, _on: bool) {}
+
 /// Brings the window to the front with an activation token another launch was given (Wayland;
 /// elsewhere raising needs none, and this does nothing).
 pub fn activate_with(window: &Window, token: &str) {
