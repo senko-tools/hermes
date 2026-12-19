@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use hermes_proto::id::Id;
 use hermes_proto::permissions::Permissions;
-use hermes_proto::voice::{self, ServerControl, VideoHeader};
+use hermes_proto::voice::{self, ServerControl, VideoCodec, VideoHeader, VideoLayer};
 
 use super::{Conn, ConnId, Registry, Room, SPEAK_RECHECK, Voice};
 use crate::state::AppState;
@@ -20,6 +20,76 @@ const SHARE_STATS_EVERY: Duration = Duration::from_secs(10);
 /// if that is longer) is behind: frames for them are held back until their link has caught
 /// up, then they start again at a keyframe. Without it a slow link buffers seconds of video.
 const WATCHER_BEHIND: Duration = Duration::from_millis(500);
+
+/// A watcher whose link could not take the full layer stays on the low one this long, then
+/// tries the full one again.
+const LOW_FOR: Duration = Duration::from_secs(10);
+/// Falling behind twice within this time puts a watcher on the low layer (once can be a single
+/// burst, such as a keyframe).
+const BEHIND_AGAIN: Duration = Duration::from_secs(10);
+
+/// What a member receives of one share.
+#[derive(Debug)]
+pub(super) struct Watching {
+    /// The layer the watcher asked for (small tiles ask for the low one).
+    asked: VideoLayer,
+    /// The layer it gets ([`Watching::wanted`]).
+    on: VideoLayer,
+    /// It could not decode the next frames (it just started watching or changed layers, or a
+    /// frame was lost): only a keyframe is sent, or a recovery frame if `has_reference`.
+    resync: bool,
+    /// It got the share's last reference frame (of its layer), which recovery frames refer to.
+    has_reference: bool,
+    /// When it last fell behind on the full layer.
+    behind_at: Option<Instant>,
+    /// Until when it stays on the low layer because its link could not take the full one.
+    low_until: Option<Instant>,
+}
+
+impl Watching {
+    pub(super) fn new(asked: VideoLayer) -> Self {
+        Watching {
+            asked,
+            on: VideoLayer::High,
+            resync: true,
+            has_reference: false,
+            behind_at: None,
+            low_until: None,
+        }
+    }
+
+    /// The layer this watcher should get of a share that does (or does not) send a low one.
+    fn wanted(&self, low_layer: bool, now: Instant) -> VideoLayer {
+        if low_layer && (self.asked == VideoLayer::Low || self.low_until.is_some_and(|t| now < t)) {
+            VideoLayer::Low
+        } else {
+            VideoLayer::High
+        }
+    }
+
+    /// Starts over on `layer`: nothing decodes until its next keyframe.
+    fn switch_to(&mut self, layer: VideoLayer) {
+        self.on = layer;
+        self.resync = true;
+        self.has_reference = false;
+    }
+
+    /// The frame did not reach this watcher: if the share's encoder now refers back to it, a
+    /// recovery frame cannot help them any more.
+    fn missed(&mut self, header: &VideoHeader) {
+        self.resync = true;
+        if header.keyframe || header.reference {
+            self.has_reference = false;
+        }
+    }
+}
+
+fn layer_index(layer: VideoLayer) -> usize {
+    match layer {
+        VideoLayer::High => 0,
+        VideoLayer::Low => 1,
+    }
+}
 
 /// One watcher's frames from queued to acknowledged by their client.
 #[derive(Debug, Default)]
@@ -86,9 +156,16 @@ pub(super) struct Share {
     /// The same for share audio datagrams ([`voice::MAX_SHARE_AUDIO_RATE`]).
     audio_tokens: f64,
     audio_refilled: Instant,
-    last_keyframe_request: Option<Instant>,
-    /// The watcher count last sent to the sharer (`share_watchers`).
-    watchers: Option<u16>,
+    /// The last keyframe request of each layer.
+    last_keyframe_request: [Option<Instant>; 2],
+    /// The sharer sends a low layer while someone watches it.
+    low_layer: bool,
+    /// Codecs the sharer can encode the full layer in (H.264 always).
+    encodes: Vec<VideoCodec>,
+    /// The full layer's codec, as last told to the sharer.
+    codec: VideoCodec,
+    /// What was last sent to the sharer (`share_watchers`): watchers, low layer watchers, codec.
+    told: Option<(u16, u16, VideoCodec)>,
     stats: ShareStats,
 }
 
@@ -100,6 +177,7 @@ struct ShareStats {
     frames_in: u32,
     bytes_in: u64,
     keyframes_in: u32,
+    recoveries_in: u32,
     /// Dropped for exceeding [`voice::MAX_VIDEO_FPS`].
     over_rate: u32,
     /// Copies queued for watchers, and copies lost to a watcher's full queue.
@@ -120,6 +198,7 @@ impl ShareStats {
             frames_in: 0,
             bytes_in: 0,
             keyframes_in: 0,
+            recoveries_in: 0,
             over_rate: 0,
             forwarded: 0,
             lost: 0,
@@ -137,12 +216,14 @@ impl ShareStats {
         }
         let secs = elapsed.as_secs_f64();
         tracing::info!(
-            "screen share of {user_id}: in {:.1} fps ({} keyframes, {} over the rate limit), \
+            "screen share of {user_id}: in {:.1} fps ({} keyframes, {} recovery frames, {} over \
+             the rate limit), \
              {:.0} kbit/s; {watchers} watching: {} frames queued, {} lost to full queues, \
              {} held back from watchers behind, {} skipped while waiting for a keyframe, {} \
              keyframe requests",
             f64::from(self.frames_in) / secs,
             self.keyframes_in,
+            self.recoveries_in,
             self.over_rate,
             self.bytes_in as f64 * 8.0 / 1000.0 / secs,
             self.forwarded,
@@ -156,27 +237,29 @@ impl ShareStats {
 }
 
 impl Share {
-    fn new() -> Self {
+    fn new(low_layer: bool, encodes: Vec<VideoCodec>) -> Self {
         Share {
+            low_layer,
+            encodes,
+            codec: VideoCodec::H264,
+            told: None,
             can_stream: true,
             checked: Instant::now() - SPEAK_RECHECK,
             tokens: f64::from(voice::VIDEO_BURST),
             refilled: Instant::now(),
             audio_tokens: f64::from(voice::SHARE_AUDIO_BURST),
             audio_refilled: Instant::now(),
-            last_keyframe_request: None,
-            watchers: None,
+            last_keyframe_request: [None; 2],
             stats: ShareStats::new(),
         }
     }
 
-    /// Whether a keyframe request may go out now (and notes that one did).
-    fn keyframe_due(&mut self) -> bool {
-        let due = self
-            .last_keyframe_request
-            .is_none_or(|t| t.elapsed() >= KEYFRAME_INTERVAL);
+    /// Whether a keyframe request for `layer` may go out now (and notes that one did).
+    fn keyframe_due(&mut self, layer: VideoLayer) -> bool {
+        let last = &mut self.last_keyframe_request[layer_index(layer)];
+        let due = last.is_none_or(|t| t.elapsed() >= KEYFRAME_INTERVAL);
         if due {
-            self.last_keyframe_request = Some(Instant::now());
+            *last = Some(Instant::now());
             self.stats.keyframe_requests += 1;
         }
         due
@@ -223,7 +306,7 @@ impl Voice {
         }
         share.audio_tokens -= 1.0;
         room.connections(conns, peers, |id, member| {
-            id != participant_id && !member.deaf() && member.watching.contains(&participant_id)
+            id != participant_id && !member.deaf() && member.watching.contains_key(&participant_id)
         });
         Some(participant_id)
     }
@@ -237,9 +320,16 @@ pub enum ShareError {
 }
 
 impl Voice {
-    /// The connection's user starts sharing their screen (`STREAM` in the room's channel).
-    /// Starting twice is not an error.
-    pub fn share_start(&self, state: &AppState, conn_id: ConnId) -> Result<(), ShareError> {
+    /// The connection's user starts sharing their screen (`STREAM` in the room's channel), with
+    /// a low layer too if `low_layer`, and able to encode the full one in `encodes`. Starting
+    /// twice is not an error.
+    pub fn share_start(
+        &self,
+        state: &AppState,
+        conn_id: ConnId,
+        low_layer: bool,
+        encodes: Vec<VideoCodec>,
+    ) -> Result<(), ShareError> {
         let mut reg = self.registry();
         let Registry { conns, rooms, .. } = &mut *reg;
         let (channel_id, participant_id) = conns
@@ -258,10 +348,14 @@ impl Voice {
         if !allowed {
             return Err(ShareError::NoPermission);
         }
-        if member.share.is_some() {
+        // Again: what the sharer can send changed (its hardware encoder failed, say).
+        if let Some(share) = member.share.as_mut() {
+            share.low_layer = low_layer;
+            share.encodes = encodes;
+            room.count_watchers(conns, participant_id);
             return Ok(());
         }
-        member.share = Some(Share::new());
+        member.share = Some(Share::new(low_layer, encodes));
         room.tell_others(
             conns,
             participant_id,
@@ -283,9 +377,10 @@ impl Voice {
         }
     }
 
-    /// Starts or stops sending `target`'s screen share to the connection; a new watcher gets a
-    /// keyframe soon.
-    pub fn watch(&self, conn_id: ConnId, target: u16, watching: bool) {
+    /// Starts or stops sending `target`'s screen share to the connection, of `layer` where the
+    /// sharer sends one; a new watcher gets a keyframe soon. Watching again with another layer
+    /// switches layers.
+    pub fn watch(&self, conn_id: ConnId, target: u16, watching: bool, layer: VideoLayer) {
         let mut reg = self.registry();
         let Registry { conns, rooms, .. } = &mut *reg;
         let Some((channel_id, participant_id)) = conns.get(&conn_id).and_then(|c| c.room) else {
@@ -297,19 +392,29 @@ impl Voice {
         if target == participant_id || !room.members.contains_key(&target) {
             return;
         }
+        let low_layer = room.members[&target]
+            .share
+            .as_ref()
+            .is_some_and(|s| s.low_layer);
+        let mut start = None;
         if let Some(me) = room.members.get_mut(&participant_id) {
             if watching {
-                // Watching again also restarts at a keyframe.
-                me.watching.insert(target);
-                me.resync.insert(target);
+                // Watching again (or another layer) also starts over at a keyframe.
+                let w = me
+                    .watching
+                    .entry(target)
+                    .or_insert_with(|| Watching::new(layer));
+                w.asked = layer;
+                let wanted = w.wanted(low_layer, Instant::now());
+                w.switch_to(wanted);
+                start = Some(wanted);
             } else {
                 me.watching.remove(&target);
-                me.resync.remove(&target);
             }
         }
         room.count_watchers(conns, target);
-        if watching {
-            room.request_keyframe(conns, target);
+        if let Some(layer) = start {
+            room.request_keyframe(conns, target, layer);
         }
     }
 
@@ -323,26 +428,40 @@ impl Voice {
         let Some(room) = rooms.get_mut(&channel_id) else {
             return;
         };
-        let watches = room
+        // It waits for a keyframe; whatever reference it had is gone with its broken picture.
+        let layer = room
             .members
-            .get(&participant_id)
-            .is_some_and(|m| m.watching.contains(&target));
-        if watches {
-            room.request_keyframe(conns, target);
+            .get_mut(&participant_id)
+            .and_then(|m| m.watching.get_mut(&target))
+            .map(|w| {
+                w.resync = true;
+                w.has_reference = false;
+                w.on
+            });
+        if let Some(layer) = layer {
+            room.request_keyframe(conns, target, layer);
         }
     }
 
-    /// Forwards one screen share frame (header + H.264 access unit): dropped unless the sender
+    /// Forwards one screen share frame (header + encoded picture): dropped unless the sender
     /// shares, still has `STREAM`, stays under [`voice::MAX_VIDEO_FPS`] and the header is valid;
-    /// otherwise sent with the sender's participant ID to every member watching them. A watcher
-    /// whose queue is full loses the frame and gets nothing more until the next keyframe, which
-    /// the sharer is asked for; the same for every watcher when a frame is over the rate.
+    /// otherwise sent with the sender's participant ID to every member watching that layer of
+    /// them who decodes its codec. A watcher whose queue is full loses the frame and gets
+    /// nothing more until the next keyframe (or recovery frame, if it still has the reference
+    /// frame), which the sharer is asked for; the same for every watcher when a frame is over
+    /// the rate. A watcher that falls behind on the full layer twice is moved to the low one
+    /// for a while.
     pub fn forward_video(&self, state: &AppState, conn_id: ConnId, mut frame: Vec<u8>) {
         if frame.len() > voice::MAX_VIDEO_FRAME {
             return;
         }
         let Ok(header) = VideoHeader::decode(&frame) else {
             return;
+        };
+        let layer = if header.low {
+            VideoLayer::Low
+        } else {
+            VideoLayer::High
         };
         let mut reg = self.registry();
         let Registry { conns, rooms, .. } = &mut *reg;
@@ -366,9 +485,11 @@ impl Voice {
                 .contains(Permissions::STREAM);
             share.checked = Instant::now();
         }
-        if !share.can_stream {
+        // A low layer frame from a sharer that never said it sends one goes nowhere.
+        if !share.can_stream || (header.low && !share.low_layer) {
             return;
         }
+        let low_layer = share.low_layer;
         let now = Instant::now();
         share.tokens = (share.tokens
             + now.duration_since(share.refilled).as_secs_f64() * f64::from(voice::MAX_VIDEO_FPS))
@@ -378,55 +499,104 @@ impl Voice {
         share.stats.bytes_in += frame.len() as u64;
         if header.keyframe {
             share.stats.keyframes_in += 1;
+        } else if header.recovery {
+            share.stats.recoveries_in += 1;
         }
         if share.tokens < 1.0 {
             share.stats.over_rate += 1;
             for member in room.members.values_mut() {
-                if member.watching.contains(&participant_id) {
-                    member.resync.insert(participant_id);
+                if let Some(w) = member.watching.get_mut(&participant_id)
+                    && w.on == layer
+                {
+                    w.missed(&header);
                 }
             }
-            room.request_keyframe(conns, participant_id);
+            room.request_keyframe(conns, participant_id, layer);
             return;
         }
         share.tokens -= 1.0;
         voice::set_video_sender_id(&mut frame, participant_id);
         let frame = Bytes::from(frame);
         let (mut forwarded, mut lost, mut behind, mut skipped, mut watchers) = (0, 0, 0, 0, 0);
+        let mut moved = Vec::new();
         for (&id, member) in &mut room.members {
-            if id == participant_id || !member.watching.contains(&participant_id) {
+            if id == participant_id {
+                continue;
+            }
+            let Some(w) = member.watching.get_mut(&participant_id) else {
+                continue;
+            };
+            // The low layer started or stopped, or a stay on it ended.
+            let wanted = w.wanted(low_layer, now);
+            if wanted != w.on {
+                w.switch_to(wanted);
+                moved.push(wanted);
+            }
+            if w.on != layer {
                 continue;
             }
             watchers += 1;
             let Some(conn) = conns.get(&member.conn_id) else {
                 continue;
             };
+            // A codec they cannot decode (the sharer is switching after they joined): they
+            // wait for the full layer in one they can.
+            if !header.codec.is_h264() && !conn.decodes.contains(&header.codec) {
+                w.missed(&header);
+                continue;
+            }
             // Their link is full: nothing more until it drains, then they need a keyframe
             // (asked for below, once they are no longer behind, so a slow watcher does not
             // keep the sharer making keyframes it cannot take).
             if conn.link.backlog.behind(now, conn.link.conn.rtt()) {
                 behind += 1;
-                member.resync.insert(participant_id);
+                if !w.resync && layer == VideoLayer::High && low_layer {
+                    if w.behind_at
+                        .is_some_and(|t| now.duration_since(t) < BEHIND_AGAIN)
+                    {
+                        w.low_until = Some(now + LOW_FOR);
+                        w.switch_to(VideoLayer::Low);
+                        moved.push(VideoLayer::Low);
+                    }
+                    w.behind_at = Some(now);
+                }
+                w.missed(&header);
                 continue;
             }
-            if member.resync.contains(&participant_id) {
-                if !header.keyframe {
+            if w.resync {
+                if !(header.keyframe || (header.recovery && w.has_reference)) {
                     skipped += 1;
+                    w.missed(&header);
                     continue;
                 }
-                member.resync.remove(&participant_id);
+                w.resync = false;
             }
             let queued = conn.link.backlog.queued(now);
             if conn.link.video.try_send((queued, frame.clone())).is_ok() {
                 forwarded += 1;
+                // Only a sharer whose encoder keeps a long-term reference marks frames so (a
+                // keyframe it does not mark clears the reference).
+                if header.reference {
+                    w.has_reference = true;
+                } else if header.keyframe {
+                    w.has_reference = false;
+                }
             } else {
                 conn.link.backlog.done(queued);
                 lost += 1;
-                member.resync.insert(participant_id);
+                w.missed(&header);
             }
         }
         if lost > 0 || skipped > 0 {
-            room.request_keyframe(conns, participant_id);
+            room.request_keyframe(conns, participant_id, layer);
+        }
+        if !moved.is_empty() {
+            room.count_watchers(conns, participant_id);
+            for layer in [VideoLayer::High, VideoLayer::Low] {
+                if moved.contains(&layer) {
+                    room.request_keyframe(conns, participant_id, layer);
+                }
+            }
         }
         if let Some(share) = room
             .members
@@ -453,7 +623,6 @@ impl Room {
         }
         for member in self.members.values_mut() {
             member.watching.remove(&participant_id);
-            member.resync.remove(&participant_id);
         }
         self.tell_others(
             conns,
@@ -462,14 +631,52 @@ impl Room {
         );
     }
 
-    /// Tells `sharer` how many members watch them, if that changed since the last time.
+    /// Tells `sharer` how many members watch them, how many of those the low layer, and the
+    /// full layer's codec (the best its every watcher decodes), if that changed since the last
+    /// time. A new codec starts the full layer's watchers over at a keyframe.
     fn count_watchers(&mut self, conns: &HashMap<ConnId, Conn>, sharer: u16) {
-        let count = self
+        let Some((encodes, low_layer)) = self
             .members
-            .iter()
-            .filter(|(id, m)| **id != sharer && m.watching.contains(&sharer))
-            .count();
-        let count = u16::try_from(count).unwrap_or(u16::MAX);
+            .get(&sharer)
+            .and_then(|m| m.share.as_ref())
+            .map(|s| (s.encodes.clone(), s.low_layer))
+        else {
+            return;
+        };
+        // Everyone on the layer they should be on now (the low layer may have stopped).
+        let now = Instant::now();
+        let mut moved = Vec::new();
+        for (&id, member) in &mut self.members {
+            if let Some(w) = member.watching.get_mut(&sharer).filter(|_| id != sharer) {
+                let wanted = w.wanted(low_layer, now);
+                if wanted != w.on {
+                    w.switch_to(wanted);
+                    moved.push(wanted);
+                }
+            }
+        }
+        for layer in [VideoLayer::High, VideoLayer::Low] {
+            if moved.contains(&layer) {
+                self.request_keyframe(conns, sharer, layer);
+            }
+        }
+        let (mut count, mut low) = (0u16, 0u16);
+        let mut codecs: Vec<VideoCodec> = VideoCodec::BEST_FIRST
+            .into_iter()
+            .filter(|c| c.is_h264() || encodes.contains(c))
+            .collect();
+        for (&id, member) in &self.members {
+            let Some(w) = member.watching.get(&sharer).filter(|_| id != sharer) else {
+                continue;
+            };
+            count = count.saturating_add(1);
+            if w.on == VideoLayer::Low {
+                low = low.saturating_add(1);
+                continue;
+            }
+            let decodes = conns.get(&member.conn_id).map(|c| c.decodes.as_slice());
+            codecs.retain(|c| c.is_h264() || decodes.is_some_and(|d| d.contains(c)));
+        }
         let Some(member) = self.members.get_mut(&sharer) else {
             return;
         };
@@ -477,12 +684,34 @@ impl Room {
         let Some(share) = member.share.as_mut() else {
             return;
         };
-        if share.watchers == Some(count) {
+        // Nobody on the full layer: it stays as it is (no new encoder for nobody).
+        let codec = if count > low {
+            codecs.first().copied().unwrap_or_default()
+        } else {
+            share.codec
+        };
+        if share.told == Some((count, low, codec)) {
             return;
         }
-        share.watchers = Some(count);
+        share.told = Some((count, low, codec));
+        let new_codec = share.codec != codec;
+        share.codec = codec;
         if let Some(conn) = conns.get(&conn_id) {
-            conn.link.tell(ServerControl::ShareWatchers { count });
+            conn.link.tell(ServerControl::ShareWatchers {
+                count,
+                low: Some(low),
+                codec,
+            });
+        }
+        if new_codec {
+            for member in self.members.values_mut() {
+                if let Some(w) = member.watching.get_mut(&sharer)
+                    && w.on == VideoLayer::High
+                {
+                    w.switch_to(VideoLayer::High);
+                }
+            }
+            self.request_keyframe(conns, sharer, VideoLayer::High);
         }
     }
 
@@ -499,16 +728,26 @@ impl Room {
         }
     }
 
-    /// Asks a sharer for a keyframe, at most every [`KEYFRAME_INTERVAL`].
-    fn request_keyframe(&mut self, conns: &HashMap<ConnId, Conn>, sharer: u16) {
+    /// Asks a sharer for a keyframe of `layer`, at most every [`KEYFRAME_INTERVAL`]: a recovery
+    /// frame when everyone waiting on that layer still has the last reference frame.
+    fn request_keyframe(&mut self, conns: &HashMap<ConnId, Conn>, sharer: u16, layer: VideoLayer) {
+        let mut waiting = self
+            .members
+            .iter()
+            .filter(|(id, _)| **id != sharer)
+            .filter_map(|(_, m)| m.watching.get(&sharer))
+            .filter(|w| w.on == layer && w.resync)
+            .peekable();
+        let recovery = waiting.peek().is_some() && waiting.all(|w| w.has_reference);
         let Some(member) = self.members.get_mut(&sharer) else {
             return;
         };
         let conn_id = member.conn_id;
-        if member.share.as_mut().is_some_and(Share::keyframe_due)
+        if member.share.as_mut().is_some_and(|s| s.keyframe_due(layer))
             && let Some(conn) = conns.get(&conn_id)
         {
-            conn.link.tell(ServerControl::KeyframeRequested {});
+            conn.link
+                .tell(ServerControl::KeyframeRequested { layer, recovery });
         }
     }
 }
@@ -516,6 +755,33 @@ impl Room {
 #[cfg(test)]
 mod backlog_tests {
     use super::*;
+
+    #[test]
+    fn watchers_get_the_layer_they_asked_for_or_were_moved_to() {
+        let now = Instant::now();
+        let mut w = Watching::new(VideoLayer::Low);
+        // A sharer without a low layer: the full one for everyone.
+        assert_eq!(w.wanted(false, now), VideoLayer::High);
+        assert_eq!(w.wanted(true, now), VideoLayer::Low);
+        w.asked = VideoLayer::High;
+        assert_eq!(w.wanted(true, now), VideoLayer::High);
+        // Moved down for a while, then back up.
+        w.low_until = Some(now + LOW_FOR);
+        assert_eq!(w.wanted(true, now), VideoLayer::Low);
+        assert_eq!(w.wanted(true, now + LOW_FOR), VideoLayer::High);
+
+        // Missing a plain frame keeps the reference; missing a reference frame loses it.
+        w.switch_to(VideoLayer::High);
+        w.resync = false;
+        w.has_reference = true;
+        w.missed(&VideoHeader::default());
+        assert!(w.resync && w.has_reference);
+        w.missed(&VideoHeader {
+            reference: true,
+            ..VideoHeader::default()
+        });
+        assert!(!w.has_reference);
+    }
 
     #[test]
     fn a_watcher_is_behind_while_an_old_frame_is_unacknowledged() {

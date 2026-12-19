@@ -388,6 +388,7 @@ fn handle(
             token,
             self_mute,
             self_deaf,
+            decodes,
         } => {
             if *authed {
                 return Some((error(ErrorCode::BadRequest, "Already authenticated"), false));
@@ -400,6 +401,7 @@ fn handle(
             };
             ticket.self_mute = self_mute;
             ticket.self_deaf = self_deaf;
+            voice.set_decodes(conn_id, decodes);
             match voice.join(state, conn_id, ticket) {
                 Ok(()) => {
                     *authed = true;
@@ -435,20 +437,22 @@ fn handle(
             voice.leave_conn(state, conn_id);
             None
         }
-        ClientControl::ShareStart {} => match voice.share_start(state, conn_id) {
-            Ok(()) => None,
-            Err(ShareError::NotInRoom) => Some((
-                error(ErrorCode::BadRequest, "Join a voice room before sharing"),
-                false,
-            )),
-            Err(ShareError::NoPermission) => Some((
-                error(
-                    ErrorCode::MissingPermission,
-                    "You cannot share your screen in this channel",
-                ),
-                false,
-            )),
-        },
+        ClientControl::ShareStart { low_layer, encodes } => {
+            match voice.share_start(state, conn_id, low_layer, encodes) {
+                Ok(()) => None,
+                Err(ShareError::NotInRoom) => Some((
+                    error(ErrorCode::BadRequest, "Join a voice room before sharing"),
+                    false,
+                )),
+                Err(ShareError::NoPermission) => Some((
+                    error(
+                        ErrorCode::MissingPermission,
+                        "You cannot share your screen in this channel",
+                    ),
+                    false,
+                )),
+            }
+        }
         ClientControl::ShareStop {} => {
             voice.share_stop(conn_id);
             None
@@ -456,8 +460,9 @@ fn handle(
         ClientControl::Watch {
             participant_id,
             watching,
+            layer,
         } => {
-            voice.watch(conn_id, participant_id, watching);
+            voice.watch(conn_id, participant_id, watching, layer);
             None
         }
         ClientControl::RequestKeyframe { participant_id } => {

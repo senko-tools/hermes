@@ -929,6 +929,158 @@ async fn sharers_learn_how_many_watch() {
     assert_eq!(count(a.recv_op("share_watchers").await), 0);
 }
 
+#[tokio::test]
+async fn share_layers_codecs_and_recovery_frames() {
+    use hermes_proto::voice::{VideoCodec, VideoHeader};
+
+    let server = start("voice-share-layers", RegistrationMode::Open).await;
+    let (owner, _, space_id) = server.owner().await;
+    let (alice, _) = server.member(&owner, &space_id, "alice").await;
+    let (bob, _) = server.member(&owner, &space_id, "bob").await;
+    let (carol, _) = server.member(&owner, &space_id, "carol").await;
+    let (dave, _) = server.member(&owner, &space_id, "dave").await;
+    let general = server.channel_id(&space_id, "General");
+    let (mut a, a_ready) = server.voice_join(&alice, &general).await;
+    let (mut b, _) = server
+        .voice_join_decoding(&bob, &general, &["hevc", "vvc"])
+        .await;
+    // Carol's client is older: H.264 only, no layers.
+    let (mut c, _) = server.voice_join(&carol, &general).await;
+    let (mut d, _) = server.voice_join_decoding(&dave, &general, &["hevc"]).await;
+    let pid = a_ready["participant_id"].as_u64().unwrap();
+    let watch = |layer: &str| json!({ "op": "watch", "d": { "participant_id": pid, "watching": true, "layer": layer } });
+    let old_watch = json!({ "op": "watch", "d": { "participant_id": pid, "watching": true } });
+    let frame = |keyframe: bool, low: bool, codec: VideoCodec| VideoHeader {
+        keyframe,
+        reference: keyframe,
+        low,
+        codec,
+        ..VideoHeader::default()
+    };
+    let told = |msg: serde_json::Value| {
+        (
+            msg["d"]["count"].as_u64().unwrap(),
+            msg["d"]["low"].as_u64(),
+            msg["d"]["codec"].as_str().unwrap_or("h264").to_owned(),
+        )
+    };
+    let asked = |msg: serde_json::Value| {
+        (
+            msg["d"]["layer"].as_str().unwrap_or("high").to_owned(),
+            msg["d"]["recovery"].as_bool().unwrap_or(false),
+        )
+    };
+    let gap = || tokio::time::sleep(Duration::from_millis(600));
+
+    a.send(json!({ "op": "share_start", "d": { "low_layer": true, "encodes": ["hevc"] } }))
+        .await;
+    assert_eq!(
+        told(a.recv_op("share_watchers").await),
+        (0, Some(0), "h264".into())
+    );
+    for x in [&mut b, &mut c, &mut d] {
+        x.recv_op("share_started").await;
+    }
+
+    // Bob decodes HEVC: the full layer goes HEVC.
+    b.send(watch("high")).await;
+    assert_eq!(
+        told(a.recv_op("share_watchers").await),
+        (1, Some(0), "hevc".into())
+    );
+    assert_eq!(
+        asked(a.recv_op("keyframe_requested").await),
+        ("high".into(), false)
+    );
+    a.send_frame(frame(true, false, VideoCodec::Hevc), b"hevc key")
+        .await;
+    assert_eq!(b.recv_video(2000).await.unwrap().1, b"hevc key");
+
+    // Carol (H.264 only) watches the full layer too: back to H.264, from a keyframe.
+    gap().await;
+    c.send(old_watch).await;
+    assert_eq!(
+        told(a.recv_op("share_watchers").await),
+        (2, Some(0), "h264".into())
+    );
+    assert_eq!(
+        asked(a.recv_op("keyframe_requested").await),
+        ("high".into(), false)
+    );
+    a.send_frame(frame(false, false, VideoCodec::Hevc), b"late hevc")
+        .await;
+    a.send_frame(frame(true, false, VideoCodec::H264), b"h264 key")
+        .await;
+    assert_eq!(b.recv_video(2000).await.unwrap().1, b"h264 key");
+    assert_eq!(c.recv_video(2000).await.unwrap().1, b"h264 key");
+
+    // Carol moves to the low layer: the full one may be HEVC again.
+    gap().await;
+    c.send(watch("low")).await;
+    assert_eq!(
+        told(a.recv_op("share_watchers").await),
+        (2, Some(1), "hevc".into())
+    );
+    let mut layers = vec![asked(a.recv_op("keyframe_requested").await).0];
+    layers.push(asked(a.recv_op("keyframe_requested").await).0);
+    layers.sort();
+    assert_eq!(layers, ["high", "low"]);
+    a.send_frame(frame(true, true, VideoCodec::H264), b"low key")
+        .await;
+    a.send_frame(frame(true, false, VideoCodec::Hevc), b"high key")
+        .await;
+    assert_eq!(c.recv_video(2000).await.unwrap().1, b"low key");
+    assert_eq!(b.recv_video(2000).await.unwrap().1, b"high key");
+    assert!(
+        c.recv_video(300).await.is_none(),
+        "Carol gets only the low layer"
+    );
+    assert!(
+        b.recv_video(300).await.is_none(),
+        "Bob gets only the full layer"
+    );
+
+    // Frames over the rate are lost to Bob, who still has the reference frame: a recovery
+    // frame will do.
+    gap().await;
+    for n in 0..30u8 {
+        a.send_frame(frame(false, false, VideoCodec::Hevc), &[n])
+            .await;
+    }
+    assert_eq!(
+        asked(a.recv_op("keyframe_requested").await),
+        ("high".into(), true)
+    );
+    while b.recv_video(300).await.is_some() {}
+    let recovery = VideoHeader {
+        recovery: true,
+        codec: VideoCodec::Hevc,
+        ..VideoHeader::default()
+    };
+    a.send_frame(recovery, b"recovery").await;
+    let (header, payload) = b.recv_video(2000).await.expect("Bob carries on");
+    assert!(header.recovery && !header.keyframe);
+    assert_eq!(payload, b"recovery");
+
+    // Dave just started watching: a recovery frame is no start for him, only a keyframe.
+    gap().await;
+    d.send(watch("high")).await;
+    assert_eq!(
+        told(a.recv_op("share_watchers").await),
+        (3, Some(1), "hevc".into())
+    );
+    assert_eq!(
+        asked(a.recv_op("keyframe_requested").await),
+        ("high".into(), false)
+    );
+    a.send_frame(recovery, b"recovery two").await;
+    assert_eq!(b.recv_video(2000).await.unwrap().1, b"recovery two");
+    assert!(d.recv_video(300).await.is_none());
+    a.send_frame(frame(true, false, VideoCodec::Hevc), b"key for dave")
+        .await;
+    assert_eq!(d.recv_video(2000).await.unwrap().1, b"key for dave");
+}
+
 fn voice_max_frame() -> usize {
     hermes_proto::voice::MAX_VIDEO_FRAME
 }

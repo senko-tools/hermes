@@ -121,6 +121,8 @@ struct Conn {
     user_id: Option<Id>,
     /// `(channel_id, participant_id)`.
     room: Option<(Id, u16)>,
+    /// Screen share codecs the client decodes besides H.264 (from `auth`).
+    decodes: Vec<hermes_proto::voice::VideoCodec>,
 }
 
 #[derive(Debug)]
@@ -130,12 +132,8 @@ struct Member {
     can_speak: bool,
     checked: Instant,
     share: Option<Share>,
-    /// Participants whose screen share this member receives.
-    watching: HashSet<u16>,
-    /// Of those, the ones whose next frames this member could not decode (it just started
-    /// watching, or a frame was lost): only their next keyframe is sent, not the frames before
-    /// it, which would cost bandwidth and show nothing.
-    resync: HashSet<u16>,
+    /// Participants whose screen share this member receives, and how.
+    watching: HashMap<u16, share::Watching>,
 }
 
 impl Member {
@@ -331,9 +329,17 @@ impl Voice {
                 link,
                 user_id: None,
                 room: None,
+                decodes: Vec::new(),
             },
         );
         conn_id
+    }
+
+    /// The codecs the connection's client decodes besides H.264.
+    pub fn set_decodes(&self, conn_id: ConnId, decodes: Vec<hermes_proto::voice::VideoCodec>) {
+        if let Some(conn) = self.registry().conns.get_mut(&conn_id) {
+            conn.decodes = decodes;
+        }
     }
 
     /// The connection closed: leave its room.
@@ -459,8 +465,7 @@ impl Voice {
                 can_speak: true,
                 checked: Instant::now() - SPEAK_RECHECK,
                 share: None,
-                watching: HashSet::new(),
-                resync: HashSet::new(),
+                watching: HashMap::new(),
             },
         );
         let conn = conns.get_mut(&conn_id).expect("checked above");
@@ -882,7 +887,6 @@ impl Registry {
         room.members.remove(&participant_id);
         for member in room.members.values_mut() {
             member.watching.remove(&participant_id);
-            member.resync.remove(&participant_id);
         }
         room.count_all_watchers(&self.conns);
         for member in room.members.values() {

@@ -96,11 +96,22 @@ impl TestServer {
 
     /// Joins `channel_id` and authenticates; returns the client and the `ready` payload.
     pub async fn voice_join(&self, token: &str, channel_id: &str) -> (VoiceClient, Value) {
+        self.voice_join_decoding(token, channel_id, &[]).await
+    }
+
+    /// [`TestServer::voice_join`] for a client that decodes `decodes` besides H.264.
+    pub async fn voice_join_decoding(
+        &self,
+        token: &str,
+        channel_id: &str,
+        decodes: &[&str],
+    ) -> (VoiceClient, Value) {
         let join = self.voice_token(token, channel_id).await;
         let mut client = VoiceClient::connect(&join).await;
         client
             .send(json!({ "op": "auth", "d": {
                 "token": join["token"], "self_mute": false, "self_deaf": false,
+                "decodes": decodes,
             }}))
             .await;
         let ready = client.recv_op("ready").await["d"].clone();
@@ -226,12 +237,24 @@ impl VoiceClient {
 
     /// Sends one screen share frame (`payload` after the header) on its own stream.
     pub async fn send_video(&self, keyframe: bool, timestamp: u32, payload: &[u8]) {
+        self.send_frame(
+            VideoHeader {
+                keyframe,
+                timestamp,
+                ..VideoHeader::default()
+            },
+            payload,
+        )
+        .await;
+    }
+
+    /// Sends one screen share frame with `header` (its sender and a size filled in).
+    pub async fn send_frame(&self, header: VideoHeader, payload: &[u8]) {
         let header = VideoHeader {
-            keyframe,
             sender_id: 999,
             width: 640,
             height: 360,
-            timestamp,
+            ..header
         };
         let mut stream = self.conn.open_uni().await.unwrap();
         stream.write_all(&header.encode()).await.unwrap();
