@@ -11,13 +11,10 @@ impl Render for Shell {
         self.prepare_media_frame(window, cx);
         self.images
             .free_unused(self.viewer.as_ref().map(|v| &v.image), window);
-        self.scale = window.scale_factor();
-        self.viewport = window.viewport_size();
         self.sync_overlay(cx);
+        self.sync_call_window(cx);
         // This frame paints them again.
-        self.popup_triggers.borrow_mut().clear();
-        self.popup_bars.borrow_mut().clear();
-        self.forget_vanished_hovers();
+        self.begin_window_frame(window);
         self.focus_holder = window.focused(cx);
         self.focus_shown = if window.last_input_was_keyboard() {
             self.control_focus
@@ -48,7 +45,6 @@ impl Render for Shell {
         let _ = crate::images::take_wake();
         self.advance_media(window);
         crate::images::advance_streams(window);
-        self.advance_selection(window);
         self.code_blocks.advance();
         if std::mem::take(&mut self.focus_composer) {
             self.focus_open_composer(window, cx);
@@ -220,7 +216,8 @@ impl Render for Shell {
         if cfg!(target_os = "linux") && window.focused(cx).is_none() {
             self.root_focus.focus(window, cx);
         }
-        let root = div()
+        let root = self.surface_root(div(), cx);
+        let root = root
             .flex()
             .size_full()
             .font_family(crate::theme::font())
@@ -250,19 +247,6 @@ impl Render for Shell {
             .capture_any_mouse_up(cx.listener(|this, event: &gpui_kit::MouseUpEvent, _, cx| {
                 this.ptt_focused(crate::ptt::mouse_vk(event.button), false, cx);
             }))
-            // Each press starts with nothing closed by it. Captured here, before the popups' own
-            // "pressed outside" listeners and before any element could stop it. A popup closed
-            // some other way (Escape, an entry chosen) is forgotten at the next press too.
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.dismissed_by_press = None))
-            // After any element has seen the release: it bubbles from them up to here.
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(|this, _, _, _| this.right_pressed = None),
-            )
-            .on_mouse_up_out(
-                MouseButton::Right,
-                cx.listener(|this, _, _, _| this.right_pressed = None),
-            )
             .when(resizing, |d| {
                 d.cursor_col_resize()
                     .on_mouse_move(
@@ -280,12 +264,6 @@ impl Render for Shell {
                     )
             })
             .child(self.smooth_scroll.catcher())
-            .children(self.media_scrub_catcher(cx))
-            .children(self.selection_catcher(cx))
-            .children(self.code_scroll_catcher(cx))
-            // Any press lets go of the video Space plays and pauses; a press on a video takes it
-            // again when it is let go (its click).
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.media.focused = None))
             // The text cursor: while selecting, and over letters of selectable text (#2).
             .on_mouse_move(
                 cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
@@ -302,8 +280,7 @@ impl Render for Shell {
             .when(on_right, |d| d.flex_row_reverse())
             .child(left)
             .child(body)
-            .children(self.render_modals(cx))
-            .children(self.render_menu())
+            .children(self.surface_layers(window, cx))
             .child(self.redraw_waker(cx))
             .children(first_frame.then(|| self.first_paint_marker()));
         // Desktops that leave the title bar to the app (GNOME on Wayland) get Hermes' own.
@@ -341,7 +318,7 @@ impl Shell {
         .into_any_element()
     }
 
-    pub(super) fn redraw_waker(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn redraw_waker(&self, cx: &mut Context<Self>) -> AnyElement {
         let shell = cx.entity().downgrade();
         let pending = self.redraw_at.clone();
         gpui_kit::canvas(

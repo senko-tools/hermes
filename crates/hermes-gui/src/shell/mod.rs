@@ -53,6 +53,7 @@ mod layout;
 mod navigation;
 mod render;
 mod status;
+pub mod surface;
 mod updates;
 pub use updates::*;
 
@@ -214,7 +215,11 @@ pub struct Shell {
     pub hovered: HashSet<gpui_kit::SharedString>,
     /// The keys `track_hover` was given while drawing the last frame. Something that is no
     /// longer drawn never hears the pointer leave, so its key is dropped from `hovered` instead.
-    pub hover_tracked: std::rc::Rc<std::cell::RefCell<HashSet<gpui_kit::SharedString>>>,
+    pub hover_tracked: surface::PerWindow<HashSet<gpui_kit::SharedString>>,
+    /// The window being drawn now (`track_hover` notes hovers for it).
+    pub rendering: std::rc::Rc<std::cell::Cell<Option<gpui_kit::WindowId>>>,
+    /// The window that owns menus, dialogs and the selection (`surface.rs`).
+    pub surface: std::rc::Rc<std::cell::Cell<gpui_kit::WindowId>>,
     /// What small things (badges, chips) showed last, kept a moment after they go so they can
     /// play out (`Shell::outgoing`).
     pub outgoing: crate::hover::Outgoing,
@@ -264,10 +269,10 @@ pub struct Shell {
     pub menu_from: crate::modal::PopupFrom,
     /// What popups can hug, as last painted: every element with a menu, and the buttons that
     /// open popups. Filled while painting, emptied at the start of each frame.
-    pub popup_triggers: std::rc::Rc<std::cell::RefCell<Vec<gpui_kit::Bounds<Pixels>>>>,
+    pub popup_triggers: surface::PerWindow<Vec<gpui_kit::Bounds<Pixels>>>,
     /// Bordered bars (the user panel, the voice panel, the page header): a menu over or under
     /// something inside one clears the whole bar, border included (#14).
-    pub popup_bars: std::rc::Rc<std::cell::RefCell<Vec<gpui_kit::Bounds<Pixels>>>>,
+    pub popup_bars: surface::PerWindow<Vec<gpui_kit::Bounds<Pixels>>>,
     /// The pointer is over a letter of selectable text: the root shows the text cursor.
     pub pointer_over_text: bool,
     /// The profile card that is open.
@@ -452,7 +457,10 @@ pub struct Shell {
     /// A share shown in a window of its own.
     pub popped_out: crate::screen::popout::PoppedOut,
     /// The voice overlay window (`voice::overlay`).
-    pub overlay: crate::voice::OverlayWindow,
+    pub overlay: surface::ExtraWindow,
+    /// The call in a window of its own (`voice::call_window`), and which call.
+    pub call_window: surface::ExtraWindow,
+    pub call_window_key: Option<ChannelKey>,
     pub launched: std::time::Instant,
     /// Whether a frame was rendered yet (the startup log).
     first_frame: std::cell::Cell<bool>,

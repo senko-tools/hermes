@@ -46,6 +46,7 @@ pub const HEADPHONES: &str = "headphones";
 pub const HEADPHONES_OFF: &str = "headphones-off";
 pub const MONITOR_SHARE: &str = "monitor-share";
 pub const OVERLAY: &str = "picture-in-picture-top-right";
+pub const OPEN_IN_NEW: &str = "open-in-new";
 /// A monitor with a cross on its screen: stop sharing (drawn for Hermes from MDI's monitor).
 pub const MONITOR_STOP: &str = "monitor-stop";
 pub const WAVEFORM: &str = "waveform";

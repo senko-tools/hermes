@@ -17,6 +17,7 @@ How to write it:
 - A voice overlay: a small window on top of your other apps that shows who is in the call and who is speaking, with mute, deafen and leave. Turn it on with the new button in the voice panel or in Settings, Voice; it opens with each call, works over games in borderless or windowed mode, and you drag it by the call's name
   - Clicks can go through it to the game under it (Settings, Voice), with a key of your choice to turn that on and off from any app (Keybinds)
 - Keybinds has a "From any app" group, where the global mute key can now be set too
+- Experimental: more windows (Settings, Window). While it is on, the call you are in can open in a window of its own (the new button in the call's header), to put it on another screen; "Bring it back here" or closing that window puts it back
 
 ## 1.5.0
 

@@ -54,6 +54,15 @@ impl Shell {
                 flag!(
                     self,
                     cx,
+                    "Experimental: more windows",
+                    "A call (the button on its page) and chats (their menu, or a middle click) can \
+                     open in windows of their own, to put them on another screen. Still being \
+                     tried out.",
+                    general.experimental_windows
+                ),
+                flag!(
+                    self,
+                    cx,
                     "Close to the tray",
                     if crate::desktop::window::can_hide() {
                         "Closing the window keeps Hermes running in the tray."

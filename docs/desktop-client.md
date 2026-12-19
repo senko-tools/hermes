@@ -305,6 +305,17 @@ Every extra window shows only its content, as the share pop-out does (`screen/po
   X11 (`desktop::window::set_click_through`); Wayland can do neither always-on-top nor click-through.
   `[keys] overlay_click_through_global` toggles it from any app (`ptt::GlobalKeys`, beside the global
   mute key).
+- **One window owns the transient UI** (`shell/surface.rs`): menus, dialogs, popups, the viewer and the
+  selection draw in the window last pressed or typed in (`Shell.surface`); a press in another window
+  closes what was open and moves them there. Presses are heard through `window.on_mouse_event` (a
+  root's own listener misses presses on what blocks the pointer). What a window measures while it
+  paints (popup triggers and bars, hover keys, laid text) is kept per `WindowId` (`PerWindow`), and
+  each window's frame starts with `begin_window_frame`; `end_window` forgets a closed one.
+- **Call window** (`voice/call_window.rs`, behind `[general] experimental_windows`): the voice page
+  of the call I am in. The main window's page for it says so instead (share pictures are drawn in
+  one window only, and the shares stay watched while it is open), and it closes when the call ends
+  or the setting goes off (`Shell::sync_call_window`). It frees the share pictures it drew from
+  its own GPU memory.
 
 ## Not done yet, on purpose
 1. **Split panes:** after everything else. Their keybinds stay valid config but do nothing.

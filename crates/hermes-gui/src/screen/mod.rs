@@ -606,8 +606,9 @@ impl Shell {
         let popped = self.popped_out.as_ref().map(|(key, _)| key.clone());
         let mut watched: Vec<Id> = match self.core.voice_channel() {
             Some((inst, channel))
-                if self.window_visible
-                    && self.page == crate::shell::Page::Voice(inst.clone(), channel) =>
+                if self.call_in_window(&(inst.clone(), channel))
+                    || (self.window_visible
+                        && self.page == crate::shell::Page::Voice(inst.clone(), channel)) =>
             {
                 sharers
                     .iter()

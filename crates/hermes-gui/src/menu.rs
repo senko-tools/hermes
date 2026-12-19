@@ -81,7 +81,10 @@ impl Shell {
     pub fn popup_trigger(&self) -> AnyElement {
         let triggers = self.popup_triggers.clone();
         gpui_kit::canvas(
-            move |bounds, _, _| triggers.borrow_mut().push(bounds),
+            move |bounds, window, _| {
+                let id = crate::shell::surface::window_id(window);
+                triggers.borrow_mut().entry(id).or_default().push(bounds);
+            },
             |_, (), _, _| {},
         )
         .absolute()
@@ -95,7 +98,10 @@ impl Shell {
     pub fn popup_bar(&self) -> AnyElement {
         let bars = self.popup_bars.clone();
         gpui_kit::canvas(
-            move |bounds, _, _| bars.borrow_mut().push(bounds),
+            move |bounds, window, _| {
+                let id = crate::shell::surface::window_id(window);
+                bars.borrow_mut().entry(id).or_default().push(bounds);
+            },
             |_, (), _, _| {},
         )
         .absolute()
@@ -112,6 +118,7 @@ impl Shell {
     ) -> Option<gpui_kit::Bounds<Pixels>> {
         self.popup_bars
             .borrow()
+            .get(&self.surface.get())?
             .iter()
             .copied()
             .find(|bar| bar.contains(&trigger.center()))
@@ -157,7 +164,12 @@ impl Shell {
 
     /// `at` and the most specific thing under it that a popup can hug.
     pub fn popup_from(&self, at: Point<Pixels>) -> crate::modal::PopupFrom {
-        crate::modal::PopupFrom::find(at, &self.popup_triggers.borrow())
+        let triggers = self.popup_triggers.borrow();
+        let here = triggers
+            .get(&self.surface.get())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        crate::modal::PopupFrom::find(at, here)
     }
 
     /// The empty space of the rail or of Friends' sidebar: adding instances, and each instance's

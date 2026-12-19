@@ -73,7 +73,9 @@ impl FilePlace {
 }
 
 /// What was painted in the last frame: where each part is, how its text is laid out, and the text.
-type Laid = Rc<RefCell<BTreeMap<Part, (Bounds<Pixels>, TextLayout, SharedString)>>>;
+/// Each part of the text drawn: where, its layout and its text.
+type Parts = BTreeMap<Part, (Bounds<Pixels>, TextLayout, SharedString)>;
+type Laid = Rc<RefCell<Parts>>;
 
 /// What a press selects, by how many clicks it took: like a browser, one click selects by
 /// letters, a double click by words, a triple click a message's whole text.
@@ -104,9 +106,42 @@ pub struct TextSelection {
     laid: Laid,
     /// Where the message list was drawn, for scrolling at its edges.
     pub(crate) list: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// What each window painted (`laid` is the owner window's, `shell::surface`).
+    laid_by_window: crate::shell::surface::PerWindow<Parts>,
+    /// The window that owns the selection; `None` until a window was drawn.
+    window: Rc<Cell<Option<gpui_kit::WindowId>>>,
 }
 
 impl TextSelection {
+    /// `id` owns menus and the selection now (`Shell::enter_surface`): its painted text is what
+    /// presses are matched against, and a press or drag in the old window is let go.
+    pub fn enter_window(&mut self, id: gpui_kit::WindowId) {
+        self.window.set(Some(id));
+        *self.laid.borrow_mut() = self
+            .laid_by_window
+            .borrow()
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        self.pressed = None;
+        self.dragging = false;
+    }
+
+    /// The start of window `id`'s frame: what it painted before is cleared.
+    pub fn begin_window_frame(&mut self, id: gpui_kit::WindowId) {
+        if self.window.get().is_none() {
+            self.window.set(Some(id));
+        }
+        if let Some(laid) = self.laid_by_window.borrow_mut().get_mut(&id) {
+            laid.clear();
+        }
+    }
+
+    /// Window `id` closed.
+    pub fn end_window(&mut self, id: gpui_kit::WindowId) {
+        self.laid_by_window.borrow_mut().remove(&id);
+    }
+
     /// Where `part` was painted last.
     #[cfg(test)]
     pub fn bounds_of(&self, part: Part) -> Option<Bounds<Pixels>> {
@@ -441,12 +476,23 @@ impl Shell {
         let styled = StyledText::new(text.clone()).with_highlights(highlights);
         let layout = styled.layout().clone();
         let laid = self.selection.laid.clone();
-        // While painting: only what is really on screen has a finished layout.
+        let by_window = self.selection.laid_by_window.clone();
+        let owner = self.selection.window.clone();
+        // While painting: only what is really on screen has a finished layout. Each window keeps
+        // its own; the owner's is the one presses are matched against.
         let record = canvas(
             |_, _, _| (),
-            move |bounds, (), _, _| {
-                laid.borrow_mut()
+            move |bounds, (), window, _| {
+                let id = crate::shell::surface::window_id(window);
+                by_window
+                    .borrow_mut()
+                    .entry(id)
+                    .or_default()
                     .insert(part, (bounds, layout.clone(), text.clone()));
+                if owner.get().is_none_or(|owner| owner == id) {
+                    laid.borrow_mut()
+                        .insert(part, (bounds, layout.clone(), text.clone()));
+                }
             },
         )
         .absolute()

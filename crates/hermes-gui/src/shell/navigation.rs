@@ -148,6 +148,9 @@ impl Shell {
             }
             Page::Friends => self.render_friends(cx).into_any_element(),
             Page::Chat(inst, channel) => self.render_chat(inst, channel, cx).into_any_element(),
+            Page::Voice(inst, channel) if self.call_in_window(&(inst.clone(), channel)) => {
+                self.render_call_elsewhere(cx)
+            }
             Page::Voice(inst, channel) => self.render_voice(inst, channel, cx).into_any_element(),
             Page::Results(key) => self.render_results(key, cx).into_any_element(),
         }

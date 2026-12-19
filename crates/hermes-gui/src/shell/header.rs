@@ -70,6 +70,24 @@ impl Shell {
         if let Some(button) = self.voice_header_button(cx) {
             controls.push(button);
         }
+        // Experimental: the call I am in, on its page, can go to a window of its own.
+        if self.config.general.experimental_windows
+            && let Page::Voice(inst, channel) = &self.page
+            && self.core.voice_channel() == Some((inst.clone(), *channel))
+            && !self.call_in_window(&(inst.clone(), *channel))
+        {
+            controls.push(
+                crate::ui::tip_button(
+                    self,
+                    "header-call-window",
+                    assets::OPEN_IN_NEW,
+                    "Open the call in its own window",
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_call_window(cx)))
+                .into_any_element(),
+            );
+        }
         if let Some((inst, channel)) = self.open_channel() {
             if self.core.channel_is_private(&inst, channel) {
                 let keys_inst = inst.clone();

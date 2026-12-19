@@ -6,11 +6,11 @@
 //! Like the share pop-out it is only its content: no title bar, dragged by the call's name.
 
 use gpui_kit::{
-    AnyWindowHandle, App, MouseButton, WeakEntity, WindowBackgroundAppearance, WindowKind,
-    WindowOptions,
+    App, MouseButton, WeakEntity, WindowBackgroundAppearance, WindowKind, WindowOptions,
 };
 
 use super::*;
+use crate::shell::surface::ExtraWindow;
 
 /// The overlay's width, and its height is its rows'.
 const WIDTH: f32 = 240.;
@@ -19,16 +19,6 @@ const ROW: f32 = 26.;
 const PAD: f32 = 8.;
 /// The most people it lists; the rest are counted on one more row.
 const MAX_ROWS: usize = 12;
-
-/// Whether the overlay window is open.
-#[derive(Default)]
-pub enum OverlayWindow {
-    #[default]
-    Closed,
-    /// Opens once the shell's update is over.
-    Opening,
-    Open(AnyWindowHandle),
-}
 
 /// What the overlay window holds: it draws the shell's call.
 pub struct Overlay {
@@ -45,7 +35,11 @@ impl Render for Overlay {
             window.remove_window();
             return div().into_any_element();
         };
-        let (content, rows, through) = shell.update(cx, |shell, cx| shell.render_overlay(cx));
+        let (content, rows, through) = shell.update(cx, |shell, cx| {
+            // Its hovers are kept as its own (`shell::surface`).
+            shell.begin_window_frame(window);
+            shell.render_overlay(cx)
+        });
         if self.click_through != Some(through) {
             crate::desktop::window::set_click_through(window, through);
             self.click_through = Some(through);
@@ -71,14 +65,14 @@ impl Shell {
         let wanted =
             self.config.voice.overlay && self.core.voice_channel().is_some() && !self.leaving_voice;
         match (&self.overlay, wanted) {
-            (OverlayWindow::Closed, true) => {
-                self.overlay = OverlayWindow::Opening;
+            (ExtraWindow::Closed, true) => {
+                self.overlay = ExtraWindow::Opening;
                 let shell = cx.entity().downgrade();
                 cx.defer(move |cx| open_overlay(shell, cx));
             }
-            (OverlayWindow::Open(handle), false) => {
+            (ExtraWindow::Open(handle), false) => {
                 let handle = *handle;
-                self.overlay = OverlayWindow::Closed;
+                self.overlay = ExtraWindow::Closed;
                 cx.defer(move |cx| {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
                 });
@@ -325,6 +319,7 @@ fn open_overlay(shell: WeakEntity<Shell>, cx: &mut App) {
     };
     let main = shell.clone();
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        let id = window.window_handle().window_id();
         cx.new(|cx| {
             crate::window_place::remember(config_dir, "overlay", window, cx);
             // Drawn again when the shell changes (someone speaks, joins or mutes), never on
@@ -338,10 +333,11 @@ fn open_overlay(shell: WeakEntity<Shell>, cx: &mut App) {
                 let released = released.clone();
                 cx.defer(move |cx| {
                     let _ = released.update(cx, |shell, cx| {
-                        if matches!(shell.overlay, OverlayWindow::Open(_)) {
-                            shell.overlay = OverlayWindow::Closed;
+                        if matches!(shell.overlay, ExtraWindow::Open(_)) {
+                            shell.overlay = ExtraWindow::Closed;
                             shell.set_config(|c| c.voice.overlay = false, cx);
                         }
+                        shell.end_window(id, cx);
                     });
                 });
             })
@@ -356,12 +352,12 @@ fn open_overlay(shell: WeakEntity<Shell>, cx: &mut App) {
     let _ = shell.update(cx, |shell, cx| {
         match opened {
             Ok((handle, _)) => {
-                shell.overlay = OverlayWindow::Open(handle);
+                shell.overlay = ExtraWindow::Open(handle);
                 // The call ended or the overlay was turned off while it opened.
                 shell.sync_overlay(cx);
             }
             Err(err) => {
-                shell.overlay = OverlayWindow::Closed;
+                shell.overlay = ExtraWindow::Closed;
                 shell.set_config(|c| c.voice.overlay = false, cx);
                 shell.error(format!("could not open the overlay: {err}"), cx);
             }
