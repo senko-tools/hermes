@@ -18,6 +18,7 @@ How to write it:
   - Clicks can go through it to the game under it (Settings, Voice), with a key of your choice to turn that on and off from any app (Keybinds)
 - Keybinds has a "From any app" group, where the global mute key can now be set too
 - Experimental: more windows (Settings, Window). While it is on, the call you are in can open in a window of its own (the new button in the call's header), to put it on another screen; "Bring it back here" or closing that window puts it back
+  - A chat can open in a window of its own too: "Open in new window" in a channel's or DM's menu, or a middle click on it. It keeps its draft and read state, and opens again with Hermes
 
 ## 1.5.0
 

@@ -13,6 +13,8 @@ impl Render for Shell {
             .free_unused(self.viewer.as_ref().map(|v| &v.image), window);
         self.sync_overlay(cx);
         self.sync_call_window(cx);
+        self.sync_chat_windows(cx);
+        self.reopen_chat_windows(window, cx);
         // This frame paints them again.
         self.begin_window_frame(window);
         self.focus_holder = window.focused(cx);
@@ -46,7 +48,12 @@ impl Render for Shell {
         self.advance_media(window);
         crate::images::advance_streams(window);
         self.code_blocks.advance();
-        if std::mem::take(&mut self.focus_composer) {
+        // A chat in its own window takes the focus there (`channel::popout_chat`).
+        if self
+            .active_chat()
+            .is_none_or(|key| !self.chat_in_window(&key))
+            && std::mem::take(&mut self.focus_composer)
+        {
             self.focus_open_composer(window, cx);
         }
         let rail = self.render_rail(cx).into_any_element();

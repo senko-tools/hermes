@@ -301,12 +301,15 @@ impl Shell {
     /// Marks the open channel read when its newest message is on screen and the window has the
     /// focus (section 15.2).
     pub fn mark_open_read(&self, _cx: &mut Context<Self>) {
-        if !self.focused {
-            return;
+        for key in self.shown_chats() {
+            if self.chat_watched(&key) {
+                self.mark_read_if_at_end(key);
+            }
         }
-        let Some((inst, channel)) = self.open_channel() else {
-            return;
-        };
+    }
+
+    /// Marks `key` read when its newest message is on screen.
+    fn mark_read_if_at_end(&self, (inst, channel): ChannelKey) {
         let Some(view) = self.chats.get(&(inst.clone(), channel)) else {
             return;
         };
@@ -334,7 +337,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let key = (inst.clone(), channel);
-        if self.open_channel().as_ref() != Some(&key) {
+        if self.open_channel().as_ref() != Some(&key) && !self.chat_in_window(&key) {
             self.select(inst.clone(), channel, window, cx);
         }
         self.chat_view(&key, window, cx);

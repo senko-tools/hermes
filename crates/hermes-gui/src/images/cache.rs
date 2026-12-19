@@ -94,9 +94,7 @@ impl Images {
     /// (dropped or replaced ones, and the full-size picture of a closed viewer; gpui keeps every
     /// drawn image until told).
     pub fn free_unused(&mut self, viewer: Option<&Img>, window: &mut Window) {
-        for image in self.retired.drain(..) {
-            let _ = window.drop_image(image);
-        }
+        let mut freed: Vec<Arc<RenderImage>> = std::mem::take(&mut self.retired);
         let shown = match viewer {
             Some(Img::Ready(picture)) => Some(picture),
             _ => None,
@@ -105,11 +103,37 @@ impl Images {
             let keep = shown.map(Picture::gpu_images).unwrap_or_default();
             for image in old.gpu_images() {
                 if !keep.iter().any(|k| Arc::ptr_eq(k, &image)) {
-                    let _ = window.drop_image(image);
+                    freed.push(image);
                 }
             }
         }
         self.viewer_drawn = shown.cloned();
+        for list in self.elsewhere.values_mut() {
+            list.extend(freed.iter().cloned());
+        }
+        for image in freed {
+            let _ = window.drop_image(image);
+        }
+    }
+
+    /// Another window draws pictures from now on: what the main window frees, it frees too.
+    pub fn add_window(&mut self, id: gpui_kit::WindowId) {
+        self.elsewhere.entry(id).or_default();
+    }
+
+    /// That window closed, and its GPU memory with it.
+    pub fn forget_window(&mut self, id: gpui_kit::WindowId) {
+        self.elsewhere.remove(&id);
+    }
+
+    /// In another window's frame: frees there what the main window freed.
+    pub fn free_unused_in(&mut self, window: &mut Window) {
+        let id = window.window_handle().window_id();
+        if let Some(list) = self.elsewhere.get_mut(&id) {
+            for image in list.drain(..) {
+                let _ = window.drop_image(image);
+            }
+        }
     }
 
     pub(super) fn retire(&mut self, picture: Img) {

@@ -73,6 +73,9 @@ pub struct Images {
     pub retired: Vec<Arc<RenderImage>>,
     /// The viewer's picture as last drawn, freed from the GPU once the viewer lets go of it.
     viewer_drawn: Option<Picture>,
+    /// What the other windows that draw pictures still hold of what the main window freed: each
+    /// window has its own GPU memory (`free_unused_in`).
+    elsewhere: HashMap<gpui_kit::WindowId, Vec<Arc<RenderImage>>>,
     drawn: Rc<RefCell<DrawnMedia>>,
     visible: HashMap<ImageKey, Attachment>,
     originals: VecDeque<(ImageKey, Arc<Vec<u8>>)>,

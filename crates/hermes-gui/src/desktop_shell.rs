@@ -223,6 +223,7 @@ impl Shell {
                 false
             }
             CloseAction::Quit => {
+                self.quitting = true;
                 self.core.flush_read_marks_blocking(QUIT_FLUSH);
                 true
             }
@@ -257,6 +258,7 @@ impl Shell {
                 }
             }
             TrayAction::Quit => {
+                self.quitting = true;
                 self.save_layout(cx);
                 self.core.flush_read_marks_blocking(QUIT_FLUSH);
                 cx.quit();
@@ -330,7 +332,7 @@ impl Shell {
         if !settings.enabled {
             return;
         }
-        if !self.focused && settings.flash_taskbar && desktop::flashes(&notification) {
+        if !self.any_window_focused() && settings.flash_taskbar && desktop::flashes(&notification) {
             native::flash(window);
         }
         let (toast, sound) = if notification.space_id.is_none() {
@@ -353,7 +355,7 @@ impl Shell {
             });
         }
         // Looking at Hermes already: the sound and the sidebar say enough.
-        if !toast || self.focused {
+        if !toast || self.any_window_focused() {
             return;
         }
         self.run(

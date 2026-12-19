@@ -80,11 +80,7 @@ impl Shell {
 
     /// Tells the core which channel shows, for notifications and read marks.
     pub fn update_visible_channels(&self) {
-        let visible = match &self.page {
-            Page::Chat(inst, channel) => vec![(inst.clone(), *channel)],
-            _ => Vec::new(),
-        };
-        self.core.set_visible_channels(visible);
+        self.core.set_visible_channels(self.shown_chats());
     }
 
     /// The channel whose chat is open.
@@ -147,6 +143,9 @@ impl Shell {
                 self.render_welcome(cx).into_any_element()
             }
             Page::Friends => self.render_friends(cx).into_any_element(),
+            Page::Chat(inst, channel) if self.chat_in_window(&(inst.clone(), channel)) => {
+                self.render_chat_elsewhere(&(inst, channel), cx)
+            }
             Page::Chat(inst, channel) => self.render_chat(inst, channel, cx).into_any_element(),
             Page::Voice(inst, channel) if self.call_in_window(&(inst.clone(), channel)) => {
                 self.render_call_elsewhere(cx)
@@ -163,7 +162,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<(FooterKind, AnyElement)> {
         match page {
-            Page::Chat(inst, channel) => self.render_chat_footer(inst.clone(), *channel, cx),
+            Page::Chat(inst, channel) if !self.chat_in_window(&(inst.clone(), *channel)) => {
+                self.render_chat_footer(inst.clone(), *channel, cx)
+            }
             _ => None,
         }
     }

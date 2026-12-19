@@ -92,7 +92,7 @@ impl Shell {
                     .store()
                     .instance(&inst)
                     .and_then(|s| s.user(user).map(|u| u.username.clone()));
-                let open = self.open_channel().filter(|(i, _)| *i == inst);
+                let open = self.active_chat().filter(|(i, _)| *i == inst);
                 match (username, open) {
                     (Some(name), Some(key)) => {
                         self.insert_text(&key, &format!("@{name} "), window, cx);

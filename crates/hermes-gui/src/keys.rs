@@ -14,6 +14,8 @@ use crate::tree::Row;
 
 impl Shell {
     pub fn on_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A key in a window makes it the one menus and keys act in (`shell::surface`).
+        self.enter_surface(window, cx);
         let keystroke = &event.keystroke;
         if self.capture_key(keystroke, cx) {
             cx.stop_propagation();
@@ -50,7 +52,7 @@ impl Shell {
         // Shift+F10 or the Menu key: the menu of the open channel, as a right-click would.
         let menu_key = key == "menu" || (key == "f10" && keystroke.modifiers.shift);
         if menu_key && self.menu.is_none() {
-            if let Some((inst, channel)) = self.open_channel() {
+            if let Some((inst, channel)) = self.active_chat() {
                 let bounds = window.viewport_size();
                 let at = gpui_kit::point(bounds.width / 3., bounds.height / 4.);
                 self.open_menu(Target::Channel(inst, channel), at, window, cx);
@@ -113,7 +115,7 @@ impl Shell {
         let Some(text) = event.keystroke.key_char.clone() else {
             return;
         };
-        let Some(key) = self.open_channel() else {
+        let Some(key) = self.active_chat() else {
             return;
         };
         let can_send = self
@@ -148,7 +150,7 @@ impl Shell {
         if matches!(self.page, Page::Voice(..)) && self.enlarged_share.take().is_some() {
             return true;
         }
-        if let Some(key) = self.open_channel()
+        if let Some(key) = self.active_chat()
             && let Some(view) = self.chats.get_mut(&key)
             && !view.selected.is_empty()
         {
@@ -189,7 +191,7 @@ impl Shell {
         {
             return false;
         }
-        let Some(channel) = self.open_channel() else {
+        let Some(channel) = self.active_chat() else {
             return false;
         };
         let Some(view) = self.chats.get_mut(&channel) else {
@@ -246,7 +248,7 @@ impl Shell {
             KeyAction::ZoomOut => self.set_ui_scale(self.config.font.ui_scale - 0.1, window, cx),
             KeyAction::ZoomReset => self.set_ui_scale(1.0, window, cx),
             KeyAction::MarkRead => {
-                if let Some((inst, channel)) = self.open_channel() {
+                if let Some((inst, channel)) = self.active_chat() {
                     self.run_action(
                         Target::Channel(inst, channel),
                         MenuAction::MarkRead,
@@ -255,7 +257,7 @@ impl Shell {
                     );
                 }
             }
-            KeyAction::Search => match self.open_channel() {
+            KeyAction::Search => match self.active_chat() {
                 Some((inst, channel)) => self.search_from(inst, channel, window, cx),
                 // From Home: every account when there are several (#100).
                 None if self.several_accounts() => self.open_results(Key::SearchAll, window, cx),
@@ -296,7 +298,7 @@ impl Shell {
         if channels.is_empty() {
             return;
         }
-        let current = self.open_channel();
+        let current = self.active_chat();
         let start =
             current.and_then(|(i, c)| channels.iter().position(|(ci, cc, _)| *ci == i && *cc == c));
         let unread_flags: Vec<bool> = channels.iter().map(|(_, _, u)| *u).collect();

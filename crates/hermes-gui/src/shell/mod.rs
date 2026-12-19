@@ -461,6 +461,12 @@ pub struct Shell {
     /// The call in a window of its own (`voice::call_window`), and which call.
     pub call_window: surface::ExtraWindow,
     pub call_window_key: Option<ChannelKey>,
+    /// Chats in windows of their own (`channel::popout_chat`).
+    pub chat_windows: HashMap<ChannelKey, crate::channel::ChatWindowState>,
+    /// The chat windows open at the last quit were opened again.
+    pub chat_windows_reopened: bool,
+    /// Hermes is quitting: windows closing now stay listed to open again next time.
+    pub quitting: bool,
     pub launched: std::time::Instant,
     /// Whether a frame was rendered yet (the startup log).
     first_frame: std::cell::Cell<bool>,

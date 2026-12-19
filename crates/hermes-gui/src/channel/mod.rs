@@ -37,6 +37,8 @@ mod chat_render;
 mod code_block;
 mod composer;
 mod composer_render;
+mod popout_chat;
+pub use popout_chat::ChatWindowState;
 mod files;
 mod list;
 mod markup_render;

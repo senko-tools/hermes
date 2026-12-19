@@ -316,6 +316,13 @@ Every extra window shows only its content, as the share pop-out does (`screen/po
   one window only, and the shares stay watched while it is open), and it closes when the call ends
   or the setting goes off (`Shell::sync_call_window`). It frees the share pictures it drew from
   its own GPU memory.
+- **Chat windows** (`channel/popout_chat.rs`, same setting): `Shell.chat_windows` lists them by
+  channel; the main window's page for one says so, so there is one `ChatView` and one draft. A
+  chat window that has the focus counts as watched (`chat_watched`: read marks, and with
+  `any_window_focused` no toasts or flashes; `shown_chats` are the core's visible channels). Keys
+  act on `active_chat()`, the chat of the window that owns the keys. Pictures the main window
+  frees are freed in each chat window too (`Images::free_unused_in`). `[general] chat_windows`
+  keeps them for the next start. Animated pictures only play in the main window for now.
 
 ## Not done yet, on purpose
 1. **Split panes:** after everything else. Their keybinds stay valid config but do nothing.

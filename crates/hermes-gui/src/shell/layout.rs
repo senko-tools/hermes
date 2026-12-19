@@ -49,6 +49,9 @@ impl Shell {
         if let Some(open) = self.open_channel() {
             self.remember_draft(&open, cx);
         }
+        for key in self.chat_windows.keys() {
+            self.remember_draft(key, cx);
+        }
         self.core.save_outbox();
         let mut table = toml::Table::new();
         match &self.page {

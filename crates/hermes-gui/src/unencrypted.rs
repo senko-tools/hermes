@@ -145,7 +145,7 @@ impl Shell {
     pub fn render_unencrypted_popup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use gpui_kit::{Animation, AnimationExt as _, ease_out_quint};
         let (inst, channel) = self.unencrypted_popup.as_ref()?;
-        if self.open_channel() != Some((inst.clone(), *channel)) {
+        if self.active_chat() != Some((inst.clone(), *channel)) {
             return None;
         }
         let amber = theme::warning();

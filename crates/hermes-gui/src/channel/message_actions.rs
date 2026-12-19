@@ -197,7 +197,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.open_channel().as_ref() != Some(key) {
+        if self.open_channel().as_ref() != Some(key) && !self.chat_in_window(key) {
             self.select(key.0.clone(), key.1, window, cx);
         }
     }

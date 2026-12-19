@@ -184,7 +184,11 @@ impl Shell {
     }
 
     pub fn focus_open_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.open_channel().and_then(|key| self.chats.get(&key)) {
+        if let Some(view) = self
+            .open_channel()
+            .filter(|key| !self.chat_in_window(key))
+            .and_then(|key| self.chats.get(&key))
+        {
             view.input.update(cx, |input, cx| input.focus(window, cx));
         }
     }
@@ -194,11 +198,12 @@ impl Shell {
     /// The store changed for a channel: brings its rows and list up to date.
     pub fn messages_changed(&mut self, inst: &str, channel: Id, cx: &mut Context<Self>) {
         let key = (inst.to_owned(), channel);
-        if self.open_channel().as_ref() == Some(&key) {
+        let shown = self.shown_chats().contains(&key);
+        if shown {
             self.follow_read_marker(&key);
         }
         self.sync_rows(&key);
-        if self.open_channel().as_ref() == Some(&key) {
+        if shown {
             self.mark_open_read(cx);
         }
     }
@@ -213,7 +218,7 @@ impl Shell {
                 .filter(|w| w.loaded && w.reached_end)
                 .and_then(|w| w.messages.last().map(|m| m.id))
         };
-        let focused = self.focused;
+        let focused = self.chat_watched(key);
         if let Some(view) = self.chats.get_mut(key) {
             let watching = focused && view.list.is_scrolled_to_end() != Some(false);
             view.read_marker =

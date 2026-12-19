@@ -396,10 +396,11 @@ impl Shell {
                             self.is_hovered(&format!("dm-{inst}-{id}-hover")),
                             format!("dm-account-{inst}-{id}"),
                         ))
-                        .children(self.badge(&format!("dm-{id}"), badge))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.select(inst.clone(), id, window, cx);
-                        }));
+                        .children(self.badge(&format!("dm-{id}"), badge));
+                let element = self.with_window_click(element, (inst.clone(), id), cx);
+                let element = element.on_click(cx.listener(move |this, _, window, cx| {
+                    this.select(inst.clone(), id, window, cx);
+                }));
                 self.with_menu(element, target, cx).into_any_element()
             }
         }
@@ -434,6 +435,7 @@ impl Shell {
             assets::POUND
         };
         let target = Target::Channel(inst.clone(), id);
+        let window_inst = inst.clone();
         let strong = selected || connected || badge.unread || badge.mentions > 0;
         // Rows that keep their text and icon under the pointer.
         let lit_still = selected || connected || in_block;
@@ -540,6 +542,11 @@ impl Shell {
                     }
                 }),
             );
+        let element = if kind.has_messages() {
+            self.with_window_click(element, (window_inst, id), cx)
+        } else {
+            element
+        };
         let element = self.with_drag(element, drag, name, cx);
         self.with_menu(element, target, cx).into_any_element()
     }

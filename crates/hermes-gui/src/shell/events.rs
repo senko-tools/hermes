@@ -250,7 +250,7 @@ impl Shell {
 
     pub(super) fn window_activation(&mut self, active: bool, cx: &mut Context<Self>) {
         self.focused = active;
-        self.core.set_app_focused(active);
+        self.core.set_app_focused(self.any_window_focused());
         if !active {
             self.ptt_focus_lost(cx);
         }

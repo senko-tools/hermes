@@ -419,6 +419,7 @@ impl Shell {
                 _ => false,
             },
             developer: self.config.general.developer_mode,
+            more_windows: self.config.general.experimental_windows,
             rail_ends: match target {
                 Target::Space(inst, space) => self.rail_ends(inst, *space),
                 _ => None,

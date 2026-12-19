@@ -237,6 +237,9 @@ impl Shell {
                 | Action::Unmute),
             ) => self.set_notifications(inst, id, a, cx),
 
+            (Target::Channel(inst, channel), Action::OpenInWindow) => {
+                self.open_chat_window((inst, channel), window, cx);
+            }
             (Target::Channel(inst, channel), Action::MarkRead) => {
                 let last = core
                     .store()
