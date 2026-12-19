@@ -404,6 +404,14 @@ impl Core {
         Ok(())
     }
 
+    /// Saves the whole `[voice]` section, then hands the engine its part. The engine's settings
+    /// carry only its own fields, so [`Self::set_audio_settings`] alone would drop keys such as the
+    /// overlay's.
+    pub fn set_voice_config(&self, voice: config::Voice) -> Result<()> {
+        self.update_config(|config| config.voice = voice)?;
+        self.set_audio_settings(self.audio_settings())
+    }
+
     /// Hands `[voice]` (forcing push-to-talk where voice activity is not allowed) to the engine.
     pub(crate) fn apply_audio_settings(&self) {
         let mut settings = self.audio_settings();
@@ -1421,6 +1429,23 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_whole_voice_section_is_saved() {
+        use crate::config::ClientConfig;
+        use crate::core::CoreOptions;
+        let (core, _events) = Core::new(ClientConfig::default(), CoreOptions::in_memory("t"));
+        let mut voice = core.config().voice;
+        voice.overlay = true;
+        voice.overlay_opacity = 0.4;
+        voice.overlay_click_through = true;
+        voice.sounds = false;
+        core.set_voice_config(voice).unwrap();
+        let saved = core.config().voice;
+        assert!(saved.overlay && saved.overlay_click_through);
+        assert!((saved.overlay_opacity - 0.4).abs() < 1e-9);
+        assert!(!saved.sounds, "the engine's own fields are saved too");
+    }
 
     #[tokio::test]
     async fn a_device_that_keeps_failing_is_one_event() {

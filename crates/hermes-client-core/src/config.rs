@@ -581,7 +581,7 @@ pub struct Voice {
     /// The voice overlay (a small window on top of other apps: who is in the call and who
     /// speaks) opens with each call.
     pub overlay: bool,
-    /// How opaque the overlay's panel is, 0.3 to 1.
+    /// How opaque the overlay's panel is, 0 to 1.
     pub overlay_opacity: f64,
     /// Clicks go through the overlay to the app under it.
     pub overlay_click_through: bool,
