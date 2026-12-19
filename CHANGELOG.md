@@ -11,7 +11,7 @@ How to write it:
 - Before a release, rename `## Unreleased` to `## <version>` (e.g. `## 1.4.2`). The release
   workflow stops if that section is missing.
 
-## Unreleased
+## 1.5.1
 
 ### New
 - A voice overlay: a small window on top of your other apps that shows who is in the call and who is speaking, with mute, deafen and leave. Turn it on with the new button in the voice panel or in Settings, Voice; it opens with each call, works over games in borderless or windowed mode, and you drag it by the call's name
@@ -19,6 +19,7 @@ How to write it:
 - Keybinds has a "From any app" group, where the global mute key can now be set too
 - Experimental: more windows (Settings, Window). While it is on, the call you are in can open in a window of its own (the new button in the call's header), to put it on another screen; "Bring it back here" or closing that window puts it back
   - A chat can open in a window of its own too: "Open in new window" in a channel's or DM's menu, or a middle click on it. It keeps its draft and read state, and opens again with Hermes
+  - Animated pictures and GIFs move only in the main window for now; in the other windows they show still
 
 ## 1.5.0
 
