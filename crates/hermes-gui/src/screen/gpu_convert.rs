@@ -1,5 +1,6 @@
-//! Scaling a desktop picture and converting it to NV12 on the GPU, in one pass of the Direct3D 11
-//! video processor (the fixed-function hardware video players use). It replaces reading the
+//! Scaling a desktop picture (an area average, [`super::gpu_average`]) and converting it to NV12
+//! on the GPU with the Direct3D 11 video processor (the fixed-function hardware video players
+//! use). It replaces reading the
 //! picture back, scaling it on the CPU ([`super::scale`]) and converting it to YUV on the CPU
 //! for the hardware encoder ([`super::mf_encode`]).
 //!
@@ -48,6 +49,9 @@ pub struct GpuConvert {
     input: Option<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
     pool: Vec<(Nv12, ID3D11VideoProcessorOutputView)>,
     next: usize,
+    /// Shrinks the picture first when it is converted smaller: the video processor averages
+    /// properly only at some ratios, and fine lines would turn into stripes at others.
+    average: Option<super::gpu_average::GpuAverage>,
 }
 
 fn failed(what: &str) -> impl Fn(windows::core::Error) -> String + '_ {
@@ -76,11 +80,17 @@ impl GpuConvert {
                 Numerator: fps,
                 Denominator: 1,
             };
+            // Shrunk by the average first, the video processor only converts the colours.
+            let average = if output == input {
+                None
+            } else {
+                Some(super::gpu_average::GpuAverage::new(device, input, output)?)
+            };
             let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
                 InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
                 InputFrameRate: rate,
-                InputWidth: input.0,
-                InputHeight: input.1,
+                InputWidth: output.0,
+                InputHeight: output.1,
                 OutputFrameRate: rate,
                 OutputWidth: output.0,
                 OutputHeight: output.1,
@@ -168,6 +178,7 @@ impl GpuConvert {
                 input: None,
                 pool,
                 next: 0,
+                average,
             })
         }
     }
@@ -183,6 +194,11 @@ impl GpuConvert {
     /// Queues the conversion of `input` (of the input size) into the next pooled NV12 picture.
     /// The GPU runs it in order with the encoder's work, so nothing waits here.
     pub fn convert(&mut self, input: &ID3D11Texture2D) -> Result<Nv12, String> {
+        let shrunk = match self.average.as_mut() {
+            Some(average) => Some(average.average(input)?.clone()),
+            None => None,
+        };
+        let input = shrunk.as_ref().unwrap_or(input);
         // SAFETY: COM calls on this converter's own objects. The stream's `pInputSurface` holds one
         // reference of its own (a clone of the view), released after the call by dropping its
         // `ManuallyDrop`.

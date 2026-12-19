@@ -15,7 +15,13 @@ mod cursor_gpu;
 #[cfg(windows)]
 mod dxgi;
 #[cfg(windows)]
+mod gpu_average;
+#[cfg(windows)]
 mod gpu_convert;
+#[cfg(windows)]
+mod gpu_shrink;
+#[cfg(all(test, windows))]
+mod gpu_tests;
 #[cfg(windows)]
 mod mf_decode;
 #[cfg(windows)]
@@ -457,8 +463,44 @@ fn chroma_span(pixels: &std::ops::Range<usize>, len: usize) -> std::ops::Range<u
     start..end
 }
 
-fn to_image(p: &codec::Picture, skip: u32) -> Option<Arc<RenderImage>> {
-    let (width, height, pixels) = to_bgra(p, skip);
+/// The size a `picture` shows at inside `shown` (fitted, keeping its shape), if that is
+/// clearly smaller than the picture; `None` when it shows at its size or larger, or the shown
+/// size is not known yet. Within a few percent of its size a bilinear sample is as good.
+fn fitted(picture: (u32, u32), shown: (u32, u32)) -> Option<(u32, u32)> {
+    if shown.0 == 0 || shown.1 == 0 || picture.0 == 0 || picture.1 == 0 {
+        return None;
+    }
+    let fit =
+        (f64::from(shown.0) / f64::from(picture.0)).min(f64::from(shown.1) / f64::from(picture.1));
+    if fit >= 0.97 {
+        return None;
+    }
+    let to = (
+        ((f64::from(picture.0) * fit).round() as u32).clamp(2, picture.0) & !1,
+        ((f64::from(picture.1) * fit).round() as u32).clamp(2, picture.1) & !1,
+    );
+    Some(to)
+}
+
+/// A picture as BGRA at the size it shows at in `shown`: shrunk by whole steps first (cheap),
+/// then the rest of the way by an area average. Drawing a picture between one and two times
+/// its shown size lets the GPU take one bilinear sample per screen pixel, which turns fine
+/// lines (a terminal's scanlines, thin text) into wide, clear stripes; averaging every pixel
+/// keeps them as faint as they are. Windows' GPU decoder does this itself (`bgra` pictures).
+fn to_shown_bgra(p: codec::Picture, shown: (u32, u32)) -> (u32, u32, Vec<u8>) {
+    if p.bgra {
+        return (p.width, p.height, p.planes);
+    }
+    let skip = skip_for((p.width, p.height), shown);
+    let (width, height, pixels) = to_bgra(&p, skip);
+    match fitted((p.width, p.height), shown).filter(|to| to.0 < width) {
+        Some(to) => (to.0, to.1, scale::down(&pixels, width, height, to.0, to.1)),
+        None => (width, height, pixels),
+    }
+}
+
+fn to_image(p: codec::Picture, shown: (u32, u32)) -> Option<Arc<RenderImage>> {
+    let (width, height, pixels) = to_shown_bgra(p, shown);
     let buffer = image::RgbaImage::from_raw(width, height, pixels)?;
     Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
 }
@@ -785,7 +827,17 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
             continue;
         };
         *last_frame = begin;
+        let shown = (
+            latest.show_width.load(Ordering::Relaxed),
+            latest.show_height.load(Ordering::Relaxed),
+        );
+        // Only a picture that will show is scaled and coloured (on the GPU where it can be).
+        decoder.set_shown(if frames.len() >= 2 { (0, 0) } else { shown });
         let decoded = decoder.decode(&frame.data);
+        let sent_size = (
+            u32::from(frame.header.width),
+            u32::from(frame.header.height),
+        );
         let took = micros(begin.elapsed());
         let s = stats.entry(frame.user).or_default();
         s.decode_us += took;
@@ -804,14 +856,13 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
             }
             Ok(Some(picture)) => {
                 s.pictures += 1;
-                window.size = (picture.width, picture.height);
+                window.size = if picture.bgra {
+                    sent_size
+                } else {
+                    (picture.width, picture.height)
+                };
                 let convert = std::time::Instant::now();
-                let shown = (
-                    latest.show_width.load(Ordering::Relaxed),
-                    latest.show_height.load(Ordering::Relaxed),
-                );
-                let skip = skip_for((picture.width, picture.height), shown);
-                if let Some(image) = to_image(&picture, skip) {
+                if let Some(image) = to_image(picture, shown) {
                     s.convert_us += micros(convert.elapsed());
                     if latest.put(key, image) {
                         window.shown += 1;
@@ -902,6 +953,7 @@ mod tests {
             width: w,
             height: h,
             nv12,
+            bgra: false,
             planes,
         }
     }
@@ -938,6 +990,7 @@ mod tests {
             width: w,
             height: h,
             nv12,
+            bgra: false,
             planes,
         }
     }
@@ -978,6 +1031,7 @@ mod tests {
             width: w,
             height: h,
             nv12: true,
+            bgra: false,
             planes,
         };
         let (_, _, out) = full_size_to_bgra(&picture);
@@ -1054,6 +1108,7 @@ mod tests {
                 width: w,
                 height: h,
                 nv12,
+                bgra: false,
                 planes,
             };
             let (out_w, out_h, out) = skipping_to_bgra(&picture, 2);

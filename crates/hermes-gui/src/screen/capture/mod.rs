@@ -45,8 +45,8 @@ pub struct Quality {
 pub use hermes_client_core::config::ShareResolution;
 /// The frame rates offered.
 pub const FRAME_RATES: [u32; 3] = [15, 30, 60];
-/// The upload limits offered, in Mbit/s (0: no limit).
-pub const UPLOAD_LIMITS: [u32; 4] = [4, 8, 16, 0];
+/// The upload limits offered, in Mbit/s (0: automatic, following the size and frame rate).
+pub const UPLOAD_LIMITS: [u32; 4] = [0, 4, 8, 16];
 
 impl Quality {
     /// `max_mbps` 0 is no limit.
@@ -279,9 +279,13 @@ struct Tuning {
     requests: AtomicU32,
 }
 
-/// A keyframe at least this often, so a watcher who lost one recovers on their own.
+/// A still screen sends its last picture again this often (as an ordinary frame, a few bytes),
+/// so watchers can tell a still share from a stopped one. Keyframes are never sent on a timer:
+/// each one is a big burst that looks coarse at the share's bitrate (a visible "pulse"), so
+/// they only go out when the share starts, when the server asks for one (someone started
+/// watching, lost frames or could not decode) and after a refused frame.
 #[cfg(any(windows, target_os = "linux"))]
-const KEYFRAME_EVERY: Duration = Duration::from_secs(5);
+const REPEAT_EVERY: Duration = Duration::from_secs(5);
 
 /// How often the share's numbers are taken (for the stats overlay); they are logged every
 /// [`LOG_EVERY`].

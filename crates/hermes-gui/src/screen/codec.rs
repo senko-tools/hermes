@@ -133,13 +133,16 @@ impl Encoder {
 
 /// A decoded picture, packed without padding: the full-size Y plane, then either the half-size
 /// U and V planes (I420, from OpenH264) or one half-size plane of interleaved U and V (NV12,
-/// from Windows' decoder). `super::to_bgra` turns it into colors.
+/// from Windows' decoder). `super::to_bgra` turns it into colors. Windows' GPU decoder can
+/// also hand over a picture already scaled to the size it shows at and in colours (`bgra`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
     pub width: u32,
     pub height: u32,
     /// NV12 rather than I420.
     pub nv12: bool,
+    /// Ready to show: BGRA rows, scaled to the size asked for with [`Decoder::set_shown`].
+    pub bgra: bool,
     pub planes: Vec<u8>,
 }
 
@@ -233,6 +236,17 @@ impl Decoder {
         }
     }
 
+    /// The size pictures show at (0 x 0: unknown). A decoder that can makes its pictures that
+    /// size itself, ready to show.
+    pub fn set_shown(&mut self, shown: (u32, u32)) {
+        #[cfg(windows)]
+        if let Inner::MediaFoundation(decoder) = &mut self.inner {
+            decoder.shown = shown;
+        }
+        #[cfg(not(windows))]
+        let _ = shown;
+    }
+
     /// Decodes one access unit. `Ok(None)` while the decoder waits for more data; an error
     /// means the picture is broken until the next keyframe.
     // The match has one arm where Media Foundation does not exist.
@@ -270,6 +284,7 @@ impl Decoder {
             width: width as u32,
             height: height as u32,
             nv12: false,
+            bgra: false,
             planes,
         }))
     }

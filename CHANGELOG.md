@@ -5,6 +5,13 @@ notes from the section with its version number, and the desktop app shows them b
 
 How to write it:
 - Add lines under `## Unreleased` as things are made. Say what people will notice, not how it was
+
+### Fixed (screen share picture)
+- No more "pulse" every few seconds: keyframes are no longer sent on a timer, and a keyframe for someone who starts watching no longer comes out blotchy and discoloured.
+- Fine lines (a terminal's scanlines, thin text) no longer turn into wide stripes when a share is scaled down, on the sharer's side or in a smaller tile or window. Watchers with a GPU decoder now also spend less processor time per picture.
+
+### Changed (screen share)
+- The upload limit defaults to Automatic: it follows the share's size and frame rate and slows down on a slow link. A limit you picked yourself stays.
   done, and leave out anything that was added and taken back before the release.
 - Use `### New`, `### Changed` and `### Fixed` headings, `-` lists, and indent by two spaces to
 - Screen shares on slow or busy connections keep their lag low: a frame is not encoded while earlier ones still wait on the link, the bitrate follows what the connection carries, a watcher who falls behind is skipped until they catch up instead of being sent seconds of backlog, and sharing runs below normal priority so games keep the processor

@@ -28,7 +28,7 @@ use pipewire as pw;
 use pw::spa;
 
 use super::{
-    Frame, KEYFRAME_EVERY, Quality, STATS_EVERY, Stats, linux::spawn_encoder, log_stats, micros,
+    Frame, Quality, REPEAT_EVERY, STATS_EVERY, Stats, linux::spawn_encoder, log_stats, micros,
     scale,
 };
 
@@ -359,7 +359,7 @@ fn stream(
                     Some(frame)
                 }
                 None if keyframe.load(Ordering::Relaxed)
-                    || state.last_sent.elapsed() >= KEYFRAME_EVERY =>
+                    || state.last_sent.elapsed() >= REPEAT_EVERY =>
                 {
                     state.last.clone()
                 }

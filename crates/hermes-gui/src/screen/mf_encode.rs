@@ -21,9 +21,9 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate,
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonQualityVsSpeed,
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
-    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode,
-    ICodecAPI, IMF2DBuffer, IMFActivate, IMFAttributes, IMFDXGIDeviceManager,
-    IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
+    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVEncVideoMaxQP,
+    CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer, IMFActivate, IMFAttributes,
+    IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
     MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, METransformHaveOutput, METransformNeedInput,
     MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE,
     MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
@@ -146,13 +146,15 @@ impl MfEncoder {
                 .map_or("?".to_owned(), |v| v.to_string())
         };
         format!(
-            "rate control {}, mean {} bit/s, max {} bit/s, buffer {} bits, quality {}, keyframe every {}",
+            "rate control {}, mean {} bit/s, max {} bit/s, buffer {} bits, quality {}, \
+             keyframe every {}, max QP {}",
             read(&CODECAPI_AVEncCommonRateControlMode),
             read(&CODECAPI_AVEncCommonMeanBitRate),
             read(&CODECAPI_AVEncCommonMaxBitRate),
             read(&CODECAPI_AVEncCommonBufferSize),
             read(&CODECAPI_AVEncCommonQualityVsSpeed),
             read(&CODECAPI_AVEncMPVGOPSize),
+            read(&CODECAPI_AVEncVideoMaxQP),
         )
     }
 
@@ -531,10 +533,20 @@ fn configure(
                 &CODECAPI_AVEncMPVDefaultBPictureCount,
                 VARIANT::from(0u32),
             );
+            // Keyframes only when the share asks for one (a watcher joined or lost frames): a
+            // timed one is a big burst that comes out coarser than the picture before it.
             set(
                 "keyframe interval",
                 &CODECAPI_AVEncMPVGOPSize,
-                VARIANT::from(fps.saturating_mul(60)),
+                VARIANT::from(fps.saturating_mul(3600)),
+            );
+            // No picture coarser than this, a keyframe included: on a still screen the frames
+            // after a keyframe change nothing, so a coarse one would stay until the screen does.
+            // The rate control makes up for a big keyframe over the next frames.
+            set(
+                "quality floor",
+                &CODECAPI_AVEncVideoMaxQP,
+                VARIANT::from(max_qp(width, height)),
             );
         }
 
@@ -662,6 +674,19 @@ fn media_type(
 /// may pick a fast setting that smears text while scrolling; this leans towards sharper pictures
 /// while leaving some headroom for the frame rate.
 const QUALITY_VS_SPEED: u32 = 80;
+
+/// The coarsest quantizer any picture may use (H.264 goes up to 51; around 30 text stays
+/// readable and colours true). Measured on a 1080p screen full of small text: without a floor a
+/// keyframe for a new watcher came out 14 dB worse than the frames before it and stayed so on a
+/// still screen; at 34 it is about 4 dB worse and a few hundred kB. Bigger pictures get a
+/// coarser floor, so the keyframe of a busy 4K screen stays under the 2 MiB a frame may have.
+fn max_qp(width: u32, height: u32) -> u32 {
+    match u64::from(width) * u64::from(height) {
+        0..=2_100_000 => 34,
+        2_100_001..=3_700_000 => 36,
+        _ => 39,
+    }
+}
 
 /// The rate control buffer: a quarter of a second, so a burst of motion (a whole new screen)
 /// cannot send much more than the bitrate at once, which would crowd the connection (lag in

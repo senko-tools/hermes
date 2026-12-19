@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use hermes_client_core::Core;
 
 use super::{
-    Frame, IDLE_POLL, KEYFRAME_EVERY, Quality, STATS_EVERY, ScreenInfo, Shareable, Stats,
+    Frame, IDLE_POLL, Quality, REPEAT_EVERY, STATS_EVERY, ScreenInfo, Shareable, Stats,
     THUMB_WIDTH, Tuning, WINDOW_PREFIX, encode_loop, log_stats, micros, scale, thumbnail_of,
 };
 use crate::screen::x11::{self, GrabError, Grabber};
@@ -215,7 +215,7 @@ fn run(
                 last = Some(frame.clone());
                 Some(frame)
             }
-            None if keyframe.load(Ordering::Relaxed) || last_sent.elapsed() >= KEYFRAME_EVERY => {
+            None if keyframe.load(Ordering::Relaxed) || last_sent.elapsed() >= REPEAT_EVERY => {
                 last.clone()
             }
             None => None,

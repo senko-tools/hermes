@@ -40,6 +40,7 @@ use windows::Win32::System::Com::{
 use windows::core::Interface;
 
 use super::codec::Picture;
+use super::gpu_shrink::GpuShrink;
 use hermes_client_core::proto::voice::MAX_VIDEO_DIMENSION;
 
 fn failed(what: &str) -> impl Fn(windows::core::Error) -> String + '_ {
@@ -60,6 +61,11 @@ pub struct MfDecoder {
     output_size: u32,
     /// The size of the picture to show (the decoder's pictures may have a few more rows).
     display: (u32, u32),
+    /// The size it shows at (0 x 0: unknown); smaller pictures are scaled on the GPU.
+    pub shown: (u32, u32),
+    shrink: Option<GpuShrink>,
+    /// Scaling on the GPU failed once: pictures go to the CPU whole from then on.
+    shrink_failed: bool,
 }
 
 impl MfDecoder {
@@ -145,6 +151,9 @@ impl MfDecoder {
                 provides_samples: info.dwFlags & provides != 0,
                 output_size: info.cbSize,
                 display,
+                shown: (0, 0),
+                shrink: None,
+                shrink_failed: false,
             })
         }
     }
@@ -248,6 +257,42 @@ impl MfDecoder {
                 .map_err(failed("decoded picture"))?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             texture.GetDesc(&mut desc);
+            if let Some(to) =
+                super::fitted(self.display, self.shown).filter(|_| !self.shrink_failed)
+            {
+                let fits = self
+                    .shrink
+                    .as_ref()
+                    .is_some_and(|s| s.fits(device, self.display, to));
+                if !fits {
+                    self.shrink = None;
+                    match GpuShrink::new(device, self.display, to) {
+                        Ok(shrink) => self.shrink = Some(shrink),
+                        Err(err) => {
+                            tracing::warn!("screen share: scaling on the GPU: {err}");
+                            self.shrink_failed = true;
+                        }
+                    }
+                }
+                if let Some(shrink) = self.shrink.as_mut() {
+                    match shrink.shrink(&texture, index) {
+                        Ok(planes) => {
+                            return Ok(Some(Picture {
+                                width: to.0,
+                                height: to.1,
+                                nv12: false,
+                                bgra: true,
+                                planes,
+                            }));
+                        }
+                        Err(err) => {
+                            tracing::warn!("screen share: scaling on the GPU: {err}");
+                            self.shrink = None;
+                            self.shrink_failed = true;
+                        }
+                    }
+                }
+            }
             let fits = self
                 .staging
                 .as_ref()
@@ -516,6 +561,7 @@ fn nv12_from(
         width,
         height,
         nv12: true,
+        bgra: false,
         planes,
     })
 }

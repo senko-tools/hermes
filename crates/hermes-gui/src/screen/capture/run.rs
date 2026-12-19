@@ -548,9 +548,9 @@ pub(super) fn run_hardware(
                 Some(nv12)
             }
             // An unchanged screen sends nothing, except the last picture again when a keyframe
-            // is due (someone started watching, the periodic one, or after a refused frame).
+            // is due (someone started watching, or after a refused frame) or now and then.
             None if keyframe.load(Ordering::Relaxed)
-                || last_sent.elapsed() >= KEYFRAME_EVERY
+                || last_sent.elapsed() >= REPEAT_EVERY
                 || (resync && last_keyframe.is_none_or(|t| t.elapsed() >= RESYNC_GAP)) =>
             {
                 last.clone()
@@ -566,9 +566,9 @@ pub(super) fn run_hardware(
             && let Some(encoder) = encoder.as_mut()
         {
             let requested = keyframe.load(Ordering::Relaxed);
-            let periodic = last_keyframe.is_none_or(|t| t.elapsed() >= KEYFRAME_EVERY);
+            let first = last_keyframe.is_none();
             let resync_due = resync && last_keyframe.is_none_or(|t| t.elapsed() >= RESYNC_GAP);
-            let key = requested || periodic || resync_due;
+            let key = requested || first || resync_due;
             if link_behind {
                 stats.held.fetch_add(1, Ordering::Relaxed);
             } else if resync && !key {
@@ -800,8 +800,8 @@ pub(super) fn run_software(
                 Some(frame)
             }
             // An unchanged screen sends nothing, except the last picture again when a keyframe
-            // is wanted (someone started watching, or it is time for the periodic one).
-            None if keyframe.load(Ordering::Relaxed) || last_sent.elapsed() >= KEYFRAME_EVERY => {
+            // is wanted (someone started watching) or now and then.
+            None if keyframe.load(Ordering::Relaxed) || last_sent.elapsed() >= REPEAT_EVERY => {
                 last.clone()
             }
             None => None,
@@ -869,9 +869,9 @@ pub(super) fn encode_loop(
     while let Ok(frame) = frames.recv() {
         let begin = Instant::now();
         let requested = keyframe.swap(false, Ordering::Relaxed);
-        let periodic = last_keyframe.is_none_or(|t| t.elapsed() >= KEYFRAME_EVERY);
+        let first = last_keyframe.is_none();
         let resync_due = resync && last_keyframe.is_none_or(|t| t.elapsed() >= RESYNC_GAP);
-        let key = requested || periodic || resync_due;
+        let key = requested || first || resync_due;
         if resync && !key {
             stats.dropped.fetch_add(1, Ordering::Relaxed);
             continue;

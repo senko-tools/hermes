@@ -560,9 +560,14 @@ pub struct Voice {
     /// What a share keeps when it cannot keep up: `smoothness` (the frame rate), `mixed` or
     /// `clarity` (sharp, full-size pictures).
     pub share_preference: SharePreference,
-    /// The most a share sends, in Mbit/s (0: no limit). Everyone watching downloads that much,
-    /// so a lower limit keeps room on both ends for games and calls.
+    /// The most a share sends, in Mbit/s (0: automatic, following the size and frame rate, and
+    /// lowered on a slow link). Everyone watching downloads that much, so a lower limit keeps
+    /// room on both ends for games and calls.
     pub share_max_mbps: u32,
+    /// The limit was looked at after the default became automatic (it was 8 Mbit/s, too little
+    /// for 1440p or 4K): a config without this mark that still has 8 moves to automatic once.
+    #[serde(default)]
+    pub share_limit_automatic: bool,
     /// A share sends what the computer plays too (not Hermes itself; Windows 10 2004+).
     pub share_sound: bool,
     /// Screen share tiles show their numbers (frame rate, delay, bitrate, encoder) on top.
@@ -601,7 +606,8 @@ impl Default for Voice {
             share_resolution: ShareResolution::P1080,
             share_fps: 60,
             share_preference: SharePreference::Smoothness,
-            share_max_mbps: 8,
+            share_max_mbps: 0,
+            share_limit_automatic: true,
             share_sound: true,
             share_stats: false,
         }
@@ -776,6 +782,13 @@ impl ClientConfig {
         let config: ClientConfig = toml::Value::Table(table.clone())
             .try_into()
             .map_err(|e: toml::de::Error| e.to_string())?;
+        let mut config = config;
+        if !config.voice.share_limit_automatic {
+            if config.voice.share_max_mbps == 8 {
+                config.voice.share_max_mbps = 0;
+            }
+            config.voice.share_limit_automatic = true;
+        }
         let mut warnings = Vec::new();
         let defaults = toml::Value::try_from(ClientConfig::default()).expect("defaults serialize");
         unknown_keys(&toml::Value::Table(table), &defaults, "", &mut warnings);
@@ -1554,5 +1567,33 @@ theme = \"dark\"",
                 .is_empty()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_old_default_share_limit_becomes_automatic_once() {
+        let old = "[voice]\nshare_max_mbps = 8\n";
+        let config = ClientConfig::parse(old).unwrap().config;
+        assert_eq!(config.voice.share_max_mbps, 0);
+        assert!(config.voice.share_limit_automatic);
+        // A limit picked by hand stays, also 8 picked after the change.
+        let chosen = "[voice]\nshare_max_mbps = 16\n";
+        assert_eq!(
+            ClientConfig::parse(chosen)
+                .unwrap()
+                .config
+                .voice
+                .share_max_mbps,
+            16
+        );
+        let again = "[voice]\nshare_max_mbps = 8\nshare_limit_automatic = true\n";
+        assert_eq!(
+            ClientConfig::parse(again)
+                .unwrap()
+                .config
+                .voice
+                .share_max_mbps,
+            8
+        );
+        assert_eq!(ClientConfig::default().voice.share_max_mbps, 0);
     }
 }

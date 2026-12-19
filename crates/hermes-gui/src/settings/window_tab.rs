@@ -246,8 +246,9 @@ impl Shell {
                 ),
                 setting_fit(
                     "Upload limit",
-                    "The most your share sends; everyone watching downloads as much. Lower \
-                     leaves room for games. From your next share.",
+                    "The most your share sends; everyone watching downloads as much. \
+                     Automatic follows the size and frame rate and slows down on a slow link; \
+                     a lower limit leaves room for games. From your next share.",
                     limit,
                 ),
             ],
@@ -260,10 +261,10 @@ impl Shell {
     }
 }
 
-/// An upload limit's segment: `8 Mbit/s`, or `No limit` for 0.
+/// An upload limit's segment: `8 Mbit/s`, or `Automatic` for 0.
 fn upload_limit_label(mbps: u32) -> String {
     if mbps == 0 {
-        "No limit".to_owned()
+        "Automatic".to_owned()
     } else {
         format!("{mbps} Mbit/s")
     }
