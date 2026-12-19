@@ -4,6 +4,8 @@
 //! resampling to the device rate. The output is stereo.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hermes_proto::voice::{AudioHeader, AudioKind, HEADER_LEN};
 
@@ -38,15 +40,70 @@ impl Remote {
         }
     }
 
-    /// Decodes the next frame; `false` when there is nothing to play.
-    fn render(&mut self) -> bool {
+    /// Decodes the next frame, counting it in `loss`; `false` when there is nothing to play.
+    fn render(&mut self, loss: &VoiceLoss) -> bool {
         match self.jitter.pop() {
             Pop::Packet(packet) => self.decoder.decode(&packet, &mut self.frame),
-            Pop::Lost { fec: Some(next) } => self.decoder.decode_fec(&next, &mut self.frame),
-            Pop::Lost { fec: None } => self.decoder.conceal(&mut self.frame),
+            Pop::Lost { fec: Some(next) } => {
+                loss.recovered.fetch_add(1, Ordering::Relaxed);
+                self.decoder.decode_fec(&next, &mut self.frame);
+            }
+            Pop::Lost { fec: None } => {
+                loss.concealed.fetch_add(1, Ordering::Relaxed);
+                self.decoder.conceal(&mut self.frame);
+            }
             Pop::Idle => return false,
         }
+        loss.frames.fetch_add(1, Ordering::Relaxed);
         true
+    }
+}
+
+/// Voice frames heard from others since the engine started, and how many of them did not
+/// arrive: rebuilt from the next packet's spare copy (Opus in-band FEC, nearly as good), or
+/// made up from the sound before (concealment, an audible gap when it goes on). Kept outside
+/// the playback, which is made anew when the output device changes.
+#[derive(Debug, Default)]
+pub struct VoiceLoss {
+    pub frames: AtomicU64,
+    pub recovered: AtomicU64,
+    pub concealed: AtomicU64,
+}
+
+impl VoiceLoss {
+    pub fn snapshot(&self) -> VoiceLossCount {
+        VoiceLossCount {
+            frames: self.frames.load(Ordering::Relaxed),
+            recovered: self.recovered.load(Ordering::Relaxed),
+            concealed: self.concealed.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// A reading of [`VoiceLoss`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VoiceLossCount {
+    pub frames: u64,
+    pub recovered: u64,
+    pub concealed: u64,
+}
+
+impl VoiceLossCount {
+    /// What came after `earlier`.
+    pub fn since(self, earlier: VoiceLossCount) -> VoiceLossCount {
+        VoiceLossCount {
+            frames: self.frames.saturating_sub(earlier.frames),
+            recovered: self.recovered.saturating_sub(earlier.recovered),
+            concealed: self.concealed.saturating_sub(earlier.concealed),
+        }
+    }
+
+    /// The share of frames that did not arrive, in percent (rebuilt ones included).
+    pub fn lost_percent(self) -> f32 {
+        if self.frames == 0 {
+            return 0.0;
+        }
+        (self.recovered + self.concealed) as f32 * 100.0 / self.frames as f32
     }
 }
 
@@ -104,6 +161,8 @@ pub struct Playback {
     out: Vec<f32>,
     mono: [f32; FRAME],
     played_frames: u64,
+    /// Counts voice frames and losses (shared with the engine).
+    pub loss: Arc<VoiceLoss>,
 }
 
 impl Playback {
@@ -122,6 +181,7 @@ impl Playback {
             out: Vec::with_capacity(STEREO_FRAME * 4),
             mono: [0.0; FRAME],
             played_frames: 0,
+            loss: Arc::default(),
         }
     }
 
@@ -263,7 +323,7 @@ impl Playback {
         self.mixer.clear();
         for remote in self.remotes.values_mut() {
             // Always pop, so buffers keep moving while muted or deafened.
-            if remote.render() {
+            if remote.render(&self.loss) {
                 self.played_frames += 1;
                 if !remote.muted && !self.deafened {
                     self.mixer.add_voice(&remote.frame, remote.volume);

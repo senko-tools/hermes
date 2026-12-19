@@ -107,6 +107,7 @@ mod volume_tests {
 }
 
 pub use engine::{AudioEvent, DeviceProblem, Engine, Io, VirtualIo};
+pub use playback::VoiceLossCount;
 pub use sounds::Sound;
 
 /// Everything runs at 48 kHz mono internally.

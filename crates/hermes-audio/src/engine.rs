@@ -17,7 +17,7 @@ use ringbuf::traits::{Consumer, Observer, Producer};
 
 use crate::capture::Capture;
 use crate::devices::{self, Input, Output};
-use crate::playback::Playback;
+use crate::playback::{Playback, VoiceLoss, VoiceLossCount};
 use crate::sounds::Sound;
 use crate::{AudioSettings, FRAME, SAMPLE_RATE};
 
@@ -176,6 +176,7 @@ enum Command {
 pub struct Engine {
     tx: Option<Sender<Command>>,
     thread: Option<JoinHandle<()>>,
+    loss: Arc<VoiceLoss>,
 }
 
 impl Engine {
@@ -185,14 +186,22 @@ impl Engine {
         events: impl Fn(AudioEvent) + Send + 'static,
     ) -> Engine {
         let (tx, rx) = mpsc::channel();
+        let loss = Arc::new(VoiceLoss::default());
+        let worker_loss = loss.clone();
         let thread = thread::Builder::new()
             .name("hermes-audio".into())
-            .spawn(move || Worker::new(io, settings, Box::new(events)).run(&rx))
+            .spawn(move || Worker::new(io, settings, Box::new(events), worker_loss).run(&rx))
             .expect("can spawn the audio thread");
         Engine {
             tx: Some(tx),
             thread: Some(thread),
+            loss,
         }
+    }
+
+    /// Voice frames heard from others since the engine started, and how many did not arrive.
+    pub fn voice_loss(&self) -> VoiceLossCount {
+        self.loss.snapshot()
     }
 
     fn send(&self, command: Command) {
@@ -337,10 +346,17 @@ struct Worker {
     last_level: Instant,
     output_idle_since: Option<Instant>,
     started: Instant,
+    /// Voice frames and losses, read by [`Engine::voice_loss`].
+    loss: Arc<VoiceLoss>,
 }
 
 impl Worker {
-    fn new(io: Io, settings: AudioSettings, events: Box<dyn Fn(AudioEvent) + Send>) -> Self {
+    fn new(
+        io: Io,
+        settings: AudioSettings,
+        events: Box<dyn Fn(AudioEvent) + Send>,
+        loss: Arc<VoiceLoss>,
+    ) -> Self {
         let bitrate = 64_000;
         let backend = match io {
             Io::Devices => Backend::Devices {
@@ -354,7 +370,11 @@ impl Worker {
             Io::Virtual(io) => Backend::Virtual {
                 io,
                 capture: Capture::new(SAMPLE_RATE, 1, &settings, bitrate),
-                playback: Playback::new(SAMPLE_RATE),
+                playback: {
+                    let mut playback = Playback::new(SAMPLE_RATE);
+                    playback.loss = loss.clone();
+                    playback
+                },
                 frame: [0.0; FRAME],
             },
         };
@@ -378,6 +398,7 @@ impl Worker {
             last_level: Instant::now(),
             output_idle_since: None,
             started: Instant::now(),
+            loss,
         };
         worker.configure();
         worker
@@ -759,6 +780,7 @@ impl Worker {
             match open_with_fallback::<Output>(settings.output_device.as_deref(), false, events) {
                 Ok(device) => {
                     let mut playback = Playback::new(device.stream.rate);
+                    playback.loss = self.loss.clone();
                     configure_playback(&mut playback, &settings, deaf);
                     for (&participant, &volume) in &self.volumes {
                         playback.set_volume(participant, volume);

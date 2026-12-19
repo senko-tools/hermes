@@ -55,8 +55,16 @@ const PING_INTERVAL: Duration = Duration::from_secs(2);
 pub enum VoiceStatus {
     Disconnected,
     Connecting,
-    Connected { ping_ms: u32, loss_pct: f32 },
-    Reconnecting { attempt: u32 },
+    /// `loss_pct`: the voice frames from others that did not arrive since joining (rebuilt
+    /// from the next packet or covered up), in percent. Not the connection's resent packets:
+    /// video is resent and nothing of it is lost.
+    Connected {
+        ping_ms: u32,
+        loss_pct: f32,
+    },
+    Reconnecting {
+        attempt: u32,
+    },
 }
 
 /// The voice connection's numbers right now, for the network graph.
@@ -185,6 +193,8 @@ struct Session {
     my_watchers: Option<u16>,
     status: VoiceStatus,
     connected_once: bool,
+    /// The engine's voice loss counts when this call connected.
+    loss_base: Option<hermes_audio::VoiceLossCount>,
     /// Who my current sender key went to, and the keys known then. Different from now: a new key.
     keyed_for: Option<(Vec<(u16, Id)>, u64)>,
     /// A key hand-out is running.
@@ -864,6 +874,7 @@ impl Core {
                 my_watchers: None,
                 status: VoiceStatus::Connecting,
                 connected_once: false,
+                loss_base: None,
                 keyed_for: None,
                 rekeying: false,
                 key_epoch: 0,
@@ -1094,9 +1105,11 @@ impl Core {
                         ServerControl::Kicked { reason } => break End::Kicked(reason),
                         ServerControl::Pong { t } => {
                             let ping_ms = u32::try_from((now_ms() as u64).saturating_sub(t)).unwrap_or(u32::MAX);
-                            let stats = conn.stats();
-                            let sent = stats.path.sent_packets.max(1);
-                            let loss_pct = stats.path.lost_packets as f32 * 100.0 / sent as f32;
+                            let now = self.voice().engine.voice_loss();
+                            let loss_pct = self
+                                .with_session(generation, |s| s.loss_base)
+                                .flatten()
+                                .map_or(0.0, |base| now.since(base).lost_percent());
                             if self.with_session(generation, |s| s.connected_once) == Some(true) {
                                 let _ = self.set_status(generation, VoiceStatus::Connected { ping_ms, loss_pct });
                             }
@@ -1200,6 +1213,8 @@ impl Core {
                 .collect();
             self.set_listeners(!s.participants.is_empty());
             s.connected_once = true;
+            s.loss_base
+                .get_or_insert_with(|| self.voice().engine.voice_loss());
             // A new room or connection: new participant IDs and new keys.
             s.keyed_for = None;
             s.rekeying = false;
