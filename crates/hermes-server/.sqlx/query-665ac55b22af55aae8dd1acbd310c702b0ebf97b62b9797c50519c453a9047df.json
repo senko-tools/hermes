@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE key_backups SET password_lock = ?, recovery_lock = ?, relock = ?\n             WHERE user_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "665ac55b22af55aae8dd1acbd310c702b0ebf97b62b9797c50519c453a9047df"
+}

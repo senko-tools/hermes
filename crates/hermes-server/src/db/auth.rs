@@ -1,6 +1,7 @@
 //! Users and sessions (PLAN.md sections 7.3 and 13).
 
 use hermes_proto::api::DeviceDetails;
+use hermes_proto::api::PasswordKdf;
 use hermes_proto::id::Id;
 use sqlx::{SqliteConnection, SqliteExecutor, SqlitePool};
 
@@ -209,12 +210,38 @@ pub async fn set_password_hash(
     conn: &mut SqliteConnection,
     user_id: Id,
     hash: &str,
+    kdf: Option<&PasswordKdf>,
 ) -> Result<(), sqlx::Error> {
     let id = user_id.to_i64();
-    sqlx::query!("UPDATE users SET password_hash = ? WHERE id = ?", hash, id)
-        .execute(conn)
-        .await?;
+    let kdf = kdf.and_then(|kdf| serde_json::to_string(kdf).ok());
+    sqlx::query!(
+        "UPDATE users SET password_hash = ?, password_kdf = ? WHERE id = ?",
+        hash,
+        kdf,
+        id
+    )
+    .execute(conn)
+    .await?;
     Ok(())
+}
+
+/// How the password of the account with this handle is turned into what is sent. The outer
+/// `None`: no such account; the inner one: the password itself is sent.
+pub async fn password_kdf(
+    pool: &SqlitePool,
+    handle: &str,
+) -> Result<Option<Option<PasswordKdf>>, sqlx::Error> {
+    let row = sqlx::query_scalar!("SELECT password_kdf FROM users WHERE username = ?", handle)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|kdf| kdf.and_then(|kdf| serde_json::from_str(&kdf).ok())))
+}
+
+/// What the made-up settings of names nobody has are made with.
+pub async fn prelogin_secret(pool: &SqlitePool) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar!("SELECT value FROM instance_settings WHERE key = 'prelogin_secret'")
+        .fetch_one(pool)
+        .await
 }
 
 pub struct NewSession<'a> {

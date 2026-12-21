@@ -16,6 +16,7 @@ use sqlx::Row as _;
 use crate::db;
 use crate::gateway::bus::Audience;
 use crate::state::{AppState, deactivated, load_from_db};
+use crate::time::now_ms;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -214,6 +215,11 @@ pub async fn purge(
     delete_messages: bool,
 ) -> Result<(), sqlx::Error> {
     let spaces = member_spaces(state, user_id);
+    {
+        let mut conn = state.db.write.acquire().await?;
+        db::devices::revoke_account_device(&mut conn, user_id, "", now_ms()).await?;
+    }
+    crate::api::devices::devices_changed(state, user_id).await?;
     let sessions = sign_out_everywhere(state, user_id).await?;
 
     let id = user_id.to_i64();
@@ -225,12 +231,13 @@ pub async fn purge(
         "DELETE FROM relationships WHERE user_low = ?1 OR user_high = ?1",
         "DELETE FROM user_blocks WHERE user_id = ?1 OR blocked_id = ?1",
         "DELETE FROM notification_settings WHERE user_id = ?",
+        "DELETE FROM key_backups WHERE user_id = ?",
     ] {
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
     }
     sqlx::query(
         "UPDATE users SET username = ?, display_name = NULL, status_text = NULL, avatar_id = NULL,
-           banner_id = NULL, password_hash = '!', disabled = 1, totp_secret = NULL,
+           banner_id = NULL, password_hash = '!', password_kdf = NULL, disabled = 1, totp_secret = NULL,
            totp_pending = NULL, last_online_at = NULL, deletion_requested_at = NULL,
            delete_messages_on_purge = 0
          WHERE id = ?",

@@ -81,6 +81,21 @@ pub fn password(raw: &str, min_chars: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// A password as sent: with `kdf`, a secret of 32 bytes made from one, whose length says nothing
+/// about the password (the client checks that).
+pub fn password_or_secret(
+    raw: &str,
+    kdf: Option<&hermes_proto::api::PasswordKdf>,
+    min_chars: u32,
+) -> Result<(), String> {
+    match kdf {
+        None => password(raw, min_chars),
+        Some(kdf) if !kdf.is_acceptable() => Err("was made with weak settings".into()),
+        Some(_) if raw.len() != 44 => Err("is not a sign-in secret".into()),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Bidirectional overrides, embeddings and isolates: in a name or filename they reorder what
 /// follows, so `invoice<U+202E>fdp.exe` reads as `invoiceexe.pdf` and a display name can look
 /// like someone else's. (Zero-width joiners stay allowed: emoji need them.)

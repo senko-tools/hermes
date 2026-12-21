@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE devices SET revoked_at = ?\n         WHERE user_id = ? AND account = 1 AND revoked_at IS NULL AND device_id <> ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ad6e79fbd49a4917b99fc62086b9e07187aa02c6d2dcf075f2f41e30fed60c05"
+}

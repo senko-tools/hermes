@@ -226,11 +226,29 @@ async fn execute(db: &Db, command: UserCommand) -> Result<(), String> {
         UserCommand::ResetPassword { username } => {
             let (id, name, ..) = find(db, &username).await?;
             let password = random_password();
-            let hash = crate::auth::hash_password(password.clone())
+            // An account whose password stays on its devices keeps it that way.
+            let moved = matches!(
+                db::auth::password_kdf(&db.read, &name)
+                    .await
+                    .map_err(dberr)?,
+                Some(Some(_))
+            );
+            let (sent, kdf) = if moved {
+                let kdf = crate::auth::derived::new_kdf();
+                let secret = crate::auth::derived::sign_in_secret(&password, &kdf)
+                    .map_err(|e| format!("Could not make the sign-in secret: {e}"))?;
+                (secret, Some(kdf))
+            } else {
+                (password.clone(), None)
+            };
+            let hash = crate::auth::hash_password(sent)
                 .await
                 .map_err(|e| format!("Could not hash the password: {}", e.0.message))?;
             let mut tx = db.write.begin().await.map_err(dberr)?;
-            db::auth::set_password_hash(&mut tx, id, &hash)
+            db::auth::set_password_hash(&mut tx, id, &hash, kdf.as_ref())
+                .await
+                .map_err(dberr)?;
+            db::key_backups::drop_password_lock(&mut tx, id)
                 .await
                 .map_err(dberr)?;
             let revoked = db::auth::delete_other_sessions(&mut tx, id, Id(0))

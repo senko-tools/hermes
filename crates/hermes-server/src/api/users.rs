@@ -59,8 +59,9 @@ pub async fn change_password(
     let mut fields = Fields::new();
     fields.check(
         "new_password",
-        validate::password(
+        validate::password_or_secret(
             &req.new_password,
+            req.kdf.as_ref(),
             state.config.registration.min_password_length,
         ),
     );
@@ -68,6 +69,9 @@ pub async fn change_password(
         fields.add("current_password", "is too long");
     }
     fields.finish()?;
+    if let Some(backup) = &req.backup {
+        super::key_recovery::check_backup(backup)?;
+    }
 
     let hash = db::auth::password_hash(&state.db.read, auth.user_id).await?;
     if !auth::verify_password(req.current_password, hash).await? {
@@ -78,8 +82,19 @@ pub async fn change_password(
     }
     let new_hash = auth::hash_password(req.new_password).await?;
     let mut tx = state.db.write.begin().await?;
-    db::auth::set_password_hash(&mut tx, auth.user_id, &new_hash).await?;
-    let revoked = db::auth::delete_other_sessions(&mut tx, auth.user_id, auth.session_id).await?;
+    db::auth::set_password_hash(&mut tx, auth.user_id, &new_hash, req.kdf.as_ref()).await?;
+    match &req.backup {
+        Some(backup) => {
+            super::key_recovery::store_backup(&mut tx, auth.user_id, backup).await?;
+        }
+        // The old password's lock opens with the old password: it must not stay.
+        None => db::key_backups::drop_password_lock(&mut tx, auth.user_id).await?,
+    }
+    let revoked = if req.keep_sessions {
+        Vec::new()
+    } else {
+        db::auth::delete_other_sessions(&mut tx, auth.user_id, auth.session_id).await?
+    };
     tx.commit().await?;
     state.revoke_sessions(&revoked);
     super::devices::revoke_sessions(&state, &revoked).await?;

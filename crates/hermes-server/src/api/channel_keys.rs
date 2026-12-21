@@ -217,7 +217,9 @@ pub async fn deliver(
         space
     };
     let policy = db::channel_keys::policy(&state.db.read, channel, space).await?;
-    if policy.handover == KeyHandover::Approved {
+    if policy.handover == KeyHandover::Approved
+        && !for_own_account(&state, auth.user_id, &req.keys).await?
+    {
         let cache = state.cache();
         perms::require_space(&cache, space, auth.user_id, Permissions::MANAGE_SPACE)?;
     }
@@ -232,6 +234,25 @@ pub async fn deliver(
     tx.commit().await?;
     publish_delivered(&state, channel, &req.keys);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether these keys only go to the caller's own account key pair: approving someone's device
+/// lets that in too, and a device without the key has nothing to hand over anyway.
+async fn for_own_account(
+    state: &AppState,
+    user: Id,
+    keys: &[SealedChannelKey],
+) -> Result<bool, sqlx::Error> {
+    let Some(first) = keys.first() else {
+        return Ok(false);
+    };
+    if keys
+        .iter()
+        .any(|k| k.user_id != user || k.device != first.device)
+    {
+        return Ok(false);
+    }
+    db::devices::is_account_device(&state.db.read, user, &first.device).await
 }
 
 /// That `device` is one of the caller's, and in use.

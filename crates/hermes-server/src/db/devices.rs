@@ -59,12 +59,12 @@ pub async fn of_users(
     Ok(out)
 }
 
-/// How many devices of `user_id` are in use, not counting `except`.
+/// How many devices of `user_id` are in use, not counting `except` or the account's own key pair.
 pub async fn count_live(pool: &SqlitePool, user_id: Id, except: &str) -> Result<i64, sqlx::Error> {
     let id = user_id.to_i64();
     sqlx::query_scalar!(
         r#"SELECT COUNT(*) AS "n!: i64" FROM devices
-           WHERE user_id = ? AND revoked_at IS NULL AND device_id <> ?"#,
+           WHERE user_id = ? AND revoked_at IS NULL AND account = 0 AND device_id <> ?"#,
         id,
         except
     )
@@ -81,12 +81,14 @@ pub async fn register(
     req: &RegisterDeviceRequest,
     now: i64,
 ) -> Result<bool, sqlx::Error> {
-    let (user, session) = (user_id.to_i64(), session_id.to_i64());
+    let user = user_id.to_i64();
+    let session = (!req.account).then(|| session_id.to_i64());
     let done = sqlx::query!(
-        "INSERT INTO devices (user_id, device_id, sign_key, dh_key, signature, session_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO devices
+           (user_id, device_id, sign_key, dh_key, signature, session_id, created_at, account)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id, device_id) DO UPDATE
-         SET session_id = excluded.session_id, revoked_at = NULL
+         SET session_id = excluded.session_id, account = excluded.account, revoked_at = NULL
          WHERE sign_key = excluded.sign_key AND dh_key = excluded.dh_key",
         user,
         req.device_id,
@@ -94,11 +96,50 @@ pub async fn register(
         req.dh_key,
         req.signature,
         session,
-        now
+        now,
+        req.account
     )
     .execute(conn)
     .await?;
     Ok(done.rows_affected() > 0)
+}
+
+/// Revokes the account's own key pair unless it is `except`; whether there was one.
+pub async fn revoke_account_device(
+    conn: &mut SqliteConnection,
+    user_id: Id,
+    except: &str,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    let id = user_id.to_i64();
+    let done = sqlx::query!(
+        "UPDATE devices SET revoked_at = ?
+         WHERE user_id = ? AND account = 1 AND revoked_at IS NULL AND device_id <> ?",
+        now,
+        id,
+        except
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Whether `device_id` is the account's own key pair, in use.
+pub async fn is_account_device(
+    pool: &SqlitePool,
+    user_id: Id,
+    device_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let id = user_id.to_i64();
+    let found = sqlx::query_scalar!(
+        "SELECT account FROM devices
+         WHERE user_id = ? AND device_id = ? AND account = 1 AND revoked_at IS NULL",
+        id,
+        device_id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
 }
 
 /// Whether this exact device is live under this session already.
@@ -108,16 +149,18 @@ pub async fn is_live(
     req: &RegisterDeviceRequest,
     session_id: Id,
 ) -> Result<bool, sqlx::Error> {
-    let (user, session) = (user_id.to_i64(), session_id.to_i64());
+    let user = user_id.to_i64();
+    let session = (!req.account).then(|| session_id.to_i64());
     let found = sqlx::query_scalar!(
-        "SELECT session_id FROM devices
+        "SELECT user_id FROM devices
          WHERE user_id = ? AND device_id = ? AND sign_key = ? AND dh_key = ?
-               AND session_id = ? AND revoked_at IS NULL",
+               AND session_id IS ? AND account = ? AND revoked_at IS NULL",
         user,
         req.device_id,
         req.sign_key,
         req.dh_key,
-        session
+        session,
+        req.account
     )
     .fetch_optional(pool)
     .await?;

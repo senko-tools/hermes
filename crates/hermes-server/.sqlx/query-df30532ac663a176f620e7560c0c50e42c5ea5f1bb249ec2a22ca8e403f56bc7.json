@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT version, data, updated_at, password_lock, recovery_lock,\n                  relock AS \"relock: bool\"\n           FROM key_backups WHERE user_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "version",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "data",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "data"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "password_lock",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "password_lock"
+          }
+        }
+      },
+      {
+        "name": "recovery_lock",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "recovery_lock"
+          }
+        }
+      },
+      {
+        "name": "relock: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "key_backups",
+            "name": "relock"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "df30532ac663a176f620e7560c0c50e42c5ea5f1bb249ec2a22ca8e403f56bc7"
+}

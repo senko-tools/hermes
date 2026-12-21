@@ -9,11 +9,12 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use hermes_proto::ErrorCode;
 use hermes_proto::e2ee::{
-    KEY_LINK_TTL_MS, KeyBackup, KeyLink, KeyLinkStep, MAX_KEY_BACKUP_CHARS, MAX_KEY_LINK_CHARS,
-    PutKeyBackup, StartKeyLink,
+    KEY_LINK_TTL_MS, KeyBackup, KeyLink, KeyLinkStep, KeyLocks, MAX_KEY_BACKUP_CHARS,
+    MAX_KEY_LINK_CHARS, MAX_KEY_LOCK_CHARS, PutKeyBackup, StartKeyLink,
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
+use sqlx::SqliteConnection;
 
 use super::{ApiResult, Error, Json, Path};
 use crate::auth::Auth;
@@ -53,6 +54,47 @@ fn base64ish(value: &str, max: usize) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_'))
 }
 
+pub(super) fn valid_lock(lock: &str) -> bool {
+    base64ish(lock, MAX_KEY_LOCK_CHARS)
+}
+
+/// Whether a backup may be stored: sealed keys, and at least one lock if it says any.
+pub(super) fn check_backup(req: &PutKeyBackup) -> ApiResult<()> {
+    let locks_ok = req.locks.as_ref().is_none_or(|locks| {
+        let mut all = locks.password.iter().chain(&locks.recovery).peekable();
+        (locks.relock || all.peek().is_some()) && all.all(|lock| valid_lock(lock))
+    });
+    if base64ish(&req.data, MAX_KEY_BACKUP_CHARS) && locks_ok {
+        Ok(())
+    } else {
+        Err(Error::bad_request("Malformed or too large key backup"))
+    }
+}
+
+/// Stores a backup checked before, if it was made from the one kept now; its version.
+pub(super) async fn store_backup(
+    conn: &mut SqliteConnection,
+    user: Id,
+    req: &PutKeyBackup,
+) -> ApiResult<KeyBackup> {
+    let now = now_ms();
+    let base = req.base_version.unwrap_or(0);
+    db::key_backups::put(conn, user, &req.data, base, req.locks.as_ref(), now)
+        .await?
+        .map(|version| KeyBackup {
+            version,
+            data: String::new(),
+            updated_at: now,
+            locks: None::<KeyLocks>,
+        })
+        .ok_or_else(|| {
+            Error::new(
+                ErrorCode::Conflict,
+                "Another device changed your key backup first",
+            )
+        })
+}
+
 fn device_id(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -78,34 +120,25 @@ pub async fn put_backup(
     Json(req): Json<PutKeyBackup>,
 ) -> ApiResult<Json<KeyBackup>> {
     state.throttle(auth.user_id, Action::KeyBackup)?;
-    if !base64ish(&req.data, MAX_KEY_BACKUP_CHARS) {
-        return Err(Error::bad_request("Malformed or too large key backup"));
-    }
-    let now = now_ms();
+    check_backup(&req)?;
     let mut tx = state.db.write.begin().await?;
-    let base = req.base_version.unwrap_or(0);
-    let Some(version) = db::key_backups::put(&mut tx, auth.user_id, &req.data, base, now).await?
-    else {
-        return Err(Error::new(
-            ErrorCode::Conflict,
-            "Another device changed your key backup first",
-        ));
-    };
+    let stored = store_backup(&mut tx, auth.user_id, &req).await?;
     tx.commit().await?;
-    Ok(Json(KeyBackup {
-        version,
-        data: String::new(),
-        updated_at: now,
-    }))
+    Ok(Json(stored))
 }
 
-/// `DELETE /users/@me/key-backup`.
+/// `DELETE /users/@me/key-backup`. The account's own key pair goes with it: its secret was there.
 pub async fn delete_backup(
     State(state): State<Arc<AppState>>,
     auth: Auth,
 ) -> ApiResult<StatusCode> {
     let mut conn = state.db.write.acquire().await?;
     db::key_backups::delete(&mut conn, auth.user_id).await?;
+    let revoked = db::devices::revoke_account_device(&mut conn, auth.user_id, "", now_ms()).await?;
+    drop(conn);
+    if revoked {
+        super::devices::devices_changed(&state, auth.user_id).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

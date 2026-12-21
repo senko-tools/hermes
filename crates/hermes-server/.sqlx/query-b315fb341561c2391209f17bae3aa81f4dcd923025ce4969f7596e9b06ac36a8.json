@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE key_backups SET password_lock = NULL, relock = 1, version = version + 1\n         WHERE user_id = ? AND password_lock IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "b315fb341561c2391209f17bae3aa81f4dcd923025ce4969f7596e9b06ac36a8"
+}

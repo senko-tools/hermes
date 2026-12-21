@@ -567,6 +567,32 @@ fn user_commands_change_accounts() {
         .unwrap();
     assert_eq!(password.len(), 16, "{line}");
 
+    // An account whose password stays on its devices is given one that stays there too: what the
+    // server keeps is made from the password with new settings, and the old lock is gone.
+    sql(r#"UPDATE users SET password_kdf =
+             '{"salt":"AAAAAAAAAAAAAAAAAAAAAA==","memory_kib":65536,"passes":4,"lanes":1}'
+           WHERE id = 42 RETURNING id, 0"#);
+    sql(
+        "INSERT INTO key_backups (user_id, version, data, updated_at, password_lock)
+         VALUES (42, 1, 'ZGF0YQ==', 0, 'bG9jaw==') RETURNING user_id, 0",
+    );
+    let output = server(dir.path())
+        .args(["user", "reset-password", "alice"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        sql("SELECT password_lock IS NULL, relock FROM key_backups"),
+        [(1, 1)]
+    );
+    assert_eq!(
+        sql(
+            "SELECT json_extract(password_kdf, '$.passes'), length(password_kdf) > 20 FROM users
+             WHERE id = 42"
+        ),
+        [(3, 1)]
+    );
+
     let output = server(dir.path())
         .args(["user", "disable", "nobody"])
         .output()

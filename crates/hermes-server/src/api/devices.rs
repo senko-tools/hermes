@@ -35,7 +35,7 @@ fn valid_device_id(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Publishes or brings back the device of the current session.
+/// Publishes or brings back the device of the current session, or the account's own key pair.
 pub async fn register(
     State(state): State<Arc<AppState>>,
     auth: Auth,
@@ -52,17 +52,21 @@ pub async fn register(
     if db::devices::is_live(&state.db.read, auth.user_id, &req, auth.session_id).await? {
         return Ok(StatusCode::NO_CONTENT);
     }
-    if db::devices::count_live(&state.db.read, auth.user_id, &req.device_id).await?
-        >= MAX_DEVICES as i64
+    if !req.account
+        && db::devices::count_live(&state.db.read, auth.user_id, &req.device_id).await?
+            >= MAX_DEVICES as i64
     {
         return Err(Error::bad_request(
             "This account has too many devices: sign out the ones you no longer use in Settings, Account, Signed-in devices",
         ));
     }
-    let mut conn = state.db.write.acquire().await?;
-    let stored =
-        db::devices::register(&mut conn, auth.user_id, auth.session_id, &req, now_ms()).await?;
-    drop(conn);
+    let now = now_ms();
+    let mut tx = state.db.write.begin().await?;
+    let stored = db::devices::register(&mut tx, auth.user_id, auth.session_id, &req, now).await?;
+    if stored && req.account {
+        db::devices::revoke_account_device(&mut tx, auth.user_id, &req.device_id, now).await?;
+    }
+    tx.commit().await?;
     if !stored {
         return Err(Error::new(
             ErrorCode::Conflict,

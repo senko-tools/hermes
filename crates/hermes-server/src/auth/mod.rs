@@ -20,6 +20,7 @@ use crate::db;
 use crate::state::AppState;
 use crate::time::{SECOND_MS, now_ms};
 
+pub mod derived;
 pub mod totp;
 
 /// Prefix of every session token, so leaked tokens are easy to recognize.

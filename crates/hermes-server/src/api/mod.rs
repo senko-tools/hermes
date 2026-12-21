@@ -81,6 +81,14 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/auth/login",
             ratelimit::limit_login(post(auth::login), trusted, limits.login_attempts_per_minute),
         )
+        .route(
+            "/auth/prelogin",
+            ratelimit::limit_login(
+                post(auth::prelogin),
+                trusted,
+                limits.login_attempts_per_minute.saturating_mul(2),
+            ),
+        )
         .route("/auth/logout", post(auth::logout))
         .route("/auth/sessions", get(auth::list_sessions))
         .route(
@@ -88,7 +96,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             delete(auth::delete_session).patch(auth::update_session),
         )
         .route("/users/@me", get(users::me).patch(users::update_me))
-        .route("/users/@me/password", post(users::change_password))
+        .route(
+            "/users/@me/password",
+            post(users::change_password).layer(DefaultBodyLimit::max(key_recovery::BODY_LIMIT)),
+        )
         .route("/users/@me/username", post(users::change_username))
         .route("/users/@me/devices", put(devices::register))
         .route("/users/devices", post(devices::query))

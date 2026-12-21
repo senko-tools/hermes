@@ -5,8 +5,10 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use hermes_proto::api::{
-    AuthResponse, DeviceDetails, LoginRequest, RegisterRequest, SessionInfo, SessionPatch,
+    AuthResponse, DeviceDetails, LoginRequest, PreloginRequest, PreloginResponse, RegisterRequest,
+    SessionInfo, SessionPatch,
 };
+use hermes_proto::e2ee::KeyLocks;
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use hermes_proto::models::{PrivacySettings, User};
@@ -72,9 +74,18 @@ pub async fn register(
     let username = fields.check("username", validate::username(&req.username));
     fields.check(
         "password",
-        validate::password(&req.password, state.config.registration.min_password_length),
+        validate::password_or_secret(
+            &req.password,
+            req.kdf.as_ref(),
+            state.config.registration.min_password_length,
+        ),
     );
     let device_name = fields.check("device_name", validate::device_name(&req.device_name));
+    if let Some(lock) = &req.password_lock
+        && (req.kdf.is_none() || !super::key_recovery::valid_lock(lock))
+    {
+        fields.add("password_lock", "is not valid");
+    }
     let invite_code = req
         .invite_code
         .as_deref()
@@ -154,6 +165,16 @@ pub async fn register(
     }
     if discriminator.is_none() && !first_user {
         return Err(username_taken());
+    }
+    if req.kdf.is_some() {
+        db::auth::set_password_hash(&mut tx, user_id, &password_hash, req.kdf.as_ref()).await?;
+    }
+    if let Some(lock) = req.password_lock {
+        let locks = KeyLocks {
+            password: Some(lock),
+            ..KeyLocks::default()
+        };
+        db::key_backups::put(&mut tx, user_id, "", 0, Some(&locks), now).await?;
     }
     let default_space = if first_user {
         let space = DefaultSpace::new(&state, user_id, state.config.instance.name.clone());
@@ -258,6 +279,35 @@ async fn insert_session(
     Ok(id)
 }
 
+/// How to sign in as a name. One nobody has is answered like a new account, so asking does not
+/// tell who exists (only that an account from before easy sign-in does).
+pub async fn prelogin(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PreloginRequest>,
+) -> ApiResult<Json<PreloginResponse>> {
+    let login = login_name(&req.username);
+    let handle = db::auth::resolve_handle(&state.db.read, &login)
+        .await?
+        .unwrap_or(None);
+    let known = match &handle {
+        Some(handle) => db::auth::password_kdf(&state.db.read, handle).await?,
+        None => None,
+    };
+    let kdf = match known {
+        Some(kdf) => kdf,
+        None => {
+            let secret = db::auth::prelogin_secret(&state.db.read).await?;
+            Some(auth::derived::made_up_kdf(&secret, &login))
+        }
+    };
+    Ok(Json(PreloginResponse { kdf }))
+}
+
+/// A name as typed at sign-in.
+fn login_name(typed: &str) -> String {
+    typed.trim().trim_start_matches('@').to_lowercase()
+}
+
 pub async fn login(
     State(state): State<Arc<AppState>>,
     ClientAddr(ip): ClientAddr,
@@ -295,7 +345,7 @@ async fn login_checked(
     fields.finish()?;
     let device_name = device_name.unwrap_or_default();
 
-    let login = req.username.trim().trim_start_matches('@').to_lowercase();
+    let login = login_name(&req.username);
     // Guesses from many addresses still count against the one account.
     state
         .account_limiter
@@ -321,9 +371,15 @@ async fn login_checked(
     // Unknown users are checked against a dummy hash, so they take as long and never verify.
     let verified = auth::verify_password(req.password, hash).await?;
     let Some(credentials) = credentials.filter(|_| verified) else {
+        // Said to every older client, so it does not tell which accounts have moved.
         return Err(Error::new(
             ErrorCode::InvalidCredentials,
-            "Wrong name or password. If several people have your name, add its # number.",
+            if req.derived {
+                "Wrong name or password. If several people have your name, add its # number."
+            } else {
+                "Wrong name or password. If several people have your name, add its # number. If \
+                 you used a newer Hermes with this account, update this one first."
+            },
         ));
     };
     // Asked before the code, so the code is only used once: by the sign-in that restores it.
