@@ -60,6 +60,10 @@ pub(crate) struct AccountKeys {
     pub(crate) channels: Mutex<crate::channel_keys::ChannelKeyCache>,
     /// The words of the encrypted messages, for searching.
     pub(crate) index: Arc<Mutex<crate::search_index::SearchIndex>>,
+    /// A round of serving key requests is due; those that come meanwhile are part of it.
+    pub(crate) serve_due: AtomicBool,
+    /// One round at a time.
+    pub(crate) serving: tokio::sync::Mutex<()>,
 }
 
 /// The keys of each instance's account, from its first `ready` on.
@@ -211,6 +215,8 @@ impl Core {
             index: Arc::new(Mutex::new(crate::search_index::SearchIndex::new(
                 index_path, index_key,
             ))),
+            serve_due: AtomicBool::new(false),
+            serving: tokio::sync::Mutex::default(),
         });
         accounts.insert(inst.to_owned(), keys.clone());
         Some(keys)
@@ -237,7 +243,9 @@ impl Core {
             }
             // My own other devices get a copy of what I send.
             let _ = core.fetch_devices(&inst, &keys, &[keys.me], 0).await;
-            core.serve_waiting_requests(&inst, &keys).await;
+            core.request_all_keys(&inst, &keys).await;
+            core.key_requested(&inst);
+            core.catch_up_backup(&inst).await;
             core.catch_up_key_links(&inst).await;
             core.start_index_sync(&inst, &keys);
         });

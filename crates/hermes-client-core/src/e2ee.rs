@@ -23,7 +23,8 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, XChaCha20Poly1305};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
 use hermes_proto::e2ee::{
-    DeviceKeys, Envelope, RegisterDeviceRequest, SealedChannelKey, VERSION, VoiceKey, WrappedKey,
+    DeviceKeys, Envelope, EpochCheck, RegisterDeviceRequest, SealedChannelKey, VERSION, VoiceKey,
+    WrappedKey,
 };
 use hermes_proto::id::Id;
 use hermes_proto::voice::{AudioHeader, AudioKind, HEADER_LEN, MAX_DATAGRAM, VIDEO_HEADER_LEN};
@@ -52,6 +53,10 @@ pub const CHUNK_TAG: u64 = 16;
 const CHANNEL_MESSAGE_SIG: &[u8] = b"hermes-e2ee/v1/channel-message";
 const CHANNEL_WRAP_AAD: &[u8] = b"hermes-e2ee/v1/channel-wrap";
 const CHANNEL_KEY_SIG: &[u8] = b"hermes-e2ee/v1/channel-key";
+/// The proof of [`handover_proof`], the hash of [`epoch_check`] and its signature.
+const HANDOVER_PROOF: &[u8] = b"hermes-e2ee/v1/handover-proof";
+const EPOCH_HASH: &[u8] = b"hermes-e2ee/v1/epoch-hash";
+const EPOCH_CHECK_SIG: &[u8] = b"hermes-e2ee/v1/epoch-check";
 const REACTION_INFO: &[u8] = b"hermes-e2ee/v1/reaction";
 const LOCAL_AAD: &[u8] = b"hermes-e2ee/v1/local";
 /// A sealed reaction starts with this, so it cannot be mistaken for an emoji.
@@ -716,12 +721,97 @@ pub fn seal_channel_key(
         eph: b64(&eph),
         key: wrapped.key,
         sig: String::new(),
+        proof: Some(handover_proof(key, channel, epoch, user, &device.device_id)),
     };
     let signature = identity
         .sign
         .sign(&channel_key_transcript(channel, &sealed));
     sealed.sig = b64(&signature.to_bytes());
     Ok(sealed)
+}
+
+/// Made with the channel key over the device it is handed to. A server that makes up a device can
+/// sign for it, but cannot make this: it does not have the key.
+fn handover_proof(key: &[u8; 32], channel: Id, epoch: u32, user: Id, device: &str) -> String {
+    keyed_hash(
+        key,
+        HANDOVER_PROOF,
+        &[
+            &channel.0.to_be_bytes(),
+            &epoch.to_be_bytes(),
+            &user.0.to_be_bytes(),
+            device.as_bytes(),
+        ],
+    )
+}
+
+fn keyed_hash(key: &[u8; 32], domain: &[u8], fields: &[&[u8]]) -> String {
+    let mut out = [0u8; 32];
+    Hkdf::<Sha256>::new(None, key)
+        .expand(&transcript(domain, fields), &mut out)
+        .expect("32 bytes is a valid length");
+    b64(&out)
+}
+
+/// Whether someone who holds `key` let the device of `sealed` in.
+pub fn proves_handover(key: &[u8; 32], channel: Id, sealed: &SealedChannelKey) -> bool {
+    sealed.proof.as_ref().is_some_and(|proof| {
+        *proof == handover_proof(key, channel, sealed.epoch, sealed.user_id, &sealed.device)
+    })
+}
+
+fn epoch_hash(key: &[u8; 32], channel: Id, epoch: u32) -> String {
+    keyed_hash(
+        key,
+        EPOCH_HASH,
+        &[&channel.0.to_be_bytes(), &epoch.to_be_bytes()],
+    )
+}
+
+fn epoch_check_transcript(channel: Id, check: &EpochCheck) -> Vec<u8> {
+    transcript(
+        EPOCH_CHECK_SIG,
+        &[
+            &channel.0.to_be_bytes(),
+            &check.epoch.to_be_bytes(),
+            &check.user_id.0.to_be_bytes(),
+            check.device.as_bytes(),
+            check.hash.as_bytes(),
+        ],
+    )
+}
+
+/// What the key I just made for a channel is, for devices handed it later to check.
+pub fn epoch_check(
+    identity: &Identity,
+    me: Id,
+    channel: Id,
+    epoch: u32,
+    key: &[u8; 32],
+) -> EpochCheck {
+    let mut check = EpochCheck {
+        epoch,
+        user_id: me,
+        device: identity.device_id.clone(),
+        hash: epoch_hash(key, channel, epoch),
+        sig: String::new(),
+    };
+    let signature = identity.sign.sign(&epoch_check_transcript(channel, &check));
+    check.sig = b64(&signature.to_bytes());
+    check
+}
+
+/// Whether `key` is not what the maker of its epoch said it is. A check that `maker` did not sign
+/// says nothing.
+pub fn contradicts_check(
+    key: &[u8; 32],
+    channel: Id,
+    check: &EpochCheck,
+    maker: &DeviceKeys,
+) -> bool {
+    check.device == maker.device_id
+        && verify(maker, &epoch_check_transcript(channel, check), &check.sig).is_ok()
+        && check.hash != epoch_hash(key, channel, check.epoch)
 }
 
 /// Checks and opens a channel's key handed to this device. `sender` is its pinned device.
@@ -1234,6 +1324,13 @@ impl Directory {
         self.users.get(&user).map_or_else(Vec::new, |u| {
             u.devices.values().filter(|d| !d.revoked).cloned().collect()
         })
+    }
+
+    /// Whether `device` was known before, or came with the first contact.
+    pub fn is_familiar(&self, user: Id, device: &str) -> bool {
+        self.users
+            .get(&user)
+            .is_some_and(|u| u.devices.contains_key(device) && !u.unseen.contains(device))
     }
 
     /// New devices of `user` I have not been told about yet.
@@ -2332,6 +2429,30 @@ mod tests {
             open_channel_key(&bob, CHANNEL, &older, &sender).unwrap_err(),
             E2eeError::Tampered
         );
+    }
+
+    #[test]
+    fn a_handover_is_proven_with_the_key_and_a_wrong_key_contradicts_its_check() {
+        let (maker, other) = (Identity::generate(), Identity::generate());
+        let key = new_channel_key();
+        let to = other.public(Id(2));
+        let sealed = seal_channel_key(&maker, Id(1), Id(9), 3, &key, Id(2), &to).unwrap();
+        assert!(proves_handover(&key, Id(9), &sealed));
+        assert!(!proves_handover(&new_channel_key(), Id(9), &sealed));
+        assert!(!proves_handover(&key, Id(8), &sealed));
+        // Moved to another device, as a server would to let one of its own in.
+        let mut moved = sealed.clone();
+        moved.device = Identity::generate().device_id().to_owned();
+        assert!(!proves_handover(&key, Id(9), &moved));
+
+        let check = epoch_check(&maker, Id(1), Id(9), 3, &key);
+        let by = maker.public(Id(1));
+        assert!(!contradicts_check(&key, Id(9), &check, &by));
+        assert!(contradicts_check(&new_channel_key(), Id(9), &check, &by));
+        // A check someone else signed says nothing.
+        let mut forged = epoch_check(&other, Id(1), Id(9), 3, &new_channel_key());
+        forged.device = check.device.clone();
+        assert!(!contradicts_check(&key, Id(9), &forged, &by));
     }
 
     #[test]

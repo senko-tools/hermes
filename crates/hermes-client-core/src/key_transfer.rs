@@ -51,6 +51,17 @@ impl Drop for KeyBundle {
 }
 
 impl KeyBundle {
+    /// Whether everything in `other` is in here too.
+    pub fn covers(&self, other: &KeyBundle) -> bool {
+        let keys: std::collections::HashSet<(Id, u32)> =
+            self.channel_keys.iter().map(|(c, e, _)| (*c, *e)).collect();
+        other.identities.iter().all(|i| self.identities.contains(i))
+            && other
+                .channel_keys
+                .iter()
+                .all(|(c, e, _)| keys.contains(&(*c, *e)))
+    }
+
     fn to_bytes(&self) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
         serde_json::to_vec(self)
             .map(Zeroizing::new)

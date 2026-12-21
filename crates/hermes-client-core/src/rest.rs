@@ -17,9 +17,10 @@ use hermes_proto::api::{
 };
 use hermes_proto::compat::Lenient;
 use hermes_proto::e2ee::{
-    ChannelKeysResponse, DeliverKeysRequest, DeviceQuery, KeyBackup, KeyLink, KeyLinkStep,
-    KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, PutKeyBackup, RegisterDeviceRequest,
-    RequestKeysRequest, SealedChannelKey, StartEpochRequest, StartKeyLink, UserDevices,
+    ChannelKeysResponse, DeliverKeysRequest, DeviceQuery, EpochCheck, KeyBackup, KeyLink,
+    KeyLinkStep, KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, PutKeyBackup,
+    RegisterDeviceRequest, RequestAllKeysRequest, RequestKeysRequest, SealedChannelKey,
+    StartEpochRequest, StartKeyLink, UserDevices,
 };
 use hermes_proto::gateway::SpaceSnapshot;
 use hermes_proto::id::Id;
@@ -383,11 +384,15 @@ impl Rest {
     }
 
     /// Replaces my key backup; the answer has no `data`.
-    pub async fn put_key_backup(&self, data: String) -> Result<KeyBackup> {
+    /// `base`: the version `data` was made from, 0 for the first.
+    pub async fn put_key_backup(&self, data: String, base: u32) -> Result<KeyBackup> {
         self.call(
             Method::PUT,
             "/users/@me/key-backup",
-            Some(&PutKeyBackup { data }),
+            Some(&PutKeyBackup {
+                data,
+                base_version: Some(base),
+            }),
         )
         .await
     }
@@ -446,8 +451,13 @@ impl Rest {
         channel: Id,
         epoch: u32,
         keys: Vec<SealedChannelKey>,
+        check: EpochCheck,
     ) -> Result<()> {
-        let req = StartEpochRequest { epoch, keys };
+        let req = StartEpochRequest {
+            epoch,
+            keys,
+            check: Some(check),
+        };
         self.empty(
             Method::POST,
             &format!("/channels/{channel}/keys/epochs"),
@@ -470,16 +480,19 @@ impl Rest {
         .await
     }
 
-    pub async fn request_channel_keys(&self, channel: Id, device: &str) -> Result<()> {
-        let req = RequestKeysRequest {
-            device: device.to_owned(),
-        };
+    pub async fn request_channel_keys(&self, channel: Id, req: &RequestKeysRequest) -> Result<()> {
         self.empty(
             Method::POST,
             &format!("/channels/{channel}/keys/requests"),
-            Some(&req),
+            Some(req),
         )
         .await
+    }
+
+    /// Asks for every channel key this device lacks at once (`features::KEY_SAFETY`).
+    pub async fn request_all_keys(&self, req: &RequestAllKeysRequest) -> Result<()> {
+        self.empty(Method::POST, "/users/@me/key-requests", Some(req))
+            .await
     }
 
     pub async fn waiting_key_requests(&self) -> Result<Vec<KeyRequest>> {

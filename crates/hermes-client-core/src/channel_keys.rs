@@ -6,11 +6,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hermes_proto::ErrorCode;
+use hermes_proto::compat::features;
 use hermes_proto::e2ee::{
-    KeyHandover, KeyPolicy, KeyPolicyOverride, KeyRequest, MAX_CHANNEL_KEYS, SealedChannelKey,
+    EpochCheck, HeldKeys, KeyHandover, KeyPolicy, KeyPolicyOverride, KeyRequest, MAX_CHANNEL_KEYS,
+    RequestAllKeysRequest, RequestKeysRequest, SealedChannelKey,
 };
 use hermes_proto::id::Id;
 use hermes_proto::permissions::Permissions;
@@ -31,6 +34,9 @@ use crate::view;
 const REQUEST_EVERY_MS: i64 = 30_000;
 /// How long a member waits, at most, before serving a request: others may be quicker.
 const SERVE_JITTER_MS: u64 = 1500;
+/// A request that could not be served is tried again after this long, a few times.
+const SERVE_AGAIN: Duration = Duration::from_secs(10);
+const SERVE_TRIES: u32 = 3;
 
 pub const WAITING_FOR_KEYS: &str =
     "Encrypted. This will show once another member is online to share the keys with this device.";
@@ -284,6 +290,21 @@ impl KeyRing {
             .collect()
     }
 
+    /// Every channel's epochs I hold keys for.
+    fn held(&self) -> Vec<HeldKeys> {
+        let mut out: Vec<HeldKeys> = Vec::new();
+        for (channel, epoch) in self.keys.keys() {
+            match out.last_mut().filter(|h| h.channel_id == *channel) {
+                Some(held) => held.epochs.push(*epoch),
+                None => out.push(HeldKeys {
+                    channel_id: *channel,
+                    epochs: vec![*epoch],
+                }),
+            }
+        }
+        out
+    }
+
     /// Whether it was new.
     fn insert(&mut self, channel: Id, epoch: u32, key: Zeroizing<[u8; 32]>) -> bool {
         // A key already held is never replaced: whoever hands one over cannot swap it.
@@ -361,6 +382,15 @@ pub(crate) struct ChannelState {
     policy: KeyPolicy,
 }
 
+/// What became of a key handed to this device.
+enum Opened {
+    Kept,
+    /// Not the channel's key: someone else may hand over the right one.
+    Wrong,
+    /// Could not be checked now.
+    Unsure,
+}
+
 /// Per account: channels' states and the requests waiting for someone to approve them.
 #[derive(Default)]
 pub(crate) struct ChannelKeyCache {
@@ -429,10 +459,21 @@ impl Core {
             .channel_keys(channel, keys.identity.device_id())
             .await?;
         let held = keys.ring.lock_any().epochs(channel);
+        let mut wrong = Vec::new();
         for sealed in &response.keys {
             if !held.contains(&sealed.epoch) {
-                self.open_sealed_key(inst, keys, channel, sealed).await;
+                let check = response.checks.iter().find(|c| c.epoch == sealed.epoch);
+                if let Opened::Wrong = self
+                    .open_sealed_key(inst, keys, channel, sealed, check)
+                    .await
+                {
+                    wrong.push(sealed.epoch);
+                }
             }
+        }
+        if !wrong.is_empty() && self.has_key_safety(inst) {
+            // Turned down once: the server then keeps them from me, and takes another's.
+            self.ask_for_keys_of(inst, keys, channel, wrong).await;
         }
         let mut policy = response.policy;
         let loosened = keys.ring.lock_any().pin_policy(channel, &mut policy);
@@ -453,65 +494,143 @@ impl Core {
         Ok(state)
     }
 
-    /// Checks a key handed to this device and keeps it. Only what its pinned sender signed counts.
+    fn has_key_safety(&self, inst: &str) -> bool {
+        self.store()
+            .instance(inst)
+            .is_some_and(|s| s.has_feature(features::KEY_SAFETY))
+    }
+
+    /// The pinned keys of someone's device, asked for if they are new to me. An error is one of
+    /// the network; `None` means nobody lists such a device.
+    async fn device_of(
+        &self,
+        inst: &str,
+        keys: &AccountKeys,
+        user: Id,
+        device: &str,
+    ) -> Result<Option<hermes_proto::e2ee::DeviceKeys>> {
+        let known = || keys.directory.lock_any().device(user, device).cloned();
+        if let Some(found) = known() {
+            return Ok(Some(found));
+        }
+        self.fetch_devices(inst, keys, &[user], 0).await?;
+        Ok(known())
+    }
+
+    /// Checks a key handed to this device and keeps it. Only what its pinned sender signed
+    /// counts, and only if it is what the maker of the epoch said it is.
     async fn open_sealed_key(
         &self,
         inst: &str,
         keys: &AccountKeys,
         channel: Id,
         sealed: &SealedChannelKey,
-    ) {
-        let known = |keys: &AccountKeys| {
-            keys.directory
-                .lock_any()
-                .device(sealed.sender_id, &sealed.sender_device)
-                .cloned()
-        };
-        let mut sender = known(keys);
-        if sender.is_none() {
-            let _ = self.fetch_devices(inst, keys, &[sealed.sender_id], 0).await;
-            sender = known(keys);
-        }
-        let Some(sender) = sender else {
-            tracing::warn!("a key of channel {channel} came from an unknown device");
-            return;
-        };
-        match e2ee::open_channel_key(&keys.identity, channel, sealed, &sender) {
-            Ok(key) => {
-                if keys.ring.lock_any().insert(channel, sealed.epoch, key) {
-                    self.backup_soon(inst);
-                }
+        check: Option<&EpochCheck>,
+    ) -> Opened {
+        let sender = match self
+            .device_of(inst, keys, sealed.sender_id, &sealed.sender_device)
+            .await
+        {
+            Ok(Some(sender)) => sender,
+            Ok(None) => {
+                tracing::warn!("a key of channel {channel} came from an unknown device");
+                return Opened::Wrong;
             }
-            Err(err) => tracing::warn!("a key of channel {channel} failed to open: {err}"),
+            Err(_) => return Opened::Unsure,
+        };
+        let key = match e2ee::open_channel_key(&keys.identity, channel, sealed, &sender) {
+            Ok(key) => key,
+            Err(err) => {
+                tracing::warn!("a key of channel {channel} failed to open: {err}");
+                return Opened::Wrong;
+            }
+        };
+        if let Some(check) = check {
+            match self
+                .device_of(inst, keys, check.user_id, &check.device)
+                .await
+            {
+                Ok(Some(maker)) if e2ee::contradicts_check(&key, channel, check, &maker) => {
+                    tracing::warn!(
+                        "{} handed over a wrong key of channel {channel}: turned down",
+                        sealed.sender_id
+                    );
+                    return Opened::Wrong;
+                }
+                Ok(_) => {}
+                Err(_) => return Opened::Unsure,
+            }
         }
+        if keys.ring.lock_any().insert(channel, sealed.epoch, key) {
+            self.backup_soon(inst);
+        }
+        Opened::Kept
     }
 
-    /// Starts the next key, for everyone it is meant for. Someone else being quicker is fine.
+    /// The devices an approved channel's next key goes to: those someone who holds the current
+    /// key let in. The server's word is not enough for that, so each handover has to prove it.
+    /// For handovers of clients that sent no proof, a device known here for longer has to do.
+    fn approved_devices(
+        &self,
+        keys: &AccountKeys,
+        channel: Id,
+        current: u32,
+        members: &hermes_proto::e2ee::KeyMembers,
+    ) -> HashSet<(Id, String)> {
+        let key = keys.ring.lock_any().get(channel, current);
+        let directory = keys.directory.lock_any();
+        if members.handovers.is_empty() {
+            // A server from before handovers were listed only says who holds the key.
+            return members
+                .holders
+                .iter()
+                .flat_map(|&user| {
+                    directory
+                        .live_devices(user)
+                        .into_iter()
+                        .map(move |d| (user, d.device_id))
+                })
+                .filter(|(user, device)| directory.is_familiar(*user, device))
+                .collect();
+        }
+        members
+            .handovers
+            .iter()
+            .filter(|h| match (&h.proof, &key) {
+                (Some(_), Some(key)) => e2ee::proves_handover(key, channel, h),
+                _ => directory.is_familiar(h.user_id, &h.device),
+            })
+            .map(|h| (h.user_id, h.device.clone()))
+            .collect()
+    }
+
+    /// Starts the next key, for everyone it is meant for, and `admit` too: a device just let in.
+    /// Someone else being quicker is fine.
     async fn start_epoch(
         &self,
         inst: &str,
         keys: &AccountKeys,
         channel: Id,
         state: ChannelState,
+        admit: Option<&KeyRequest>,
     ) -> Result<()> {
         self.refuse_rollback(inst, keys, channel, state).await?;
         let rest = self.rest(inst)?;
         let members = rest.channel_key_members(channel).await?;
-        let mut users: Vec<Id> = match state.policy.handover {
-            KeyHandover::Automatic => members.users,
-            // Nobody gets a key without having been approved: only those who hold it stay.
-            KeyHandover::Approved => {
-                let holders: HashSet<Id> = members.holders.into_iter().collect();
-                members
-                    .users
-                    .into_iter()
-                    .filter(|user| holders.contains(user))
-                    .collect()
-            }
-        };
+        let mut users = members.users.clone();
         if !users.contains(&keys.me) {
             users.push(keys.me);
         }
+        // Nobody gets an approved channel's key without having been let in.
+        let approved = match state.policy.handover {
+            KeyHandover::Automatic => None,
+            KeyHandover::Approved => {
+                let mut approved = self.approved_devices(keys, channel, state.current, &members);
+                approved.extend(admit.map(|r| (r.user_id, r.device.clone())));
+                users.retain(|u| *u == keys.me || approved.iter().any(|(a, _)| a == u));
+                Some(approved)
+            }
+        };
         self.fetch_devices(inst, keys, &users, DEVICES_MAX_AGE_MS)
             .await?;
         let epoch = state.current + 1;
@@ -527,6 +646,11 @@ impl Core {
                         .live_devices(user)
                         .into_iter()
                         .map(move |d| (user, d))
+                })
+                .filter(|(user, d)| {
+                    approved
+                        .as_ref()
+                        .is_none_or(|a| a.contains(&(*user, d.device_id.clone())))
                 })
                 .collect()
         };
@@ -552,8 +676,12 @@ impl Core {
             );
         }
         let rest_of_keys = sealed.split_off(sealed.len().min(MAX_CHANNEL_KEYS));
+        let check = e2ee::epoch_check(&keys.identity, keys.me, channel, epoch, &key);
         keys.ring.lock_any().insert(channel, epoch, key);
-        if let Err(err) = rest.start_channel_epoch(channel, epoch, sealed).await {
+        if let Err(err) = rest
+            .start_channel_epoch(channel, epoch, sealed, check)
+            .await
+        {
             keys.ring.lock_any().remove(channel, epoch);
             Self::forget_state(keys, channel);
             return match err {
@@ -607,7 +735,7 @@ impl Core {
             .await?;
         self.refuse_rollback(inst, keys, channel, state).await?;
         if state.current == 0 || state.rotate_needed {
-            self.start_epoch(inst, keys, channel, state).await?;
+            self.start_epoch(inst, keys, channel, state, None).await?;
             state = self.channel_state(inst, keys, channel, 0).await?;
         }
         let key = keys.ring.lock_any().get(channel, state.current);
@@ -671,31 +799,69 @@ impl Core {
             }
             cache.asked_at.insert(channel, now);
         }
+        self.ask_for_keys_of(inst, keys, channel, Vec::new()).await;
+    }
+
+    /// Asks for the keys of a channel this device lacks, and turns down `rejected` ones.
+    async fn ask_for_keys_of(
+        &self,
+        inst: &str,
+        keys: &AccountKeys,
+        channel: Id,
+        rejected: Vec<u32>,
+    ) {
         let Ok(rest) = self.rest(inst) else {
             return;
         };
-        if let Err(err) = rest
-            .request_channel_keys(channel, keys.identity.device_id())
-            .await
-        {
+        let request = RequestKeysRequest {
+            device: keys.identity.device_id().to_owned(),
+            held: keys.ring.lock_any().epochs(channel),
+            rejected,
+        };
+        if let Err(err) = rest.request_channel_keys(channel, &request).await {
             tracing::warn!("could not ask for the keys of channel {channel}: {err}");
         }
     }
 
-    /// A device lacks a channel's keys.
-    pub(crate) fn key_requested(&self, inst: &str, request: KeyRequest) {
+    /// After `ready`: asks for every key this device lacks, so channels are readable before they
+    /// are first opened, and even if nobody is online by then.
+    pub(crate) async fn request_all_keys(&self, inst: &str, keys: &AccountKeys) {
+        if !self.has_key_safety(inst) {
+            return;
+        }
+        let Ok(rest) = self.rest(inst) else {
+            return;
+        };
+        let request = RequestAllKeysRequest {
+            device: keys.identity.device_id().to_owned(),
+            held: keys.ring.lock_any().held(),
+        };
+        if let Err(err) = rest.request_all_keys(&request).await {
+            tracing::warn!("could not ask for this device's missing keys: {err}");
+        }
+    }
+
+    /// Devices lack keys: answers them after a short wait. Whoever draws the shortest wait is
+    /// first, the others then find them served. Requests that come during the wait share a round.
+    pub(crate) fn key_requested(&self, inst: &str) {
+        self.serve_after(inst, Duration::ZERO, 1);
+    }
+
+    fn serve_after(&self, inst: &str, wait: Duration, attempt: u32) {
+        let Some(keys) = self.account_keys(inst) else {
+            return;
+        };
+        if keys.serve_due.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let (core, inst) = (self.clone(), inst.to_owned());
         tokio::spawn(async move {
-            let Some(keys) = core.account_keys(&inst) else {
-                return;
-            };
-            // Whoever draws the shortest wait serves it; the others then find it served.
-            tokio::time::sleep(Duration::from_millis(rand::random_range(
-                0..SERVE_JITTER_MS,
-            )))
-            .await;
-            if let Err(err) = core.serve_request(&inst, &keys, &request, true).await {
-                tracing::warn!("could not hand over keys: {err}");
+            let jitter = Duration::from_millis(rand::random_range(0..SERVE_JITTER_MS));
+            tokio::time::sleep(wait + jitter).await;
+            keys.serve_due.store(false, Ordering::Release);
+            let _one = keys.serving.lock().await;
+            if !core.serve_waiting_requests(&inst, &keys).await && attempt < SERVE_TRIES {
+                core.serve_after(&inst, SERVE_AGAIN, attempt + 1);
             }
         });
     }
@@ -731,70 +897,86 @@ impl Core {
         }
     }
 
-    /// After `ready`: serves the devices that waited while I was away.
-    pub(crate) async fn serve_waiting_requests(&self, inst: &str, keys: &Arc<AccountKeys>) {
+    /// Serves the devices waiting for keys, as far as this one can. Whether all went well.
+    async fn serve_waiting_requests(&self, inst: &str, keys: &Arc<AccountKeys>) -> bool {
         let Ok(rest) = self.rest(inst) else {
-            return;
+            return true;
         };
         let requests = match rest.waiting_key_requests().await {
             Ok(requests) => requests,
             Err(err) => {
                 tracing::debug!("could not list who waits for keys: {err}");
-                return;
+                return false;
             }
         };
+        let mut all = true;
         for request in requests {
-            if let Err(err) = self.serve_request(inst, keys, &request, false).await {
+            if let Err(err) = self.serve_request(inst, keys, &request).await {
                 tracing::warn!("could not hand over keys: {err}");
+                all = false;
             }
         }
+        all
     }
 
-    /// Answers a request the way the channel's rules say, if this device can. `check` first asks
-    /// whether someone else answered during the wait.
+    /// Answers a request the way the channel's rules say, if this device can.
     async fn serve_request(
         &self,
         inst: &str,
         keys: &AccountKeys,
         request: &KeyRequest,
-        check: bool,
     ) -> Result<()> {
         let channel = request.channel_id;
         if request.device == keys.identity.device_id() {
             return Ok(());
         }
-        let state = self.channel_state(inst, keys, channel, 0).await?;
-        if keys.ring.lock_any().epochs(channel).is_empty() {
+        let (mine, hidden) = {
+            let ring = keys.ring.lock_any();
+            let hidden = ring.pins.hidden_history.contains(&channel);
+            (ring.epochs(channel), hidden)
+        };
+        if mine.is_empty() {
             // Said in the log, so a request that waits forever shows why (#95).
             tracing::debug!(
                 "a device asks for keys of channel {channel}, but this device holds none of them"
             );
             return Ok(());
         }
-        if check {
-            let waiting = self.rest(inst)?.waiting_key_requests().await?;
-            if !waiting.contains(request) {
-                return Ok(());
-            }
+        // Nothing it lacks is here. Where the past is hidden it gets a new key instead.
+        let useful = mine.iter().any(|e| !request.held.contains(e));
+        if !useful && !hidden {
+            return Ok(());
         }
+        let state = self.channel_state(inst, keys, channel, 0).await?;
         if state.policy.handover == KeyHandover::Approved {
-            let mut cache = keys.channels.lock_any();
-            if !cache.waiting.contains(request) {
-                cache.waiting.push(request.clone());
-            }
-            let new = cache.waiting.len();
-            drop(cache);
-            self.changed(inst, [Changed::Channel(channel)]);
             let can_approve = self.store().instance(inst).is_some_and(|s| {
                 s.space_of(channel)
                     .is_some_and(|space| view::can_in_space(s, space, Permissions::MANAGE_SPACE))
             });
-            if can_approve {
+            if !can_approve {
+                return Ok(());
+            }
+            let (new, waiting) = {
+                let mut cache = keys.channels.lock_any();
+                let known = cache.waiting.iter().any(|w| w.same_device(request));
+                cache.waiting.retain(|w| !w.same_device(request));
+                cache.waiting.push(request.clone());
+                (!known, cache.waiting.len())
+            };
+            self.changed(inst, [Changed::Channel(channel)]);
+            if new {
                 self.emit(CoreEvent::Info(format!(
-                    "Waiting for you to share keys ({new}): Server settings, Encryption"
+                    "Waiting for you to share keys ({waiting}): Server settings, Encryption"
                 )));
             }
             return Ok(());
+        }
+        if !state.policy.new_members_read_history {
+            // Two answers would make two new keys, so look again whether someone was quicker.
+            let waiting = self.rest(inst)?.waiting_key_requests().await?;
+            if !waiting.iter().any(|w| w.same_device(request)) {
+                return Ok(());
+            }
         }
         self.hand_over(inst, keys, request, state).await
     }
@@ -822,7 +1004,9 @@ impl Core {
                 );
                 return Ok(());
             }
-            return self.start_epoch(inst, keys, channel, state).await;
+            return self
+                .start_epoch(inst, keys, channel, state, Some(request))
+                .await;
         }
         self.fetch_devices(inst, keys, &[request.user_id], 0)
             .await?;
@@ -839,6 +1023,7 @@ impl Core {
             let ring = keys.ring.lock_any();
             ring.epochs(channel)
                 .into_iter()
+                .filter(|epoch| !request.held.contains(epoch))
                 .filter_map(|epoch| Some((epoch, ring.get(channel, epoch)?)))
                 .collect()
         };
@@ -888,7 +1073,7 @@ impl Core {
                 "channel {channel}: forgot {forgotten} keys newer than the server's to start anew"
             );
         }
-        self.start_epoch(inst, &keys, channel, state).await?;
+        self.start_epoch(inst, &keys, channel, state, None).await?;
         self.changed(inst, [Changed::Channel(channel)]);
         Ok(())
     }
@@ -907,7 +1092,10 @@ impl Core {
             .channel_state(inst, &keys, request.channel_id, 0)
             .await?;
         self.hand_over(inst, &keys, request, state).await?;
-        keys.channels.lock_any().waiting.retain(|r| r != request);
+        keys.channels
+            .lock_any()
+            .waiting
+            .retain(|r| !r.same_device(request));
         self.changed(inst, [Changed::Channel(request.channel_id)]);
         Ok(())
     }
@@ -915,7 +1103,10 @@ impl Core {
     /// Turns a request down for now: it disappears here until the person asks again.
     pub fn dismiss_key_request(&self, inst: &str, request: &KeyRequest) {
         if let Some(keys) = self.account_keys(inst) {
-            keys.channels.lock_any().waiting.retain(|r| r != request);
+            keys.channels
+                .lock_any()
+                .waiting
+                .retain(|r| !r.same_device(request));
         }
         self.changed(inst, [Changed::Channel(request.channel_id)]);
     }

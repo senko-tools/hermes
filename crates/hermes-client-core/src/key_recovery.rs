@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use hermes_proto::ErrorCode;
 use hermes_proto::compat::features;
 use hermes_proto::e2ee::{KEY_LINK_TTL_MS, KeyLink, KeyLinkStep, StartKeyLink};
 use hermes_proto::id::Id;
@@ -18,6 +19,32 @@ use crate::sync::LockAny;
 
 /// How long changes gather before the backup is sealed and sent again.
 const BACKUP_AFTER: Duration = Duration::from_secs(5);
+/// A backup that failed is tried again after this long, then twice as long, up to the longest.
+const BACKUP_RETRY: Duration = Duration::from_secs(30);
+const BACKUP_RETRY_MAX: Duration = Duration::from_secs(30 * 60);
+/// How often another device may be quicker before a backup is left for later.
+const BACKUP_RACES: usize = 5;
+
+/// What a backup is sent for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// Keeping the one there is up to date.
+    Follow,
+    /// Turning a recovery key on: there may be none yet.
+    SetUp,
+    /// Putting it in place of one this device cannot open, on purpose.
+    Replace,
+}
+
+/// How sending a backup went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backup {
+    UpToDate,
+    /// There is none to follow: it was turned off on another device.
+    Gone,
+    /// None of the keys at hand opens it: another device made a new recovery key.
+    Locked,
+}
 
 /// Where a device link stands, as the person sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +87,12 @@ pub(crate) struct Recovery {
     links: Mutex<HashMap<InstanceId, HashMap<Id, LinkState>>>,
     /// The last backup this device sent, unix ms.
     backed_up: Mutex<HashMap<InstanceId, i64>>,
+    /// Since when backups have failed, unix ms.
+    failing: Mutex<HashMap<InstanceId, i64>>,
+    /// Whether the server keeps a backup of my account, once known.
+    on_server: Mutex<HashMap<InstanceId, bool>>,
+    /// One change of a backup at a time on this device.
+    changing: tokio::sync::Mutex<()>,
     /// Counts the changes waiting for a backup, so only the last of several sends it.
     backup_serial: Mutex<HashMap<InstanceId, u64>>,
 }
@@ -96,29 +129,76 @@ impl Core {
         self.inner.recovery.backed_up.lock_any().get(inst).copied()
     }
 
+    /// Since when this device could not update my backup, unix ms; `None` while all is well.
+    pub fn backup_failing_since(&self, inst: &str) -> Option<i64> {
+        self.inner.recovery.failing.lock_any().get(inst).copied()
+    }
+
+    /// Whether my account has a backup on the server, whichever device made it. `None` until
+    /// the server said.
+    pub fn has_key_backup(&self, inst: &str) -> Option<bool> {
+        self.inner.recovery.on_server.lock_any().get(inst).copied()
+    }
+
+    fn set_on_server(&self, inst: &str, there: bool) {
+        self.inner
+            .recovery
+            .on_server
+            .lock_any()
+            .insert(inst.to_owned(), there);
+        self.changed(inst, [Changed::Me]);
+    }
+
     /// A new recovery key, as shown: nothing is kept until [`Self::turn_on_recovery_key`].
     pub fn new_recovery_key() -> String {
         RecoveryKey::generate().to_text().to_string()
     }
 
-    /// Keeps `text` (from [`Self::new_recovery_key`]) on this device and sends the backup.
+    /// Sends the backup sealed with `text` (from [`Self::new_recovery_key`]) and keeps the key on
+    /// this device. A backup there already is taken in first; one this device cannot open is
+    /// left alone ([`CoreError::BackupExists`]).
     pub async fn turn_on_recovery_key(&self, inst: &str, text: &str) -> Result<()> {
+        self.set_recovery_key(inst, text, Purpose::SetUp).await
+    }
+
+    /// Puts a backup of this device's keys in place of one it cannot open: whatever only that
+    /// one held is lost. Only after the person said so.
+    pub async fn replace_recovery_key(&self, inst: &str, text: &str) -> Result<()> {
+        self.set_recovery_key(inst, text, Purpose::Replace).await
+    }
+
+    async fn set_recovery_key(&self, inst: &str, text: &str, purpose: Purpose) -> Result<()> {
         let key = RecoveryKey::parse(text).ok_or_else(|| encryption("not a recovery key"))?;
         let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
+        let _one = self.inner.recovery.changing.lock().await;
+        let old = self.recovery_key(inst, keys.me);
+        match self
+            .send_backup(inst, &keys, &key, old.as_ref(), purpose)
+            .await?
+        {
+            Backup::UpToDate => {}
+            Backup::Gone | Backup::Locked => return Err(CoreError::BackupExists),
+        }
         self.tokens()
             .set(inst, &slot(keys.me), &key.to_text())
-            .map_err(|err| encryption(format!("could not keep the recovery key: {err}")))?;
-        self.send_backup(inst, &keys, &key).await
+            .map_err(|err| encryption(format!("could not keep the recovery key: {err}")))
     }
 
     /// Forgets the recovery key here and deletes the backup on the server.
     pub async fn turn_off_recovery_key(&self, inst: &str) -> Result<()> {
         let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
+        let _one = self.inner.recovery.changing.lock().await;
         self.rest(inst)?.delete_key_backup().await?;
-        let _ = self.tokens().delete(inst, &slot(keys.me));
-        self.inner.recovery.backed_up.lock_any().remove(inst);
-        self.changed(inst, [Changed::Me]);
+        self.forget_recovery_key(inst, keys.me);
+        self.set_on_server(inst, false);
         Ok(())
+    }
+
+    fn forget_recovery_key(&self, inst: &str, me: Id) {
+        let _ = self.tokens().delete(inst, &slot(me));
+        self.inner.recovery.backed_up.lock_any().remove(inst);
+        self.inner.recovery.failing.lock_any().remove(inst);
+        self.changed(inst, [Changed::Me]);
     }
 
     /// Opens my backup with `text`, takes its keys and opens what could not be read. Keeps the
@@ -128,39 +208,92 @@ impl Core {
             encryption("That is not a whole recovery key: it has 52 letters and digits")
         })?;
         let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
-        let backup = self
-            .rest(inst)?
-            .key_backup()
-            .await?
-            .ok_or_else(|| encryption("There is no backup of your keys on this server"))?;
+        let _one = self.inner.recovery.changing.lock().await;
+        let backup = self.rest(inst)?.key_backup().await?;
+        self.set_on_server(inst, backup.is_some());
+        let backup =
+            backup.ok_or_else(|| encryption("There is no backup of your keys on this server"))?;
         let bundle = key
             .open(keys.me, &backup.data)
             .map_err(|_| encryption("That recovery key does not open your backup"))?;
         let new = keys.ring.lock_any().import(&bundle, &keys.identity);
         drop(bundle);
         let _ = self.tokens().set(inst, &slot(keys.me), &key.to_text());
-        self.send_backup(inst, &keys, &key).await?;
+        // This device's own keys join the backup; if that fails now, it is tried again.
+        if self
+            .send_backup(inst, &keys, &key, None, Purpose::Follow)
+            .await
+            .is_err()
+        {
+            self.backup_soon(inst);
+        }
         self.reopen_unreadable(inst);
         Ok(new)
     }
 
-    async fn send_backup(&self, inst: &str, keys: &AccountKeys, key: &RecoveryKey) -> Result<()> {
-        let sealed = {
-            let bundle = keys.ring.lock_any().export(&keys.identity, keys.me);
-            key.seal(&bundle).map_err(encryption)?
-        };
-        let stored = self.rest(inst)?.put_key_backup(sealed).await?;
-        self.inner
-            .recovery
-            .backed_up
-            .lock_any()
-            .insert(inst.to_owned(), stored.updated_at);
-        self.changed(inst, [Changed::Me]);
-        Ok(())
+    /// Brings the backup on the server and this device's keys together: takes in what the backup
+    /// has, then sends everything sealed with `key`, unless nothing would change. `old` may open
+    /// it too. The server takes it only if no other device was quicker; then this starts over.
+    async fn send_backup(
+        &self,
+        inst: &str,
+        keys: &AccountKeys,
+        key: &RecoveryKey,
+        old: Option<&RecoveryKey>,
+        purpose: Purpose,
+    ) -> Result<Backup> {
+        let rest = self.rest(inst)?;
+        for _ in 0..BACKUP_RACES {
+            let kept = rest.key_backup().await?;
+            self.set_on_server(inst, kept.is_some());
+            let base = kept.as_ref().map_or(0, |b| b.version);
+            let mut there = None;
+            match &kept {
+                None if purpose == Purpose::Follow => return Ok(Backup::Gone),
+                Some(kept) if purpose != Purpose::Replace => {
+                    let with_key = key.open(keys.me, &kept.data).ok();
+                    let current = with_key.is_some();
+                    let Some(bundle) =
+                        with_key.or_else(|| old.and_then(|old| old.open(keys.me, &kept.data).ok()))
+                    else {
+                        return Ok(Backup::Locked);
+                    };
+                    if keys.ring.lock_any().import(&bundle, &keys.identity) > 0 {
+                        self.reopen_unreadable(inst);
+                    }
+                    there = current.then_some((bundle, kept.updated_at));
+                }
+                _ => {}
+            }
+            let mine = keys.ring.lock_any().export(&keys.identity, keys.me);
+            let sent = match there {
+                Some((bundle, at)) if bundle.covers(&mine) => Ok(at),
+                _ => rest
+                    .put_key_backup(key.seal(&mine).map_err(encryption)?, base)
+                    .await
+                    .map(|stored| stored.updated_at),
+            };
+            match sent {
+                Ok(at) => {
+                    let recovery = &self.inner.recovery;
+                    recovery.backed_up.lock_any().insert(inst.to_owned(), at);
+                    recovery.failing.lock_any().remove(inst);
+                    self.set_on_server(inst, true);
+                    return Ok(Backup::UpToDate);
+                }
+                Err(err) if err.code() == Some(ErrorCode::Conflict) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Err(encryption("your other devices are changing the backup"))
     }
 
     /// The keys changed: with a recovery key on, the backup follows a few seconds later.
     pub(crate) fn backup_soon(&self, inst: &str) {
+        self.backup_after(inst, BACKUP_AFTER, 0);
+    }
+
+    fn backup_after(&self, inst: &str, wait: Duration, failures: u32) {
         let serial = {
             let mut serials = self.inner.recovery.backup_serial.lock_any();
             let serial = serials.entry(inst.to_owned()).or_default();
@@ -169,18 +302,68 @@ impl Core {
         };
         let (core, inst) = (self.clone(), inst.to_owned());
         tokio::spawn(async move {
-            tokio::time::sleep(BACKUP_AFTER).await;
-            let last = core.inner.recovery.backup_serial.lock_any().get(&inst) == Some(&serial);
-            let Some(keys) = core.account_keys(&inst) else {
-                return;
-            };
-            let Some(key) = core.recovery_key(&inst, keys.me) else {
-                return;
-            };
-            if last && let Err(err) = core.send_backup(&inst, &keys, &key).await {
-                tracing::warn!("could not update the key backup: {err}");
+            tokio::time::sleep(wait).await;
+            if core.inner.recovery.backup_serial.lock_any().get(&inst) == Some(&serial) {
+                core.follow_backup(&inst, failures).await;
             }
         });
+    }
+
+    /// Brings the backup up to date if my recovery key is on here, and tries again later if that
+    /// fails. A key that is no longer the account's is dropped, never used to write.
+    async fn follow_backup(&self, inst: &str, failures: u32) {
+        let Some(keys) = self.account_keys(inst) else {
+            return;
+        };
+        let _one = self.inner.recovery.changing.lock().await;
+        let Some(key) = self.recovery_key(inst, keys.me) else {
+            return;
+        };
+        let dropped = match self
+            .send_backup(inst, &keys, &key, None, Purpose::Follow)
+            .await
+        {
+            Ok(Backup::UpToDate) => return,
+            Ok(Backup::Gone) => {
+                "The backup of your keys is no longer on the server, so your recovery key was \
+                 turned off here. Settings, Privacy can set up a new one."
+            }
+            Ok(Backup::Locked) => {
+                "Another of your devices made a new recovery key, so the old one was turned off \
+                 here. Enter the new one in Settings, Privacy to keep backing up from this device."
+            }
+            Err(err) => {
+                tracing::warn!("could not update the key backup: {err}");
+                self.inner
+                    .recovery
+                    .failing
+                    .lock_any()
+                    .entry(inst.to_owned())
+                    .or_insert_with(now_ms);
+                self.changed(inst, [Changed::Me]);
+                let wait = BACKUP_RETRY
+                    .saturating_mul(1 << failures.min(10))
+                    .min(BACKUP_RETRY_MAX);
+                self.backup_after(inst, wait, failures + 1);
+                return;
+            }
+        };
+        self.forget_recovery_key(inst, keys.me);
+        self.emit(CoreEvent::Error(dropped.to_owned()));
+    }
+
+    /// After `ready`: sends what an earlier run could not, or learns whether there is a backup.
+    pub(crate) async fn catch_up_backup(&self, inst: &str) {
+        if !self.can_recover_keys(inst) {
+            return;
+        }
+        if self.recovery_key_on(inst) {
+            self.backup_soon(inst);
+        } else if let Ok(rest) = self.rest(inst)
+            && let Ok(backup) = rest.key_backup().await
+        {
+            self.set_on_server(inst, backup.is_some());
+        }
     }
 
     /// New keys arrived: loads the open channels again, so what they couldn't show opens.
@@ -323,7 +506,7 @@ impl Core {
             .map(|l| l.remove(&id));
         self.changed(inst, [Changed::Me]);
         match self.rest(inst)?.end_key_link(id).await {
-            Err(err) if err.code() != Some(hermes_proto::ErrorCode::NotFound) => Err(err.into()),
+            Err(err) if err.code() != Some(ErrorCode::NotFound) => Err(err.into()),
             _ => Ok(()),
         }
     }

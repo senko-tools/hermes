@@ -133,6 +133,9 @@ pub enum CoreError {
     /// Encrypting or decrypting failed, or it is not safe to send yet (a new device, keys not
     /// shared with this device).
     Encryption(String),
+    /// The account has a key backup this device cannot open: use its recovery key, or replace it
+    /// on purpose ([`Core::replace_recovery_key`]).
+    BackupExists,
     /// This instance has no account keys yet: not signed in, or still starting.
     NotSignedIn,
     /// Not done on purpose: too large a file, voice needed first.
@@ -146,6 +149,9 @@ impl fmt::Display for CoreError {
             CoreError::Rest(e) => e.fmt(f),
             CoreError::Config(e) => f.write_str(e),
             CoreError::UnknownInstance(id) => write!(f, "no instance {id}"),
+            CoreError::BackupExists => f.write_str(
+                "This account already has a recovery key. Use it to bring your keys here.",
+            ),
             CoreError::UnsupportedProtocol { server } => write!(
                 f,
                 "this server uses protocol version {server}, older than this client can talk to \
@@ -1559,7 +1565,8 @@ impl Core {
                             }
                         }
                         ServerEvent::ChannelKeyRequest(request) => {
-                            self.key_requested(&inst, request.clone());
+                            let _ = request;
+                            self.key_requested(&inst);
                         }
                         ServerEvent::ChannelKeysDelivered { channel_id } => {
                             self.keys_delivered(&inst, *channel_id);
