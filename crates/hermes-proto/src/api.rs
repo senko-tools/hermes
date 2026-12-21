@@ -78,6 +78,53 @@ pub struct InstanceVoice {
     pub enabled: bool,
 }
 
+/// How a password is turned into the secrets of docs/e2ee.md, "Easy sign-in": Argon2id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordKdf {
+    /// 16 bytes, base64.
+    pub salt: String,
+    pub memory_kib: u32,
+    pub passes: u32,
+    pub lanes: u32,
+}
+
+impl PasswordKdf {
+    const MEMORY_KIB: u32 = 64 * 1024;
+    const PASSES: u32 = 3;
+
+    /// Today's settings.
+    pub fn with_salt(salt: String) -> PasswordKdf {
+        PasswordKdf {
+            salt,
+            memory_kib: Self::MEMORY_KIB,
+            passes: Self::PASSES,
+            lanes: 1,
+        }
+    }
+
+    /// Whether it is as strong as today's settings and not absurd: a server must not be able to
+    /// make guessing cheap, or a device run out of memory.
+    pub fn is_acceptable(&self) -> bool {
+        self.salt.len() == 24
+            && (Self::MEMORY_KIB..=1024 * 1024).contains(&self.memory_kib)
+            && (Self::PASSES..=16).contains(&self.passes)
+            && (1..=8).contains(&self.lanes)
+    }
+}
+
+/// `POST /auth/prelogin`: how to sign in as someone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreloginRequest {
+    pub username: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreloginResponse {
+    /// Missing: an account from before, which sends the password itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kdf: Option<PasswordKdf>,
+}
+
 /// `POST /auth/register`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegisterRequest {
@@ -89,6 +136,12 @@ pub struct RegisterRequest {
     /// What tells this device apart in the list of sessions (newer clients).
     #[serde(default, skip_serializing_if = "DeviceDetails::is_empty")]
     pub device: DeviceDetails,
+    /// `password` is the sign-in secret made with these settings, not the password itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kdf: Option<PasswordKdf>,
+    /// The key of the account's backup, locked with the password: an empty backup starts with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_lock: Option<String>,
 }
 
 /// What a client says about the device a session runs on, so the person can tell their
@@ -128,6 +181,9 @@ pub struct LoginRequest {
     /// Restores an account waiting to be deleted (`ACCOUNT_PENDING_DELETION`) and signs in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restore: bool,
+    /// `password` is the sign-in secret (`POST /auth/prelogin`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,11 +392,20 @@ pub struct SessionPatch {
     pub device: Option<DeviceDetails>,
 }
 
-/// `POST /users/@me/password`. Revokes all other sessions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `POST /users/@me/password`. Revokes all other sessions, unless told to keep them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangePasswordRequest {
     pub current_password: String,
     pub new_password: String,
+    /// `new_password` is the sign-in secret made with these settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kdf: Option<PasswordKdf>,
+    /// The key backup with its new password lock, saved together with the password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<crate::e2ee::PutKeyBackup>,
+    /// The person's password stays the same; only what is sent for it changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_sessions: bool,
 }
 
 /// `PATCH /users/@me`. A field set to `null` clears it.

@@ -42,6 +42,10 @@ pub struct RegisterDeviceRequest {
     pub sign_key: String,
     pub dh_key: String,
     pub signature: String,
+    /// The key pair of the account itself, whose secret is in the key backup: it outlives every
+    /// session, and takes the place of the one before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub account: bool,
 }
 
 /// `POST /users/devices`.
@@ -256,7 +260,32 @@ pub struct KeyBackup {
     pub data: String,
     /// Unix ms.
     pub updated_at: i64,
+    /// Missing: `data` is sealed with the recovery key itself (from before easy sign-in).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locks: Option<KeyLocks>,
 }
+
+/// The key a backup is sealed with, locked once for each way to open it. Base64.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyLocks {
+    /// Opens with the secret made from the password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    /// Opens with the recovery key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
+    /// Said by the server: the password was changed without renewing its lock, so a device that
+    /// has the key should.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relock: bool,
+}
+
+/// Longest lock, base64.
+pub const MAX_KEY_LOCK_CHARS: usize = 256;
+
+/// The HKDF info of the two secrets made from a password (docs/e2ee.md, "Easy sign-in").
+pub const SIGN_IN_SECRET_INFO: &[u8] = b"hermes-account/v1/sign-in";
+pub const UNLOCK_SECRET_INFO: &[u8] = b"hermes-account/v1/unlock";
 
 /// `PUT /users/@me/key-backup`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,6 +296,9 @@ pub struct PutKeyBackup {
     /// no device replaces keys it has not seen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_version: Option<u32>,
+    /// Missing: the locks there are stay, because `data` is sealed with the same key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locks: Option<KeyLocks>,
 }
 
 /// The longest sealed keys a device link carries, as base64.

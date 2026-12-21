@@ -45,6 +45,10 @@ pub mod features {
     /// request stays until every key came, and wrong keys can be turned down.
     pub const KEY_SAFETY: &str = "key_safety";
 
+    /// The password stays on the device (`POST /auth/prelogin`), and a backup's key is locked
+    /// with it (`KeyLocks`).
+    pub const EASY_SIGN_IN: &str = "easy_sign_in";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
@@ -55,6 +59,7 @@ pub mod features {
         KEY_RECOVERY,
         SERVER_HEALTH,
         KEY_SAFETY,
+        EASY_SIGN_IN,
     ];
 }
 
