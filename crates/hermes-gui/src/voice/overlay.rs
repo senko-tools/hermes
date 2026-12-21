@@ -22,6 +22,8 @@ const WIDTH_AVATARS: f32 = AVATAR + 4. + 8.;
 const MAX_ROWS: usize = 12;
 /// What is behind names and icons when the shadow is on.
 const SHADOW: u32 = 0x000000d9;
+/// How much of the way to fully opaque the person speaking is lifted: a little, never all.
+const SPEAKING_LIFT: f32 = 0.5;
 
 /// What decides where the overlay window is and how big: a change opens it again.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +57,7 @@ impl Render for Overlay {
             return div().into_any_element();
         };
         if !self.click_through {
+            crate::desktop::window::remove_frame(window);
             crate::desktop::window::set_click_through(window, true);
             self.click_through = true;
         }
@@ -104,6 +107,15 @@ fn is_right(corner: OverlayCorner) -> bool {
     matches!(corner, OverlayCorner::TopRight | OverlayCorner::BottomRight)
 }
 
+/// A row's opacity: the person speaking stands out a little from the rest.
+fn row_opacity(opacity: f32, speaking: bool) -> f32 {
+    if speaking {
+        opacity + (1. - opacity) * SPEAKING_LIFT
+    } else {
+        opacity
+    }
+}
+
 fn is_bottom(corner: OverlayCorner) -> bool {
     matches!(
         corner,
@@ -136,8 +148,8 @@ pub fn overlay_screens(cx: &App) -> Vec<(String, String)> {
     screens
 }
 
-/// The whole area of the screen saved as `screen`, or of the main screen when it is not there.
-/// Not the area left by the taskbar: over a game the taskbar is not shown.
+/// The area of the screen saved as `screen` (or of the main screen when it is not there) that the
+/// taskbar leaves, so a bottom corner is never under the taskbar.
 fn screen_area(screen: &str, cx: &App) -> Option<Bounds<Pixels>> {
     let chosen = (!screen.is_empty())
         .then(|| {
@@ -147,7 +159,7 @@ fn screen_area(screen: &str, cx: &App) -> Option<Bounds<Pixels>> {
         })
         .flatten()
         .or_else(|| cx.primary_display());
-    chosen.map(|d| d.bounds())
+    chosen.map(|d| d.visible_bounds())
 }
 
 /// `make(color)` with a dark copy of it 1 px right and down behind it, when `shadow` is on.
@@ -281,21 +293,18 @@ impl Shell {
                         })
                     })
                 };
+                let faded = row_opacity(opacity, speaking);
                 if !names {
                     // Avatars only: the mute or deafen icon is a badge on the avatar's corner.
                     return div()
                         .relative()
+                        .opacity(faded)
                         .h(px(ROW))
                         .flex()
                         .items_center()
                         .child(ring)
                         .children(state(11.).map(|badge| {
-                            div()
-                                .absolute()
-                                .bottom(px(1.))
-                                .when(right, |d| d.left(px(-4.)))
-                                .when(!right, |d| d.right(px(-4.)))
-                                .child(badge)
+                            div().absolute().bottom(px(1.)).right(px(-4.)).child(badge)
                         }))
                         .into_any_element();
                 }
@@ -311,11 +320,10 @@ impl Shell {
                         .child(name.clone())
                         .into_any_element()
                 });
-                // On the right the avatars line the screen's edge: the row is mirrored.
                 div()
                     .flex()
-                    .when(right, |d| d.flex_row_reverse())
                     .items_center()
+                    .opacity(faded)
                     .gap(px(7.))
                     .h(px(ROW))
                     .max_w_full()
@@ -339,6 +347,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .text_size(theme::caption_size())
+                    .opacity(opacity)
                     .child(shadowed(shadow, true, theme::text_secondary(), |color| {
                         div()
                             .text_color(color)
@@ -348,14 +357,21 @@ impl Shell {
                     .into_any_element(),
             );
         }
+        // The avatars are always on the left of the names. In a right corner the list, as wide
+        // as its longest row, is pushed against the right edge.
         div()
             .size_full()
             .flex()
-            .flex_col()
-            .when(is_bottom(corner), |d| d.justify_end())
-            .when(right, |d| d.items_end())
-            .opacity(opacity)
-            .children(rows)
+            .when(right, |d| d.justify_end())
+            .when(is_bottom(corner), |d| d.items_end())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .max_w_full()
+                    .min_w_0()
+                    .children(rows),
+            )
             .into_any_element()
     }
 }
@@ -487,6 +503,14 @@ mod tests {
         assert!(avatars_w < names_w / 4.);
         assert_eq!(names_h, avatars_h);
         assert_eq!(names_h, (MAX_ROWS + 1) as f32 * ROW);
+    }
+
+    #[test]
+    fn the_person_speaking_is_a_little_more_opaque() {
+        assert_eq!(row_opacity(0.6, false), 0.6);
+        let lifted = row_opacity(0.6, true);
+        assert!(lifted > 0.7 && lifted < 1.);
+        assert_eq!(row_opacity(1., true), 1.);
     }
 
     #[test]

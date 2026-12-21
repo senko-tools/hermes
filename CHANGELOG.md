@@ -16,6 +16,7 @@ How to write it:
 ### Changed
 - The voice overlay is now just the list of people in a corner of a screen you pick (Settings, Voice), with no background: its opacity slider (0 to 100 %) fades the avatars and names, and 0 % turns it off
   - Names can be hidden to show avatars only, and a dark shadow (on by default) keeps names and icons readable over bright games
+  - Whoever is speaking is drawn a little less faded than the rest, and in the bottom corners it stays above the taskbar
   - Clicks always go through it, so its click-through switch and key are gone
   - It is turned on and set up only in Settings, Voice: the overlay button in the voice panel is gone
 

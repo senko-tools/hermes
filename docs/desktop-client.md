@@ -303,9 +303,11 @@ Every extra window shows only its content, as the share pop-out does (`screen/po
   on and `overlay_opacity` above 0 (`Shell::sync_overlay`, run each frame of the main window; at 0 %
   there is no window). Only the list of people, no background, buttons or title; opacity fades the
   list itself. The window has a fixed size (room for the longest list) and sits in `overlay_corner` of
-  the screen `overlay_screen` (a display uuid, "" = main) with the list in that corner of it, so it
-  never moves; a change of corner, screen or `overlay_names` opens it again (`OverlayPlace`). The
-  optional shadow (`overlay_shadow`) is a black copy of each name and icon 1 px down and right (gpui
+  the part of the screen `overlay_screen` (a display uuid, "" = main) the taskbar leaves, with the list
+  in that corner of it, so it never moves; a change of corner, screen or `overlay_names` opens it
+  again (`OverlayPlace`). Avatars are always left of the names; whoever speaks is lifted halfway from
+  the opacity to opaque. On Windows its system frame is taken off (`desktop::window::remove_frame`:
+  gpui makes pop-ups with an empty style, which keeps a thin frame). The optional shadow (`overlay_shadow`) is a black copy of each name and icon 1 px down and right (gpui
   has no text shadow). Clicks always go through: `WS_EX_LAYERED | WS_EX_TRANSPARENT` on Windows and an
   empty XFixes input shape on X11 (`desktop::window::set_click_through`); Wayland can do neither
   always-on-top nor click-through. The old `[keys] overlay_click_through_global` is ignored.

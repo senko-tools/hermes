@@ -170,6 +170,45 @@ pub fn set_click_through(window: &Window, on: bool) {
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn set_click_through(_window: &Window, _on: bool) {}
 
+/// Takes the system frame off a window, so nothing but what it draws shows. On Windows the
+/// toolkit's pop-up windows are made with an empty style, which the system reads as a framed
+/// window with a caption: the caption is hidden, but a thin frame stays on the sides and bottom.
+/// Elsewhere pop-ups have no frame, and this does nothing.
+#[cfg(windows)]
+pub fn remove_frame(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SetWindowLongPtrW, SetWindowPos, WS_POPUP, WS_VISIBLE,
+    };
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+        let hwnd = HWND(handle.hwnd.get() as *mut _);
+        // SAFETY: the handle comes from the live window this call borrows; only its style
+        // changes, and the frame is worked out again for the same place and size.
+        #[allow(unsafe_code)]
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP.0 | WS_VISIBLE.0) as isize);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn remove_frame(_window: &Window) {}
+
 /// Brings the window to the front with an activation token another launch was given (Wayland;
 /// elsewhere raising needs none, and this does nothing).
 pub fn activate_with(window: &Window, token: &str) {
