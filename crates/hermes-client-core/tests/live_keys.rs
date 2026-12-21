@@ -140,7 +140,10 @@ async fn a_backup_keeps_the_keys_of_every_device() {
     // Both devices' own keys and both channels' keys are in it.
     let (phone, _pe, p) = new_device(&server, "alice").await;
     let new = phone.restore_with_recovery_key(&p, &text).await.unwrap();
-    assert_eq!(new, 4, "two devices and two channel keys");
+    assert_eq!(
+        new, 5,
+        "two devices, the account itself and two channel keys"
+    );
 }
 
 /// Problem 3.
@@ -297,4 +300,29 @@ async fn a_new_device_gets_its_keys_without_opening_the_channels() {
         bob.open_channel(&b, channel).await.unwrap();
         assert!(reads(&bob, &b, channel, text), "{text:?} at first sight");
     }
+}
+
+/// A device knows itself: its messages open for it even while the server does not list it yet.
+#[tokio::test]
+async fn my_own_message_opens_before_my_device_is_listed() {
+    let server = start_with("keys-own-device", true).await;
+    server
+        ._server
+        .sql(
+            "CREATE TRIGGER unlisted BEFORE INSERT ON devices BEGIN SELECT RAISE(IGNORE); END"
+                .into(),
+        )
+        .await;
+    let (alice, mut events) = common::core();
+    let a = common::sign_up(
+        &server,
+        &alice,
+        &mut events,
+        "alice",
+        Some(&server.setup_code),
+    )
+    .await;
+    let (_, channel) = common::general(&alice, &a);
+    alice.open_channel(&a, channel).await.unwrap();
+    say(&alice, &a, channel, "my first words").await;
 }

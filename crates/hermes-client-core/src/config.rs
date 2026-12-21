@@ -754,6 +754,10 @@ pub struct InstanceEntry {
     /// No notifications or sounds from this account; unread marks still show.
     #[serde(default)]
     pub muted: bool,
+    /// This device signed in with a secret made from the password (docs/e2ee.md, "Easy sign-in"),
+    /// so it never sends the password itself again, whatever the server says.
+    #[serde(default)]
+    pub password_stays_here: bool,
     /// This account's own status (`online`, `idle`, `dnd`, `invisible`) instead of the shared
     /// one; empty = the shared status.
     #[serde(default)]
@@ -774,6 +778,7 @@ impl InstanceEntry {
             colour: None,
             paused: false,
             muted: false,
+            password_stays_here: false,
             presence: String::new(),
         }
     }

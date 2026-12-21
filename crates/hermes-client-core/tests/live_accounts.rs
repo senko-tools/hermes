@@ -275,9 +275,10 @@ async fn a_deleted_account_signs_in_again_by_restoring_it() {
     );
     assert_eq!(bob.status(&b), ConnStatus::Connected);
 
+    let secret = bob.sign_in_secret(&b, PASSWORD).await.unwrap();
     bob.rest(&b)
         .unwrap()
-        .delete_account(PASSWORD.into(), false)
+        .delete_account(secret, false)
         .await
         .unwrap();
     wait_status(&mut bob_events, &b, ConnStatus::LoggedOut).await;

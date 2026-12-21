@@ -332,23 +332,7 @@ async fn revoked_sessions_log_out_and_login_works() {
     .await;
 
     // Another device signs in and revokes this session.
-    let other = hermes_client_core::rest::Rest::new(
-        &server.host,
-        hermes_client_core::tls::Trust::Pinned(server.fingerprint),
-    )
-    .unwrap();
-    let auth = other
-        .login(&hermes_client_core::proto::api::LoginRequest {
-            username: "alice".into(),
-            password: "correct horse".into(),
-            device_name: "Phone".into(),
-            device: Default::default(),
-            totp: None,
-            restore: false,
-        })
-        .await
-        .unwrap();
-    let other = other.with_token(&auth.token);
+    let other = common::plain_sign_in(&server, "alice", "Phone").await;
     let current = alice.rest(&inst).unwrap().sessions().await.unwrap();
     let mine = current.iter().find(|s| s.current).unwrap().id;
     other.delete_session(mine).await.unwrap();
@@ -1320,23 +1304,8 @@ async fn a_second_account_on_one_server_stays_beside_the_first() {
     wait_status(&mut events, &inst, ConnStatus::Connected).await;
     assert_eq!(alice.config().instances.len(), 2);
 
-    let check = hermes_client_core::rest::Rest::new(
-        &server.host,
-        hermes_client_core::tls::Trust::Pinned(server.fingerprint),
-    )
-    .unwrap();
-    let auth = check
-        .login(&hermes_client_core::proto::api::LoginRequest {
-            username: "alice".into(),
-            password: "correct horse".into(),
-            device_name: "Check".into(),
-            device: Default::default(),
-            totp: None,
-            restore: false,
-        })
-        .await
-        .unwrap();
-    let sessions = check.with_token(&auth.token).sessions().await.unwrap();
+    let check = common::plain_sign_in(&server, "alice", "Check").await;
+    let sessions = check.sessions().await.unwrap();
     assert_eq!(
         sessions.len(),
         2,

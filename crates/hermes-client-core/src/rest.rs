@@ -9,11 +9,12 @@ use hermes_proto::api::{
     CallRingRequest, ChangePasswordRequest, ChangeUsernameRequest, ChannelPosition,
     CreateChannelRequest, CreateDmRequest, CreateInviteRequest, CreateRoleRequest,
     CreateSpaceRequest, EditMessageRequest, HistoryQuery, InstanceResponse, LoginRequest,
-    NotificationSettingRequest, OverrideRequest, RegisterRequest, RemoveAttachmentResponse,
-    RolePosition, SearchQuery, SearchResponse, SendMessageRequest, SessionInfo, SessionPatch,
-    TransferSpaceRequest, UpdateChannelRequest, UpdateMeRequest, UpdateMemberRequest,
-    UpdatePrivacyRequest, UpdateRoleRequest, UpdateSpaceRequest, UserProfile, VoiceJoinRequest,
-    VoiceJoinResponse, VoiceSelfStateRequest, VoiceStatePatchRequest,
+    NotificationSettingRequest, OverrideRequest, PreloginRequest, PreloginResponse,
+    RegisterRequest, RemoveAttachmentResponse, RolePosition, SearchQuery, SearchResponse,
+    SendMessageRequest, SessionInfo, SessionPatch, TransferSpaceRequest, UpdateChannelRequest,
+    UpdateMeRequest, UpdateMemberRequest, UpdatePrivacyRequest, UpdateRoleRequest,
+    UpdateSpaceRequest, UserProfile, VoiceJoinRequest, VoiceJoinResponse, VoiceSelfStateRequest,
+    VoiceStatePatchRequest,
 };
 use hermes_proto::compat::Lenient;
 use hermes_proto::e2ee::{
@@ -338,6 +339,14 @@ impl Rest {
         self.call(Method::POST, "/auth/register", Some(req)).await
     }
 
+    /// How `username`'s password is turned into what [`Self::login`] sends.
+    pub async fn prelogin(&self, username: &str) -> Result<PreloginResponse> {
+        let req = PreloginRequest {
+            username: username.to_owned(),
+        };
+        self.call(Method::POST, "/auth/prelogin", Some(&req)).await
+    }
+
     pub async fn login(&self, req: &LoginRequest) -> Result<AuthResponse> {
         self.call(Method::POST, "/auth/login", Some(req)).await
     }
@@ -384,17 +393,9 @@ impl Rest {
     }
 
     /// Replaces my key backup; the answer has no `data`.
-    /// `base`: the version `data` was made from, 0 for the first.
-    pub async fn put_key_backup(&self, data: String, base: u32) -> Result<KeyBackup> {
-        self.call(
-            Method::PUT,
-            "/users/@me/key-backup",
-            Some(&PutKeyBackup {
-                data,
-                base_version: Some(base),
-            }),
-        )
-        .await
+    pub async fn put_key_backup(&self, req: &PutKeyBackup) -> Result<KeyBackup> {
+        self.call(Method::PUT, "/users/@me/key-backup", Some(req))
+            .await
     }
 
     pub async fn delete_key_backup(&self) -> Result<()> {

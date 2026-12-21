@@ -212,6 +212,7 @@ impl Identity {
             sign_key: keys.sign_key,
             dh_key: keys.dh_key,
             signature: keys.signature,
+            account: false,
         }
     }
 

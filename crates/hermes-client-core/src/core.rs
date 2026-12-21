@@ -13,6 +13,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use hermes_proto::api::{HistoryQuery, InstanceResponse, LoginRequest, RegisterRequest};
+use hermes_proto::compat::{features, has_feature};
 use hermes_proto::gateway::{ServerEvent, SpaceSnapshot};
 use hermes_proto::id::Id;
 use hermes_proto::markup;
@@ -24,8 +25,11 @@ use tokio::time::Instant;
 use crate::address::{AddressError, Fingerprint, HostPort};
 use crate::config::{self, ClientConfig, ConfigError, ConfigPaths, InstanceEntry};
 use crate::gateway::{self, Command, ConnStatus, Gateway, GatewayEvent};
+use crate::key_backup::{PASSWORD_ASKED, derive};
+use crate::key_transfer::{AccountKey, LockKey};
 use crate::known_hosts::KnownHosts;
 use crate::notify::{self, Notification};
+use crate::password::{self, UnlockSecret};
 use crate::read_marks::LocalReadMarks;
 use crate::rest::{self, Rest};
 use crate::store::{
@@ -481,6 +485,7 @@ pub(crate) struct Inner {
     pub(crate) accounts: crate::secure::Accounts,
     /// Recovery keys and device links (`key_recovery`).
     pub(crate) recovery: crate::key_recovery::Recovery,
+    pub(crate) backups: crate::key_backup::Backups,
     /// What I have read, kept on this device while syncing read marks is off.
     local_reads: Mutex<LocalReadMarks>,
     /// [`CoreOptions::channel_state_max_age`], in milliseconds.
@@ -632,6 +637,7 @@ impl Core {
                 voice,
                 accounts: Mutex::default(),
                 recovery: Default::default(),
+                backups: Default::default(),
                 notified: Mutex::default(),
             }),
         };
@@ -1001,11 +1007,11 @@ impl Core {
         Ok(true)
     }
 
-    /// Fails unless the host's certificate is trusted (CA-valid or pinned).
-    async fn check_trusted(&self, host: &HostPort) -> Result<()> {
+    /// What the host is; fails unless its certificate is trusted (CA-valid or pinned).
+    async fn check_trusted(&self, host: &HostPort) -> Result<InstanceResponse> {
         let probe = self.probe_instance(host).await?;
         match probe.cert {
-            CertStatus::Trusted | CertStatus::Pinned => Ok(()),
+            CertStatus::Trusted | CertStatus::Pinned => Ok(probe.info),
             CertStatus::Unknown => Err(CoreError::UntrustedCertificate(probe.fingerprint)),
             CertStatus::Changed { pinned } => Err(CoreError::CertificateChanged {
                 pinned,
@@ -1054,20 +1060,45 @@ impl Core {
         totp: Option<&str>,
         restore: bool,
     ) -> Result<InstanceId> {
-        self.check_trusted(host).await?;
+        let info = self.check_trusted(host).await?;
         let rest = Rest::new(host, self.trust(host))?;
+        // The name without its tag, as saved with the account.
+        let name = username.trim().trim_start_matches('@');
+        let name = name.split('#').next().unwrap_or_default();
+        let kdf = if has_feature(&info.features, features::EASY_SIGN_IN) {
+            rest.prelogin(username).await?.kdf
+        } else {
+            None
+        };
+        let secrets = match &kdf {
+            Some(kdf) => Some(derive(password, kdf).await?),
+            None => {
+                let stays = self
+                    .config()
+                    .account_on(host, name)
+                    .is_some_and(|e| e.password_stays_here);
+                if stays {
+                    return Err(CoreError::Refused(PASSWORD_ASKED.to_owned()));
+                }
+                None
+            }
+        };
         let res = rest
             .login(&LoginRequest {
                 username: username.into(),
-                password: password.into(),
+                password: secrets
+                    .as_ref()
+                    .map_or_else(|| password.to_owned(), |s| s.sign_in.to_string()),
                 device_name: self.device_name(),
                 device: self.device_details(),
                 totp: totp.map(str::to_owned),
                 restore,
+                derived: secrets.is_some(),
             })
             .await?;
         self.end_replaced(host, &res.user.user.username).await;
-        self.signed_in(host, &res.user.user.username, &res.token)
+        let unlock = secrets.map(|s| s.unlock);
+        self.signed_in(host, &res.user.user.username, &res.token, unlock)
     }
 
     /// Before signing in again as an account this device already has: ends that account's old
@@ -1089,6 +1120,7 @@ impl Core {
         }
     }
 
+    /// Creates an account whose password opens its messages on any device ("Easy sign-in").
     pub async fn register(
         &self,
         host: &HostPort,
@@ -1096,19 +1128,52 @@ impl Core {
         password: &str,
         invite: Option<&str>,
     ) -> Result<InstanceId> {
-        self.check_trusted(host).await?;
+        self.register_with(host, username, password, invite, true)
+            .await
+    }
+
+    /// [`Core::register`]; without `easy`, the password only signs in, and a new device needs a
+    /// recovery key or another device to read older messages.
+    pub async fn register_with(
+        &self,
+        host: &HostPort,
+        username: &str,
+        password: &str,
+        invite: Option<&str>,
+        easy: bool,
+    ) -> Result<InstanceId> {
+        let info = self.check_trusted(host).await?;
         let rest = Rest::new(host, self.trust(host))?;
-        let res = rest
-            .register(&RegisterRequest {
-                username: username.into(),
-                password: password.into(),
-                invite_code: invite.map(str::to_owned),
-                device_name: self.device_name(),
-                device: self.device_details(),
-            })
-            .await?;
+        let mut request = RegisterRequest {
+            username: username.into(),
+            password: password.into(),
+            invite_code: invite.map(str::to_owned),
+            device_name: self.device_name(),
+            device: self.device_details(),
+            kdf: None,
+            password_lock: None,
+        };
+        let mut unlock = None;
+        if has_feature(&info.features, features::EASY_SIGN_IN) {
+            if password::strength(password, username) == password::Strength::Weak {
+                return Err(CoreError::Refused(password::TOO_WEAK.to_owned()));
+            }
+            let kdf = password::new_kdf();
+            let secrets = derive(password, &kdf).await?;
+            request.password = secrets.sign_in.to_string();
+            request.kdf = Some(kdf);
+            if easy {
+                // The backup starts empty with this key; the first connection fills it.
+                let public = LockKey::of_password(&secrets.unlock).public();
+                let lock = LockKey::seal(&public, &AccountKey::generate())
+                    .map_err(|err| CoreError::Encryption(err.to_string()))?;
+                request.password_lock = Some(lock);
+            }
+            unlock = Some(secrets.unlock);
+        }
+        let res = rest.register(&request).await?;
         self.end_replaced(host, &res.user.user.username).await;
-        self.signed_in(host, &res.user.user.username, &res.token)
+        self.signed_in(host, &res.user.user.username, &res.token, unlock)
     }
 
     /// `GET /invites/{code}` without signing in: what an invite leads to (space name, icon,
@@ -1121,14 +1186,21 @@ impl Core {
 
     /// Saves the sign-in and connects. Signing in again as a saved account keeps its place and
     /// what was set for it (colour, mute, status); a new account goes last with the next colour.
-    fn signed_in(&self, host: &HostPort, username: &str, token: &str) -> Result<InstanceId> {
+    /// `unlock` comes with a password that was not sent itself.
+    fn signed_in(
+        &self,
+        host: &HostPort,
+        username: &str,
+        token: &str,
+        unlock: Option<UnlockSecret>,
+    ) -> Result<InstanceId> {
         let config = self.config();
         let id = config.account_id_for(host, username);
         self.inner
             .tokens
             .set(&id, username, token)
             .map_err(|e| CoreError::Io(format!("could not store the token: {e}")))?;
-        let entry = match config.instance(&id) {
+        let mut entry = match config.instance(&id) {
             Some(old) => InstanceEntry {
                 url: host.clone(),
                 username: username.to_owned(),
@@ -1141,6 +1213,10 @@ impl Core {
                 ..InstanceEntry::new(id.clone(), host.clone(), username.to_owned())
             },
         };
+        if let Some(unlock) = unlock {
+            entry.password_stays_here = true;
+            self.note_unlock(&id, unlock);
+        }
         self.update_config(
             |config| match config.instances.iter_mut().find(|i| i.id == id) {
                 Some(slot) => *slot = entry.clone(),

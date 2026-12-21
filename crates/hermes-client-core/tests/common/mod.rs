@@ -90,7 +90,8 @@ pub(super) async fn eventually(core: &Core, what: &str, f: impl Fn(&Store) -> bo
     }
 }
 
-/// Registers and connects; returns the instance ID once `ready` arrived.
+/// Registers and connects; returns the instance ID once `ready` arrived. The account is on
+/// "Recovery key only", so a new device starts without its keys; `live_sign_in.rs` has the rest.
 pub(super) async fn sign_up(
     server: &TestServer,
     core: &Core,
@@ -101,7 +102,7 @@ pub(super) async fn sign_up(
     core.trust_fingerprint(&server.host, server.fingerprint)
         .unwrap();
     let inst = core
-        .register(&server.host, username, "correct horse", invite)
+        .register_with(&server.host, username, "correct horse", invite, false)
         .await
         .unwrap();
     wait_status(events, &inst, ConnStatus::Connected).await;
@@ -119,6 +120,36 @@ pub(super) fn general(core: &Core, inst: &str) -> (Id, Id) {
         .find(|c| c.name.as_deref() == Some("general"))
         .unwrap();
     (space.space.id, channel.id)
+}
+
+/// Another device, signed in to the server without a `Core`.
+pub(super) async fn plain_sign_in(
+    server: &TestServer,
+    username: &str,
+    device: &str,
+) -> hermes_client_core::rest::Rest {
+    let rest = hermes_client_core::rest::Rest::new(
+        &server.host,
+        hermes_client_core::tls::Trust::Pinned(server.fingerprint),
+    )
+    .unwrap();
+    let kdf = rest.prelogin(username).await.unwrap().kdf.unwrap();
+    let secrets = hermes_client_core::password::derive("correct horse", &kdf)
+        .await
+        .unwrap();
+    let auth = rest
+        .login(&hermes_client_core::proto::api::LoginRequest {
+            username: username.into(),
+            password: secrets.sign_in.to_string(),
+            device_name: device.into(),
+            device: Default::default(),
+            totp: None,
+            restore: false,
+            derived: true,
+        })
+        .await
+        .unwrap();
+    rest.with_token(&auth.token)
 }
 
 /// Until the server hands out a device for `user`.

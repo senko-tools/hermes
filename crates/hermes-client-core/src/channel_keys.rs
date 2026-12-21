@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 use crate::config::write_atomic;
 use crate::core::{Core, CoreError, CoreEvent, Result, now_ms};
 use crate::e2ee;
-use crate::key_transfer::KeyBundle;
+use crate::key_transfer::{AccountPart, KeyBundle};
 use crate::rest;
 use crate::secure::{AccountKeys, DEVICES_MAX_AGE_MS};
 use crate::store::{Changed, HistoryAnchor};
@@ -57,6 +57,8 @@ pub(crate) struct KeyRing {
     /// This account's earlier device keys, brought over from another device or a recovery key:
     /// direct messages sealed for those devices open here too.
     earlier: Vec<e2ee::Identity>,
+    /// What the backup says of the account itself; its inbox is among `earlier`.
+    account: Option<AccountPart>,
     /// The file could not be read and was set aside.
     damaged: bool,
 }
@@ -112,6 +114,8 @@ struct Stored<K> {
     /// `KeyRing::earlier`, as `Identity::to_secret`.
     #[serde(default)]
     devices: Vec<K>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account: Option<AccountPart>,
 }
 
 impl KeyRing {
@@ -129,6 +133,7 @@ impl KeyRing {
                         keys,
                         pins: Pins::default(),
                         devices: Vec::new(),
+                        account: None,
                     })
                 })
         });
@@ -136,8 +141,8 @@ impl KeyRing {
         if damaged && let Some(path) = &path {
             let _ = std::fs::rename(path, path.with_extension("damaged"));
         }
-        let (list, pins, devices) =
-            stored.map_or_else(Default::default, |s| (s.keys, s.pins, s.devices));
+        let (list, pins, devices, account) =
+            stored.map_or_else(Default::default, |s| (s.keys, s.pins, s.devices, s.account));
         for (channel, epoch, key) in list {
             if let Ok(key) = e2ee::decode_key(&key) {
                 keys.insert((channel, epoch), key);
@@ -154,8 +159,45 @@ impl KeyRing {
             keys,
             pins,
             earlier,
+            account,
             damaged,
         }
+    }
+
+    pub(crate) fn account(&self) -> Option<&AccountPart> {
+        self.account.as_ref()
+    }
+
+    pub(crate) fn set_account(&mut self, account: Option<AccountPart>) {
+        if self.account != account {
+            self.account = account;
+            self.save();
+        }
+    }
+
+    fn identity(&self, device: &str) -> Option<&e2ee::Identity> {
+        self.earlier.iter().find(|i| i.device_id() == device)
+    }
+
+    /// The account's own key pair.
+    pub(crate) fn inbox(&self) -> Option<&e2ee::Identity> {
+        self.identity(self.account.as_ref()?.inbox.as_ref()?)
+    }
+
+    /// Whether the key pair `part` names is here.
+    pub(crate) fn has_inbox(&self, part: &AccountPart) -> bool {
+        part.inbox
+            .as_ref()
+            .is_some_and(|id| self.identity(id).is_some())
+    }
+
+    /// Makes a key pair for the account; its device ID, to go in its [`AccountPart`].
+    pub(crate) fn new_inbox(&mut self) -> String {
+        let inbox = e2ee::Identity::generate();
+        let id = inbox.device_id().to_owned();
+        self.earlier.push(inbox);
+        self.save();
+        id
     }
 
     pub(crate) fn damaged(&self) -> bool {
@@ -182,6 +224,8 @@ impl KeyRing {
                     (*channel, *epoch, e2ee::encode_key(key).to_string())
                 })
                 .collect(),
+            account: self.account.clone(),
+            account_key: None,
         }
     }
 
@@ -357,6 +401,7 @@ impl KeyRing {
             keys: list,
             pins: self.pins.clone(),
             devices: devices.iter().map(|s| s.as_str()).collect(),
+            account: self.account.clone(),
         };
         let Ok(plain) = serde_json::to_vec(&stored).map(Zeroizing::new) else {
             return;
@@ -397,6 +442,8 @@ pub(crate) struct ChannelKeyCache {
     states: HashMap<Id, ChannelState>,
     asked_at: HashMap<Id, i64>,
     waiting: Vec<KeyRequest>,
+    /// The epoch up to which the keys sealed for the account itself were looked at.
+    inbox_seen: HashMap<Id, u32>,
     /// Channels already warned about, so that it is said once.
     warned: HashSet<Id>,
 }
@@ -475,6 +522,8 @@ impl Core {
             // Turned down once: the server then keeps them from me, and takes another's.
             self.ask_for_keys_of(inst, keys, channel, wrong).await;
         }
+        self.look_in_inbox(inst, keys, channel, response.current_epoch, response.policy)
+            .await;
         let mut policy = response.policy;
         let loosened = keys.ring.lock_any().pin_policy(channel, &mut policy);
         if loosened && keys.channels.lock_any().warned.insert(channel) {
@@ -494,6 +543,71 @@ impl Core {
         Ok(state)
     }
 
+    /// Takes the keys that were sealed for the account while none of its devices was signed in.
+    /// In an approved channel this device, once let in, also hands the account the current key:
+    /// it is then among those the next one goes to. Once per epoch and run.
+    async fn look_in_inbox(
+        &self,
+        inst: &str,
+        keys: &AccountKeys,
+        channel: Id,
+        current: u32,
+        policy: KeyPolicy,
+    ) {
+        let (inbox, lacking) = {
+            let ring = keys.ring.lock_any();
+            let Some(inbox) = ring.inbox().map(|i| i.public(keys.me)) else {
+                return;
+            };
+            let held = ring.epochs(channel);
+            (inbox, (1..=current).any(|e| !held.contains(&e)))
+        };
+        let approved = policy.handover == KeyHandover::Approved;
+        let seen = keys.channels.lock_any().inbox_seen.get(&channel).copied();
+        if current == 0 || seen == Some(current) || !(lacking || approved) {
+            return;
+        }
+        let Ok(rest) = self.rest(inst) else {
+            return;
+        };
+        let Ok(response) = rest.channel_keys(channel, &inbox.device_id).await else {
+            return;
+        };
+        for sealed in &response.keys {
+            if keys.ring.lock_any().get(channel, sealed.epoch).is_none() {
+                let check = response.checks.iter().find(|c| c.epoch == sealed.epoch);
+                self.open_sealed_key(inst, keys, channel, sealed, check)
+                    .await;
+            }
+        }
+        let has_current = response.keys.iter().any(|k| k.epoch == current);
+        let key = keys.ring.lock_any().get(channel, current);
+        // Not let in yet: there is nothing to hand over, so this looks again later.
+        if approved && !has_current && key.is_none() {
+            return;
+        }
+        keys.channels.lock_any().inbox_seen.insert(channel, current);
+        if approved
+            && !has_current
+            && let Some(key) = key
+        {
+            let sealed = e2ee::seal_channel_key(
+                &keys.identity,
+                keys.me,
+                channel,
+                current,
+                &key,
+                keys.me,
+                &inbox,
+            );
+            if let Ok(sealed) = sealed
+                && let Err(err) = rest.deliver_channel_keys(channel, vec![sealed]).await
+            {
+                tracing::debug!("the account itself could not be given a key: {err}");
+            }
+        }
+    }
+
     fn has_key_safety(&self, inst: &str) -> bool {
         self.store()
             .instance(inst)
@@ -509,12 +623,11 @@ impl Core {
         user: Id,
         device: &str,
     ) -> Result<Option<hermes_proto::e2ee::DeviceKeys>> {
-        let known = || keys.directory.lock_any().device(user, device).cloned();
-        if let Some(found) = known() {
+        if let Some(found) = keys.known_device(user, device) {
             return Ok(Some(found));
         }
         self.fetch_devices(inst, keys, &[user], 0).await?;
-        Ok(known())
+        Ok(keys.known_device(user, device))
     }
 
     /// Checks a key handed to this device and keeps it. Only what its pinned sender signed
@@ -538,7 +651,15 @@ impl Core {
             }
             Err(_) => return Opened::Unsure,
         };
-        let key = match e2ee::open_channel_key(&keys.identity, channel, sealed, &sender) {
+        let opened = if sealed.device == keys.identity.device_id() {
+            e2ee::open_channel_key(&keys.identity, channel, sealed, &sender)
+        } else {
+            match keys.ring.lock_any().identity(&sealed.device) {
+                Some(own) => e2ee::open_channel_key(own, channel, sealed, &sender),
+                None => Err(e2ee::E2eeError::NotForThisDevice),
+            }
+        };
+        let key = match opened {
             Ok(key) => key,
             Err(err) => {
                 tracing::warn!("a key of channel {channel} failed to open: {err}");

@@ -18,9 +18,15 @@ use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::e2ee::{E2eeError, b64, random, unb64, unb64_array};
+use crate::password::UnlockSecret;
 
 const RECOVERY_INFO: &[u8] = b"hermes-e2ee/v1/recovery";
 const RECOVERY_AAD: &[u8] = b"hermes-e2ee/v1/recovery-bundle";
+const ACCOUNT_INFO: &[u8] = b"hermes-e2ee/v1/account";
+const ACCOUNT_AAD: &[u8] = b"hermes-e2ee/v1/account-bundle";
+const PASSWORD_LOCK_INFO: &[u8] = b"hermes-e2ee/v1/password-lock";
+const RECOVERY_LOCK_INFO: &[u8] = b"hermes-e2ee/v1/recovery-lock";
+const LOCK_INFO: &[u8] = b"hermes-e2ee/v1/lock";
 const LINK_KEY_INFO: &[u8] = b"hermes-e2ee/v1/link-key";
 const LINK_NUMBER_INFO: &[u8] = b"hermes-e2ee/v1/link-number";
 const LINK_AAD: &[u8] = b"hermes-e2ee/v1/link-bundle";
@@ -39,6 +45,25 @@ pub struct KeyBundle {
     pub identities: Vec<String>,
     /// `(channel, epoch, key)`, keys as `e2ee::encode_key`.
     pub channel_keys: Vec<(Id, u32, String)>,
+    /// What belongs to the account rather than a device (backups since easy sign-in).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<AccountPart>,
+    /// Only over a device link: what opens the backup, so the new device keeps it up too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_key: Option<String>,
+}
+
+/// The account's own part of its backup (docs/e2ee.md, "Easy sign-in").
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountPart {
+    /// The device ID of the account's own key pair; its secret is among the identities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<String>,
+    /// The public halves of [`LockKey`]s: what may open the backup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
 }
 
 impl Drop for KeyBundle {
@@ -47,6 +72,7 @@ impl Drop for KeyBundle {
         self.channel_keys
             .iter_mut()
             .for_each(|(_, _, key)| key.zeroize());
+        self.account_key.zeroize();
     }
 }
 
@@ -55,7 +81,8 @@ impl KeyBundle {
     pub fn covers(&self, other: &KeyBundle) -> bool {
         let keys: std::collections::HashSet<(Id, u32)> =
             self.channel_keys.iter().map(|(c, e, _)| (*c, *e)).collect();
-        other.identities.iter().all(|i| self.identities.contains(i))
+        self.account == other.account
+            && other.identities.iter().all(|i| self.identities.contains(i))
             && other
                 .channel_keys
                 .iter()
@@ -106,7 +133,105 @@ fn derive(secret: &[u8], salt: &[u8], info: &[u8]) -> Zeroizing<[u8; 32]> {
     key
 }
 
+/// What an account's backup is sealed with: random, kept by each of its devices, and on the
+/// server only inside locks ([`LockKey`]).
+#[derive(Clone)]
+pub struct AccountKey(Zeroizing<[u8; 32]>);
+
+impl AccountKey {
+    pub fn generate() -> AccountKey {
+        AccountKey(Zeroizing::new(random()))
+    }
+
+    pub fn to_secret(&self) -> Zeroizing<String> {
+        Zeroizing::new(b64(self.0.as_slice()))
+    }
+
+    pub fn from_secret(secret: &str) -> Option<AccountKey> {
+        unb64_array(secret).ok().map(Zeroizing::new).map(AccountKey)
+    }
+
+    fn key(&self, user: Id) -> Zeroizing<[u8; 32]> {
+        derive(self.0.as_slice(), &user.0.to_be_bytes(), ACCOUNT_INFO)
+    }
+
+    pub fn seal(&self, bundle: &KeyBundle) -> Result<String, E2eeError> {
+        let aad = [ACCOUNT_AAD, &bundle.user.0.to_be_bytes()].concat();
+        seal(&self.key(bundle.user), &aad, &bundle.to_bytes()?)
+    }
+
+    /// Undoes [`Self::seal`]; `Tampered` for the wrong key.
+    pub fn open(&self, user: Id, sealed: &str) -> Result<KeyBundle, E2eeError> {
+        let aad = [ACCOUNT_AAD, &user.0.to_be_bytes()].concat();
+        KeyBundle::from_bytes(&open(&self.key(user), &aad, sealed)?, user)
+    }
+}
+
+/// The key pair a password or a recovery key makes. Its public half locks the account key, so a
+/// device that knows it can lock a new one without the secret itself.
+pub struct LockKey(StaticSecret);
+
+impl LockKey {
+    pub fn of_password(unlock: &UnlockSecret) -> LockKey {
+        LockKey(StaticSecret::from(*derive(
+            unlock.0.as_slice(),
+            &[],
+            PASSWORD_LOCK_INFO,
+        )))
+    }
+
+    pub fn of_recovery(key: &RecoveryKey, user: Id) -> LockKey {
+        LockKey(StaticSecret::from(*derive(
+            key.0.as_slice(),
+            &user.0.to_be_bytes(),
+            RECOVERY_LOCK_INFO,
+        )))
+    }
+
+    pub fn public(&self) -> String {
+        b64(PublicKey::from(&self.0).as_bytes())
+    }
+
+    fn wrap(shared: &[u8], once: &[u8], public: &[u8]) -> Zeroizing<[u8; 32]> {
+        derive(shared, &[once, public].concat(), LOCK_INFO)
+    }
+
+    /// Locks `key` for whoever has the secret of `public`.
+    pub fn seal(public: &str, key: &AccountKey) -> Result<String, E2eeError> {
+        let public: [u8; 32] = unb64_array(public)?;
+        let secret = StaticSecret::from(random::<32>());
+        let once = PublicKey::from(&secret).to_bytes();
+        let shared = secret.diffie_hellman(&PublicKey::from(public));
+        if !shared.was_contributory() {
+            return Err(E2eeError::Tampered);
+        }
+        let wrap = LockKey::wrap(shared.as_bytes(), &once, &public);
+        let sealed = seal(&wrap, LOCK_INFO, key.0.as_slice())?;
+        Ok(b64(&[once.as_slice(), &unb64(&sealed)?].concat()))
+    }
+
+    /// Undoes [`Self::seal`]; `Tampered` for a lock of another key.
+    pub fn open(&self, lock: &str) -> Result<AccountKey, E2eeError> {
+        let lock = unb64(lock)?;
+        if lock.len() < 32 {
+            return Err(E2eeError::Malformed);
+        }
+        let (once, sealed) = lock.split_at(32);
+        let once: [u8; 32] = once.try_into().map_err(|_| E2eeError::Malformed)?;
+        let shared = self.0.diffie_hellman(&PublicKey::from(once));
+        let public = PublicKey::from(&self.0).to_bytes();
+        let wrap = LockKey::wrap(shared.as_bytes(), &once, &public);
+        let key = open(&wrap, LOCK_INFO, &b64(sealed))?;
+        let key: [u8; 32] = key
+            .as_slice()
+            .try_into()
+            .map_err(|_| E2eeError::Malformed)?;
+        Ok(AccountKey(Zeroizing::new(key)))
+    }
+}
+
 /// The account's own recovery key.
+#[derive(Clone)]
 pub struct RecoveryKey(Zeroizing<[u8; 32]>);
 
 impl RecoveryKey {
@@ -276,6 +401,8 @@ mod tests {
             user,
             identities: vec!["secret-one".into(), "secret-two".into()],
             channel_keys: vec![(Id(7), 1, "key".into())],
+            account: None,
+            account_key: None,
         }
     }
 
@@ -305,6 +432,31 @@ mod tests {
             Err(E2eeError::Tampered)
         ));
         assert!(key.open(Id(2), &sealed).is_err());
+    }
+
+    #[test]
+    fn a_lock_opens_with_its_own_secret_only() {
+        let key = AccountKey::generate();
+        let sealed = key.seal(&bundle(Id(1))).unwrap();
+        let unlock = UnlockSecret(Zeroizing::new(random()));
+        let recovery = RecoveryKey::generate();
+        let (by_password, by_recovery) = (
+            LockKey::of_password(&unlock),
+            LockKey::of_recovery(&recovery, Id(1)),
+        );
+        let lock = LockKey::seal(&by_password.public(), &key).unwrap();
+        let opened = by_password.open(&lock).unwrap();
+        assert_eq!(opened.open(Id(1), &sealed).unwrap().identities.len(), 2);
+        assert!(by_recovery.open(&lock).is_err());
+        assert!(by_password.open(&lock[..40]).is_err());
+        assert!(lock.len() <= hermes_proto::e2ee::MAX_KEY_LOCK_CHARS);
+        // Another account's, or a key that is not this backup's.
+        assert!(opened.open(Id(2), &sealed).is_err());
+        assert!(AccountKey::generate().open(Id(1), &sealed).is_err());
+        assert_ne!(
+            by_recovery.public(),
+            LockKey::of_recovery(&recovery, Id(2)).public()
+        );
     }
 
     #[test]

@@ -153,6 +153,9 @@ debug = "line-tables-only"
 # The audio path is real-time: unoptimized DSP in debug builds falls behind when two voice
 # clients and a server share one slow CI runner. Optimize just these crates in dev/test builds.
 [profile.dev.package]
+# A password takes a tenth of a second on purpose: unoptimized it is seconds.
+argon2 = { opt-level = 3 }
+blake2 = { opt-level = 3 }
 hermes-audio = { opt-level = 3 }
 opus = { opt-level = 3 }
 opusic-sys = { opt-level = 3 }

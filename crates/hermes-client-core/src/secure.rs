@@ -66,6 +66,17 @@ pub(crate) struct AccountKeys {
     pub(crate) serving: tokio::sync::Mutex<()>,
 }
 
+impl AccountKeys {
+    /// The keys of someone's device, if known. This device knows itself, also while the server
+    /// does not list it yet: right after signing up, before it was published.
+    pub(crate) fn known_device(&self, user: Id, device: &str) -> Option<DeviceKeys> {
+        if user == self.me && device == self.identity.device_id() {
+            return Some(self.identity.public(user));
+        }
+        self.directory.lock_any().device(user, device).cloned()
+    }
+}
+
 /// The keys of each instance's account, from its first `ready` on.
 pub(crate) type Accounts = Mutex<HashMap<InstanceId, Arc<AccountKeys>>>;
 
@@ -427,12 +438,7 @@ impl Core {
             return;
         };
         let author = message.author.id;
-        let known = keys
-            .directory
-            .lock_any()
-            .device(author, &envelope.device)
-            .cloned();
-        let sender = match known {
+        let sender = match keys.known_device(author, &envelope.device) {
             Some(sender) => Some(sender),
             None => {
                 // A page of messages from a device nobody lists asks only once.
@@ -441,10 +447,7 @@ impl Core {
                 if !recently && let Err(err) = self.fetch_devices(inst, &keys, &[author], 0).await {
                     tracing::warn!("could not ask for {author}'s encryption keys: {err}");
                 }
-                keys.directory
-                    .lock_any()
-                    .device(author, &envelope.device)
-                    .cloned()
+                keys.known_device(author, &envelope.device)
             }
         };
         let Some(sender) = sender else {
@@ -790,7 +793,8 @@ impl Core {
                 Self::secret_slot(me),
                 format!("e2ee-ring-{me}"),
                 format!("e2ee-index-{me}"),
-                format!("e2ee-recovery-{me}"),
+                crate::key_backup::recovery_slot(me),
+                crate::key_backup::account_slot(me),
             ] {
                 if let Err(err) = tokens.delete(inst, &slot) {
                     tracing::warn!("could not delete a key of {inst}: {err}");
