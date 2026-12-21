@@ -128,6 +128,24 @@ pub struct SealedChannelKey {
     pub key: String,
     /// `sender_device`'s signature over all of the above and the channel.
     pub sig: String,
+    /// Made with the channel key itself over who it is for: only someone who holds the key can
+    /// have let this device in, whatever the server says. Older clients send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
+}
+
+/// What the maker of a channel's key said it is, without giving it away: a device handed another
+/// key under the same number notices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpochCheck {
+    pub epoch: u32,
+    /// Who started the epoch, and with which device.
+    pub user_id: Id,
+    pub device: String,
+    /// A hash of the key, base64.
+    pub hash: String,
+    /// `device`'s signature over the hash, the epoch and the channel.
+    pub sig: String,
 }
 
 /// `GET /channels/{id}/keys`.
@@ -145,6 +163,9 @@ pub struct ChannelKeysResponse {
     pub policy: KeyPolicy,
     /// The keys sealed for the device that asked.
     pub keys: Vec<SealedChannelKey>,
+    /// What those keys must be, for epochs whose maker said so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<EpochCheck>,
 }
 
 /// `GET /channels/{id}/keys/members`.
@@ -154,6 +175,9 @@ pub struct KeyMembers {
     pub users: Vec<Id>,
     /// Those who hold its current key.
     pub holders: Vec<Id>,
+    /// The current key as handed to each device: who was let in, for a client to check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handovers: Vec<SealedChannelKey>,
 }
 
 /// `POST /channels/{id}/keys/epochs`.
@@ -161,6 +185,8 @@ pub struct KeyMembers {
 pub struct StartEpochRequest {
     pub epoch: u32,
     pub keys: Vec<SealedChannelKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<EpochCheck>,
 }
 
 /// `PUT /channels/{id}/keys`.
@@ -173,6 +199,28 @@ pub struct DeliverKeysRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestKeysRequest {
     pub device: String,
+    /// The epochs whose key the device has already, from wherever.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<u32>,
+    /// Epochs whose key was handed over but is not the right one: someone else may replace it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected: Vec<u32>,
+}
+
+/// `POST /users/@me/key-requests`: asks for every key a device lacks, in all channels that share
+/// their past with new devices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestAllKeysRequest {
+    pub device: String,
+    /// The keys it has already: a channel and its epochs.
+    #[serde(default)]
+    pub held: Vec<HeldKeys>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldKeys {
+    pub channel_id: Id,
+    pub epochs: Vec<u32>,
 }
 
 /// A device waiting for a channel's keys.
@@ -181,6 +229,18 @@ pub struct KeyRequest {
     pub channel_id: Id,
     pub user_id: Id,
     pub device: String,
+    /// The epochs whose key it has already: only the others are missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<u32>,
+}
+
+impl KeyRequest {
+    /// Whether both are the same device asking for the same channel, however far they got.
+    pub fn same_device(&self, other: &KeyRequest) -> bool {
+        self.channel_id == other.channel_id
+            && self.user_id == other.user_id
+            && self.device == other.device
+    }
 }
 
 /// The longest key backup a server keeps, as base64 (docs/e2ee.md, "Recovery key").
@@ -202,6 +262,11 @@ pub struct KeyBackup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutKeyBackup {
     pub data: String,
+    /// The version this one was made from (0: there was none). The server refuses it with
+    /// `CONFLICT` when another device was quicker, or when it is missing and a backup exists, so
+    /// no device replaces keys it has not seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_version: Option<u32>,
 }
 
 /// The longest sealed keys a device link carries, as base64.

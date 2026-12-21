@@ -41,6 +41,10 @@ pub mod features {
     /// `GET /admin/health`: numbers about the running server for instance admins.
     pub const SERVER_HEALTH: &str = "server_health";
 
+    /// A device can ask for all its channel keys at once (`POST /users/@me/key-requests`), a
+    /// request stays until every key came, and wrong keys can be turned down.
+    pub const KEY_SAFETY: &str = "key_safety";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
@@ -50,6 +54,7 @@ pub mod features {
         INSTANCE_OWNER,
         KEY_RECOVERY,
         SERVER_HEALTH,
+        KEY_SAFETY,
     ];
 }
 
