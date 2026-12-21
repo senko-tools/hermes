@@ -331,12 +331,14 @@ Encrypted server channels, see `docs/e2ee.md`. The types are in `hermes_proto::e
 
 | Call | What it does |
 | --- | --- |
-| `GET /channels/{id}/keys?device=` | current epoch, whether it must be replaced, the rules, this device's sealed keys |
+| `GET /channels/{id}/keys?device=` | current epoch, whether it must be replaced, the rules, this device's sealed keys, and the `checks` they must fit |
 | `PUT /channels/{id}/keys` | hands keys of existing epochs to devices (`MANAGE_SPACE` if the channel is approved) |
-| `GET /channels/{id}/keys/members` | who can read the channel, who holds its current key |
+| `GET /channels/{id}/keys/members` | who can read the channel, who holds its current key, and the `handovers` that let each device in |
 | `POST /channels/{id}/keys/epochs` | starts the next epoch; `409 CONFLICT` if someone else got there first |
-| `POST /channels/{id}/keys/requests` | this device lacks the channel's keys |
-| `GET /users/@me/key-requests` | devices waiting for keys of channels I can read |
+| `POST /channels/{id}/keys/requests` | this device lacks keys of the channel: `held` are the epochs it has, `rejected` those it was handed wrong keys for |
+| `POST /users/@me/key-requests` | asks for all keys this device lacks, in channels that share their past (feature `key_safety`) |
+| `GET /users/@me/key-requests` | devices waiting for keys of channels I can read, with what each has (`held`) |
+| `GET`/`PUT`/`DELETE /users/@me/key-backup` | my keys sealed with my recovery key; `PUT` names the version it was made from (`base_version`, 0 for none) and gets `409 CONFLICT` if that is not the current one |
 | `GET`/`PUT /spaces/{id}/key-policy` | a server's rules; only its owner can change them |
 | `GET`/`PUT /channels/{id}/key-policy` | what a channel changes of them; the owner or an administrator |
 

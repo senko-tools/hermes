@@ -20,7 +20,15 @@ How to write it:
   - Clicks always go through it, so its click-through switch and key are gone
   - It is turned on and set up only in Settings, Voice: the overlay button in the voice panel is gone
 
+- A new device asks for the keys of all your channels when you sign in, so they are readable even if nobody is online when you first open them
+- Settings, Privacy says when your account has a recovery key made on another device, and when a backup has not worked
+
 ### Fixed
+- Setting up a recovery key on a second device could replace the good backup of your keys with a nearly empty one. Hermes now asks for the recovery key you already have, and only replaces it if you say you lost it
+- Your devices no longer overwrite each other's keys in the backup, and a device with an old recovery key can't put it back: the key you saved last always opens your backup
+- A key backup that fails is tried again until it works
+- A new device that got only some of a channel's keys now gets the rest too, and a wrong key handed over by someone is turned down and replaced
+- In channels where new devices need approval, a new key no longer goes to devices nobody approved, and approving someone now works where earlier messages are hidden
 - The overlay's settings in Settings, Voice (show the overlay and its opacity) now save; before, they flipped straight back
 
 ## 1.5.1

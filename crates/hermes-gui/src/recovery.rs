@@ -5,9 +5,9 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div};
-use hermes_client_core::InstanceId;
 use hermes_client_core::key_recovery::{KeyLinkView, LinkStage};
 use hermes_client_core::proto::id::Id;
+use hermes_client_core::{CoreError, InstanceId};
 
 use crate::modal::{dialog, error_line, heading, paragraph};
 use crate::shell::Shell;
@@ -25,10 +25,15 @@ pub enum RecoveryDialog {
         inst: InstanceId,
         key: SharedString,
         typed: Entity<InputState>,
+        /// In place of a backup this device cannot open, after the person chose that.
+        replace: bool,
         busy: bool,
         error: Option<String>,
         _events: Subscription,
     },
+    /// The account has a recovery key already, made on another device: use that one, or lose
+    /// what only its backup holds.
+    Exists { inst: InstanceId },
     /// Typing my recovery key on this device to bring my keys here.
     Restore {
         inst: InstanceId,
@@ -84,10 +89,25 @@ impl Shell {
         cx.notify();
     }
 
-    /// A new recovery key (or a new one in place of the old).
+    /// A new recovery key (or a new one in place of the old). When the account has one this
+    /// device does not know, that comes first.
     pub fn open_recovery_setup(
         &mut self,
         inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.core.has_key_backup(&inst) == Some(true) && !self.core.recovery_key_on(&inst) {
+            self.show_recovery(RecoveryDialog::Exists { inst }, cx);
+            return;
+        }
+        self.show_new_recovery_key(inst, false, window, cx);
+    }
+
+    fn show_new_recovery_key(
+        &mut self,
+        inst: InstanceId,
+        replace: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -98,6 +118,7 @@ impl Shell {
                 inst,
                 key,
                 typed,
+                replace,
                 busy: false,
                 error: None,
                 _events: events,
@@ -187,6 +208,7 @@ impl Shell {
                 inst,
                 key,
                 typed,
+                replace,
                 busy,
                 error,
                 ..
@@ -203,14 +225,21 @@ impl Shell {
                 *busy = true;
                 *error = None;
                 let (core, inst, key) = (self.core.clone(), inst.clone(), key.to_string());
+                let (replace, account) = (*replace, inst.clone());
                 self.run(
                     cx,
                     async move {
-                        core.turn_on_recovery_key(&inst, &key)
-                            .await
-                            .map_err(|e| e.to_string())
+                        if replace {
+                            core.replace_recovery_key(&inst, &key).await
+                        } else {
+                            core.turn_on_recovery_key(&inst, &key).await
+                        }
                     },
-                    |this, result, _, cx| match result {
+                    move |this, result, _, cx| match result {
+                        // Made on another device since this one looked.
+                        Err(CoreError::BackupExists) => {
+                            this.show_recovery(RecoveryDialog::Exists { inst: account }, cx);
+                        }
                         Ok(()) => {
                             this.close_later(DIALOG, |s| s.recovery = None, cx);
                             this.success("Recovery key on: your keys are backed up", cx);
@@ -220,7 +249,7 @@ impl Shell {
                                 &mut this.recovery
                             {
                                 *busy = false;
-                                *error = Some(err);
+                                *error = Some(err.to_string());
                             }
                             cx.notify();
                         }
@@ -287,7 +316,7 @@ impl Shell {
                     },
                 );
             }
-            Some(RecoveryDialog::Link { .. }) | None => {}
+            Some(RecoveryDialog::Link { .. } | RecoveryDialog::Exists { .. }) | None => {}
         }
         cx.notify();
     }
@@ -398,6 +427,34 @@ impl Shell {
                         .enabled(ready && !busy)
                         .on_click(|this, _, cx| this.submit_recovery(cx))
                         .render(self, cx),
+                    ]))
+            }
+            RecoveryDialog::Exists { inst } => {
+                let (use_inst, replace_inst) = (inst.clone(), inst.clone());
+                body.child(heading("You already have a recovery key"))
+                    .child(paragraph(
+                        "It was made on another of your devices. Enter it here, and your older \
+                         messages open on this device too.",
+                    ))
+                    .child(paragraph(
+                        "If you lost it, you can make a new one. The old backup is then deleted: \
+                         messages that only it can open, and that none of your devices can, are \
+                         lost for good.",
+                    ))
+                    .child(buttons(vec![
+                        cancel("Cancel"),
+                        crate::ui::Button::new("recovery-replace", "I lost it, make a new one")
+                            .danger()
+                            .on_click(move |this, window, cx| {
+                                this.show_new_recovery_key(replace_inst.clone(), true, window, cx);
+                            })
+                            .render(self, cx),
+                        crate::ui::Button::new("recovery-use", "Enter my key")
+                            .primary()
+                            .on_click(move |this, window, cx| {
+                                this.open_recovery_restore(use_inst.clone(), window, cx);
+                            })
+                            .render(self, cx),
                     ]))
             }
             RecoveryDialog::Restore {
@@ -645,6 +702,21 @@ impl Shell {
             this.set_config(|c| c.privacy.recovery_suggested = true, cx);
         };
         let setup_inst = inst.clone();
+        // Made on another device: entering it is what helps here, never a second one.
+        let made_elsewhere = self.core.has_key_backup(inst) == Some(true);
+        let (text, go) = if made_elsewhere {
+            (
+                "Your account has a recovery key. Enter it here to read your older messages on \
+                 this device too.",
+                "Enter it",
+            )
+        } else {
+            (
+                "Only your devices can read these messages. A recovery key keeps them readable \
+                 if you lose this one.",
+                "Set up",
+            )
+        };
         Some(
             div()
                 .flex()
@@ -665,21 +737,22 @@ impl Shell {
                     16.,
                     theme::accent(),
                 ))
-                .child(div().flex_1().min_w(px(200.)).child(
-                    "Only your devices can read these messages. A recovery key keeps them \
-                     readable if you lose this one.",
-                ))
+                .child(div().flex_1().min_w(px(200.)).child(text))
                 .child(
                     crate::ui::Button::new("recovery-suggest-later", "Not now")
                         .on_click(move |this, _, cx| answered(this, cx))
                         .render(self, cx),
                 )
                 .child(
-                    crate::ui::Button::new("recovery-suggest-go", "Set up")
+                    crate::ui::Button::new("recovery-suggest-go", go)
                         .primary()
                         .on_click(move |this, window, cx| {
                             answered(this, cx);
-                            this.open_recovery_setup(setup_inst.clone(), window, cx);
+                            if made_elsewhere {
+                                this.open_recovery_restore(setup_inst.clone(), window, cx);
+                            } else {
+                                this.open_recovery_setup(setup_inst.clone(), window, cx);
+                            }
                         })
                         .render(self, cx),
                 )

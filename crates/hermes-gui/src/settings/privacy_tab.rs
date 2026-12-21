@@ -142,19 +142,30 @@ impl Shell {
     /// The recovery key, and bringing keys to this device (docs/e2ee.md, "Keeping your keys").
     fn recovery_rows(&self, inst: &InstanceId, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let on = self.core.recovery_key_on(inst);
-        let hint = if on {
-            let when = self.core.backed_up_at(inst).map(|at| {
-                let ago = hermes_client_core::time::ago(
-                    hermes_client_core::now_ms(),
-                    at,
-                    self.utc_offset,
-                );
-                format!(" Last backed up {}.", ago.to_lowercase())
-            });
+        let elsewhere = !on && self.core.has_key_backup(inst) == Some(true);
+        let ago = |at: i64| {
+            hermes_client_core::time::ago(hermes_client_core::now_ms(), at, self.utc_offset)
+                .to_lowercase()
+        };
+        let hint = if let Some(since) = self.core.backup_failing_since(inst).filter(|_| on) {
+            format!(
+                "On, but the newest keys are not backed up: it has not worked since {}. Hermes \
+                 keeps trying.",
+                ago(since)
+            )
+        } else if on {
+            let when = self
+                .core
+                .backed_up_at(inst)
+                .map(|at| format!(" Last backed up {}.", ago(at)));
             format!(
                 "On: your server keeps your keys, sealed so only this key opens them.{}",
                 when.unwrap_or_default()
             )
+        } else if elsewhere {
+            "On for your account, but not on this device: enter it here, and this device reads \
+             your older messages and joins the backup."
+                .to_owned()
         } else {
             "Keeps your older messages readable if you lose all your devices. Off.".to_owned()
         };
@@ -180,7 +191,8 @@ impl Shell {
                     .render(self, cx),
             )
         } else {
-            crate::ui::Button::new("recovery-set-up", "Set up")
+            let label = if elsewhere { "Enter it…" } else { "Set up" };
+            crate::ui::Button::new("recovery-set-up", label)
                 .primary()
                 .on_click(move |this, window, cx| {
                     this.open_recovery_setup(a.clone(), window, cx);

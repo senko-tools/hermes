@@ -62,7 +62,17 @@ Whoever writes first makes key 1. When someone who holds the current key can no 
 were removed, lost the permission, or a device was revoked), the next person to write makes a new one for those who
 remain. A device that lacks a channel's keys asks for them; each key handed over is sealed for that one device and
 signed by the device handing it over. They are kept in a key ring on disk, encrypted with a key from the OS
-credential store.
+credential store. The server keeps the sealed copies and the requests, so the two devices never have to be online
+at the same time: a request waits for a device that has the keys, and the sealed keys wait for the one that asked.
+
+- A device asks for everything it lacks when it signs in (`POST /users/@me/key-requests`), except in channels that
+  hide their past, where each request makes a new key and only opening the channel asks. A request says which keys
+  the device has, and stays until it has all it may get.
+- Each handover carries a **proof** made with the channel key over the device it is for. In an *Approved* channel the
+  next key goes only to devices with such a proof, because a server could make up a device, but not a proof. (For
+  handovers from clients before this, a device this client has long known counts.)
+- Whoever makes a key signs a **check**, a hash of it. A device handed a key that does not fit, or does not open,
+  turns it down, and then only another device can hand over that one again.
 
 Two rules decide who gets keys. A server sets them (only its owner); a channel may differ (the owner or an administrator):
 
@@ -70,8 +80,8 @@ Two rules decide who gets keys. A server sets them (only its owner); a channel m
   lets each new device in, in the server's Encryption settings.
 - **New members can read earlier messages.** When off, a new member's arrival starts a new key and they get only
   that one. This is enforced by the keys, not by the server hiding anything.
-  A member asks for keys when they first open the channel, so what was written between joining and that moment stays
-  closed to them too.
+  There, a member asks for keys when they first open the channel, so what was written between joining and that moment
+  stays closed to them too.
 
 Changing a rule never takes back keys someone already has. Messages from before channels were encrypted stay readable,
 marked "not encrypted". A server may turn the requirement off with `privacy.require_channel_encryption`.
@@ -111,7 +121,9 @@ written. Two ways bring the keys of earlier devices to a new one, so it reads th
 - **With a recovery key**, for when every device is gone. It is 32 random bytes shown as 52 Crockford base32
   characters (`XXXX-XXXX-...`). The bundle is sealed with XChaCha20-Poly1305 under HKDF of that key (the user
   id as salt) and kept on the server as an opaque blob (`/users/@me/key-backup`, up to 1 MiB, versioned). It
-  follows new keys a few seconds after they arrive. Setting it up asks for the key's last four characters
+  follows new keys a few seconds after they arrive, and is tried again until that works. A device always takes in what
+  the backup has before it writes, and names the version it started from; the server refuses the write if another
+  device was quicker. A device whose recovery key no longer opens the backup drops that key and writes nothing. Setting it up asks for the key's last four characters
   back, so it is not turned on unsaved. Turning it off deletes the server's copy; a new key replaces it.
   The key itself is kept in the system's credential store on the device that made it, and nowhere else.
 
