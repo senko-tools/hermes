@@ -109,7 +109,10 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .delete(key_recovery::end_link)
                 .layer(DefaultBodyLimit::max(key_recovery::BODY_LIMIT)),
         )
-        .route("/users/@me/key-requests", get(channel_keys::requests))
+        .route(
+            "/users/@me/key-requests",
+            get(channel_keys::requests).post(channel_keys::request_all),
+        )
         .route(
             "/channels/{id}/keys",
             get(channel_keys::get).put(channel_keys::deliver),

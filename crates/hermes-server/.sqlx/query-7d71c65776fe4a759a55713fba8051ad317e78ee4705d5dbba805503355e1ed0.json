@@ -1,0 +1,45 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.channel_id, e.epoch AS \"epoch!: i64\",\n                  EXISTS (SELECT 1 FROM channel_keys k\n                          WHERE k.channel_id = e.channel_id AND k.epoch = e.epoch\n                            AND k.user_id = ? AND k.device_id = ? AND k.rejected = 0)\n                    AS \"handed!: bool\"\n           FROM channel_key_epochs e\n           WHERE e.channel_id IN (SELECT value FROM json_each(?))",
+  "describe": {
+    "columns": [
+      {
+        "name": "channel_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channel_key_epochs",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "name": "epoch!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channel_key_epochs",
+            "name": "epoch"
+          }
+        }
+      },
+      {
+        "name": "handed!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7d71c65776fe4a759a55713fba8051ad317e78ee4705d5dbba805503355e1ed0"
+}

@@ -10,8 +10,8 @@ use axum::http::StatusCode;
 use hermes_proto::ErrorCode;
 use hermes_proto::e2ee::{
     ChannelKeysQuery, ChannelKeysResponse, DeliverKeysRequest, KeyHandover, KeyMembers, KeyPolicy,
-    KeyPolicyOverride, KeyRequest, MAX_CHANNEL_KEYS, RequestKeysRequest, SealedChannelKey,
-    StartEpochRequest,
+    KeyPolicyOverride, KeyRequest, MAX_CHANNEL_KEYS, RequestAllKeysRequest, RequestKeysRequest,
+    SealedChannelKey, StartEpochRequest,
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
@@ -26,6 +26,8 @@ use crate::time::now_ms;
 
 /// Longest base64 or ID value in a sealed key.
 const MAX_FIELD_CHARS: usize = 256;
+/// Most epochs one request can name: far more than a channel gets in years.
+const MAX_EPOCHS: usize = 4096;
 
 /// The server of a channel `user` can read. Anything else has no keys.
 fn space_of(cache: &Cache, channel: Id, user: Id) -> ApiResult<Id> {
@@ -53,6 +55,10 @@ fn check_keys(cache: &Cache, channel: Id, sender: Id, keys: &[SealedChannelKey])
             || fields
                 .iter()
                 .any(|f| f.is_empty() || f.len() > MAX_FIELD_CHARS)
+            || key
+                .proof
+                .as_ref()
+                .is_some_and(|p| p.is_empty() || p.len() > MAX_FIELD_CHARS)
         {
             return Err(validate::field_error("keys", "contains a malformed key"));
         }
@@ -105,11 +111,13 @@ pub async fn get(
                     .contains(Permissions::VIEW_CHANNEL)
         })
     };
+    let checks = db::channel_keys::checks(&state.db.read, channel).await?;
     Ok(Json(ChannelKeysResponse {
         current_epoch,
         rotate_needed,
         policy,
         keys,
+        checks,
     }))
 }
 
@@ -132,7 +140,12 @@ pub async fn members(
         .into_iter()
         .map(|(user, _)| user)
         .collect();
-    Ok(Json(KeyMembers { users, holders }))
+    let handovers = db::channel_keys::handovers(&state.db.read, channel, current).await?;
+    Ok(Json(KeyMembers {
+        users,
+        holders,
+        handovers,
+    }))
 }
 
 /// Starts the next epoch with its key for everyone it is meant for.
@@ -142,27 +155,41 @@ pub async fn start_epoch(
     Path(channel): Path<Id>,
     Json(req): Json<StartEpochRequest>,
 ) -> ApiResult<StatusCode> {
-    {
+    let space = {
         let cache = state.cache();
-        space_of(&cache, channel, auth.user_id)?;
+        let space = space_of(&cache, channel, auth.user_id)?;
         // Replacing the key stops everyone's sends for a moment, so reading is not enough.
         let perms = cache.channel_permissions(channel, auth.user_id);
         if !perms.intersects(Permissions::SEND_MESSAGES | Permissions::MANAGE_SPACE) {
             return Err(Error::forbidden("You cannot replace this channel's key"));
         }
         check_keys(&cache, channel, auth.user_id, &req.keys)?;
+        space
+    };
+    if let Some(check) = &req.check
+        && (check.user_id != auth.user_id
+            || check.epoch != req.epoch
+            || [&check.device, &check.hash, &check.sig]
+                .iter()
+                .any(|f| f.is_empty() || f.len() > MAX_FIELD_CHARS))
+    {
+        return Err(validate::field_error("check", "is malformed"));
     }
+    let policy = db::channel_keys::policy(&state.db.read, channel, space).await?;
     if req.keys.iter().any(|k| k.epoch != req.epoch) {
         return Err(validate::field_error("keys", "must all be of this epoch"));
     }
     let mut tx = state.db.write.begin().await?;
-    if !db::channel_keys::start_epoch(&mut tx, channel, req.epoch, auth.user_id, now_ms()).await? {
+    let check = req.check.as_ref();
+    let (by, now) = (auth.user_id, now_ms());
+    if !db::channel_keys::start_epoch(&mut tx, channel, req.epoch, by, check, now).await? {
         return Err(Error::new(
             ErrorCode::Conflict,
             "Someone else replaced this channel's key first",
         ));
     }
-    db::channel_keys::store_keys(&mut tx, channel, &req.keys).await?;
+    db::channel_keys::store_keys(&mut tx, channel, &req.keys, policy.new_members_read_history)
+        .await?;
     tx.commit().await?;
     publish_delivered(&state, channel, &req.keys);
     state.publish(
@@ -200,13 +227,25 @@ pub async fn deliver(
         }
     }
     let mut tx = state.db.write.begin().await?;
-    db::channel_keys::store_keys(&mut tx, channel, &req.keys).await?;
+    db::channel_keys::store_keys(&mut tx, channel, &req.keys, policy.new_members_read_history)
+        .await?;
     tx.commit().await?;
     publish_delivered(&state, channel, &req.keys);
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// This device has no keys for the channel: asks whoever can hand them over.
+/// That `device` is one of the caller's, and in use.
+async fn own_device(state: &AppState, user: Id, device: &str) -> ApiResult<()> {
+    let mine = db::devices::of_user(&state.db.read, user).await?;
+    if mine.iter().any(|d| d.device_id == device && !d.revoked) {
+        Ok(())
+    } else {
+        Err(validate::field_error("device", "is not a device of yours"))
+    }
+}
+
+/// This device lacks keys of the channel: asks whoever can hand them over. Asking again says
+/// what it has by now, and which keys it was handed are wrong.
 pub async fn request(
     State(state): State<Arc<AppState>>,
     auth: Auth,
@@ -214,27 +253,116 @@ pub async fn request(
     Json(req): Json<RequestKeysRequest>,
 ) -> ApiResult<StatusCode> {
     space_of(&state.cache(), channel, auth.user_id)?;
-    let mine = db::devices::of_user(&state.db.read, auth.user_id).await?;
-    if !mine.iter().any(|d| d.device_id == req.device && !d.revoked) {
-        return Err(validate::field_error("device", "is not a device of yours"));
+    if req.held.len() > MAX_EPOCHS || req.rejected.len() > MAX_EPOCHS {
+        return Err(validate::field_error("held", "is too long"));
     }
-    let new = db::channel_keys::add_request(
-        &state.db.write,
-        channel,
-        auth.user_id,
-        &req.device,
-        now_ms(),
-    )
-    .await?;
-    if new {
-        state.publish(
-            ServerEvent::ChannelKeyRequest(KeyRequest {
+    own_device(&state, auth.user_id, &req.device).await?;
+    let mut tx = state.db.write.begin().await?;
+    let (user, device) = (auth.user_id, req.device.as_str());
+    if !req.rejected.is_empty() {
+        db::channel_keys::reject(&mut tx, channel, user, device, &req.rejected).await?;
+    }
+    let new =
+        db::channel_keys::add_request(&mut tx, channel, user, device, &req.held, now_ms()).await?;
+    tx.commit().await?;
+    if new || !req.rejected.is_empty() {
+        publish_request(
+            &state,
+            KeyRequest {
                 channel_id: channel,
                 user_id: auth.user_id,
                 device: req.device,
-            }),
-            Audience::Channel(channel),
+                held: req.held,
+            },
         );
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn publish_request(state: &AppState, request: KeyRequest) {
+    let channel = request.channel_id;
+    state.publish(
+        ServerEvent::ChannelKeyRequest(request),
+        Audience::Channel(channel),
+    );
+}
+
+/// The message channels of servers I can read.
+fn readable_channels(cache: &Cache, user: Id) -> Vec<(Id, Id)> {
+    cache
+        .channels
+        .iter()
+        .filter(|(_, c)| c.channel.kind.has_messages())
+        .filter_map(|(id, c)| Some((*id, c.channel.space_id?)))
+        .filter(|(_, space)| {
+            cache
+                .spaces
+                .get(space)
+                .is_some_and(|space| space.members.contains_key(&user))
+        })
+        .filter(|(id, _)| {
+            cache
+                .channel_permissions(*id, user)
+                .contains(Permissions::VIEW_CHANNEL)
+        })
+        .collect()
+}
+
+/// A device that just signed in asks for every key it lacks at once, so its channels are ready
+/// before they are opened. Channels that hide their past are left out: each request there makes
+/// a new key, which is only worth it for a channel someone opens.
+pub async fn request_all(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Json(req): Json<RequestAllKeysRequest>,
+) -> ApiResult<StatusCode> {
+    if req.held.iter().map(|h| h.epochs.len() + 1).sum::<usize>() > 4 * MAX_EPOCHS {
+        return Err(validate::field_error("held", "is too long"));
+    }
+    own_device(&state, auth.user_id, &req.device).await?;
+    let channels = readable_channels(&state.cache(), auth.user_id);
+    let ids: Vec<Id> = channels.iter().map(|(id, _)| *id).collect();
+    let epochs =
+        db::channel_keys::epochs_for_device(&state.db.read, &ids, auth.user_id, &req.device)
+            .await?;
+    let mut asking = Vec::new();
+    for (channel, space) in channels {
+        let Some(epochs) = epochs.get(&channel) else {
+            continue;
+        };
+        let held = req
+            .held
+            .iter()
+            .find(|h| h.channel_id == channel)
+            .map(|h| h.epochs.clone())
+            .unwrap_or_default();
+        if epochs.iter().all(|(e, handed)| *handed || held.contains(e)) {
+            continue;
+        }
+        let policy = db::channel_keys::policy(&state.db.read, channel, space).await?;
+        if policy.new_members_read_history {
+            asking.push(KeyRequest {
+                channel_id: channel,
+                user_id: auth.user_id,
+                device: req.device.clone(),
+                held,
+            });
+        }
+    }
+    let mut tx = state.db.write.begin().await?;
+    let mut new = Vec::new();
+    for request in asking {
+        let (user, device) = (request.user_id, request.device.as_str());
+        let channel = request.channel_id;
+        if db::channel_keys::add_request(&mut tx, channel, user, device, &request.held, now_ms())
+            .await?
+        {
+            new.push(request);
+        }
+    }
+    tx.commit().await?;
+    for request in new {
+        publish_request(&state, request);
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -244,25 +372,10 @@ pub async fn requests(
     State(state): State<Arc<AppState>>,
     auth: Auth,
 ) -> ApiResult<Json<Vec<KeyRequest>>> {
-    let mine: Vec<Id> = {
-        let cache = state.cache();
-        cache
-            .channels
-            .iter()
-            .filter(|(_, c)| {
-                c.channel
-                    .space_id
-                    .and_then(|space| cache.spaces.get(&space))
-                    .is_some_and(|space| space.members.contains_key(&auth.user_id))
-            })
-            .map(|(id, _)| *id)
-            .filter(|&id| {
-                cache
-                    .channel_permissions(id, auth.user_id)
-                    .contains(Permissions::VIEW_CHANNEL)
-            })
-            .collect()
-    };
+    let mine: Vec<Id> = readable_channels(&state.cache(), auth.user_id)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
     let waiting = db::channel_keys::requests_in(&state.db.read, &mine).await?;
     let cache = state.cache();
     Ok(Json(

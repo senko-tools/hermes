@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::State;
 use axum::http::StatusCode;
+use hermes_proto::ErrorCode;
 use hermes_proto::e2ee::{
     KEY_LINK_TTL_MS, KeyBackup, KeyLink, KeyLinkStep, MAX_KEY_BACKUP_CHARS, MAX_KEY_LINK_CHARS,
     PutKeyBackup, StartKeyLink,
@@ -68,7 +69,9 @@ pub async fn get_backup(
         .ok_or_else(|| Error::not_found("key backup"))
 }
 
-/// `PUT /users/@me/key-backup`: replaces the backup; answers with the stored one, without its data.
+/// `PUT /users/@me/key-backup`: replaces the backup it was made from; answers with the stored
+/// one, without its data. A client from before `base_version` can only make the first: it would
+/// overwrite keys it never saw.
 pub async fn put_backup(
     State(state): State<Arc<AppState>>,
     auth: Auth,
@@ -79,8 +82,16 @@ pub async fn put_backup(
         return Err(Error::bad_request("Malformed or too large key backup"));
     }
     let now = now_ms();
-    let mut conn = state.db.write.acquire().await?;
-    let version = db::key_backups::put(&mut conn, auth.user_id, &req.data, now).await?;
+    let mut tx = state.db.write.begin().await?;
+    let base = req.base_version.unwrap_or(0);
+    let Some(version) = db::key_backups::put(&mut tx, auth.user_id, &req.data, base, now).await?
+    else {
+        return Err(Error::new(
+            ErrorCode::Conflict,
+            "Another device changed your key backup first",
+        ));
+    };
+    tx.commit().await?;
     Ok(Json(KeyBackup {
         version,
         data: String::new(),

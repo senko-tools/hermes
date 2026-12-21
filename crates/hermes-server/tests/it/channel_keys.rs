@@ -602,3 +602,89 @@ async fn deleting_a_banned_members_messages_removes_their_ciphertext() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+/// Problem 5 of round 56: a key of one epoch does not answer a device that lacks others too.
+#[tokio::test]
+async fn a_request_waits_until_the_device_has_every_key() {
+    const DEVICE: &str = "0000000000000000000000000000b0b0";
+    let server = server("keys-partial").await;
+    let (owner, owner_id, space) = server.owner().await;
+    let (bob, bob_id) = server.member(&owner, &space, "bob").await;
+    let general = server.channel_id(&space, "general");
+    publish_device(&server, &bob, DEVICE).await;
+    for epoch in [1, 2] {
+        let mine = json!([key(epoch, &owner_id, "d", &owner_id)]);
+        start_epoch(&server, &owner, &general, epoch, mine).await;
+    }
+    server
+        .post(
+            &format!("/channels/{general}/keys/requests"),
+            Some(&bob),
+            json!({ "device": DEVICE }),
+        )
+        .await
+        .ok();
+    let deliver = async |epoch| {
+        server
+            .put(
+                &format!("/channels/{general}/keys"),
+                Some(&owner),
+                json!({ "keys": [key(epoch, &bob_id, DEVICE, &owner_id)] }),
+            )
+            .await
+            .ok();
+        let waiting = server
+            .get("/users/@me/key-requests", Some(&owner))
+            .await
+            .ok();
+        waiting.as_array().unwrap().len()
+    };
+    assert_eq!(deliver(2).await, 1, "the first key is still missing");
+    assert_eq!(deliver(1).await, 0, "every key is there");
+}
+
+#[tokio::test]
+async fn a_key_turned_down_is_replaced_by_another_device_only() {
+    const DEVICE: &str = "0000000000000000000000000000b0b0";
+    let server = server("keys-rejected").await;
+    let (owner, owner_id, space) = server.owner().await;
+    let (carol, carol_id) = server.member(&owner, &space, "carol").await;
+    let (bob, bob_id) = server.member(&owner, &space, "bob").await;
+    let general = server.channel_id(&space, "general");
+    publish_device(&server, &bob, DEVICE).await;
+    let first = json!([
+        key(1, &owner_id, "d", &owner_id),
+        key(1, &bob_id, DEVICE, &owner_id)
+    ]);
+    start_epoch(&server, &owner, &general, 1, first).await;
+    server
+        .post(
+            &format!("/channels/{general}/keys/requests"),
+            Some(&bob),
+            json!({ "device": DEVICE, "rejected": [1] }),
+        )
+        .await
+        .ok();
+    let held = keys_of(&server, &bob, &general, DEVICE).await;
+    assert_eq!(held["keys"], json!([]));
+
+    let path = format!("/channels/{general}/keys");
+    let same = json!({ "keys": [key(1, &bob_id, DEVICE, &owner_id)] });
+    server.put(&path, Some(&owner), same).await.ok();
+    let held = keys_of(&server, &bob, &general, DEVICE).await;
+    assert_eq!(held["keys"], json!([]), "the same device's again");
+
+    let mut right = key(1, &bob_id, DEVICE, &carol_id);
+    right["sender_device"] = json!("carols-device");
+    server
+        .put(&path, Some(&carol), json!({ "keys": [right] }))
+        .await
+        .ok();
+    let held = keys_of(&server, &bob, &general, DEVICE).await;
+    assert_eq!(held["keys"][0]["sender_device"], "carols-device");
+    let waiting = server
+        .get("/users/@me/key-requests", Some(&owner))
+        .await
+        .ok();
+    assert_eq!(waiting, json!([]));
+}

@@ -30,6 +30,14 @@ impl TestServer {
         format!("127.0.0.1:{}", self.port)
     }
 
+    /// Runs `sql` on its database, for tests that need a server that misbehaves.
+    pub async fn sql(&self, sql: String) {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&self.state.db.write)
+            .await
+            .expect("the test's sql runs");
+    }
+
     /// The code of [`TestServer::link`].
     pub fn setup_code(&self) -> &str {
         let path = self.link.split('#').next().unwrap_or_default();

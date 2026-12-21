@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.epoch AS \"epoch!: i64\" FROM channel_key_epochs e\n           WHERE e.channel_id = ?1\n             AND e.epoch NOT IN (SELECT value FROM json_each(?2))\n             AND NOT EXISTS (\n               SELECT 1 FROM channel_keys k\n               WHERE k.channel_id = ?1 AND k.epoch = e.epoch AND k.user_id = ?3\n                 AND k.device_id = ?4 AND k.rejected = 0)\n           ORDER BY e.epoch DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "epoch!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channel_key_epochs",
+            "name": "epoch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e4b8e9fd4d710e5f2dddcf98391de1fd15d3c3fd5eae9f2ddf02a17c9b2b32c6"
+}

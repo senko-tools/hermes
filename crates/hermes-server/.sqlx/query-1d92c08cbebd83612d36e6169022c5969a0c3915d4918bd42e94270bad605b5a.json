@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT epoch AS \"epoch!: i64\", sender_id, sender_device, eph, key, sig\n           FROM channel_keys\n           WHERE channel_id = ? AND user_id = ? AND device_id = ? ORDER BY epoch",
+  "query": "SELECT epoch AS \"epoch!: i64\", sender_id, sender_device, eph, key, sig, proof\n           FROM channel_keys\n           WHERE channel_id = ? AND user_id = ? AND device_id = ? AND rejected = 0\n           ORDER BY epoch",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "sig"
           }
         }
+      },
+      {
+        "name": "proof",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_keys",
+            "name": "proof"
+          }
+        }
       }
     ],
     "parameters": {
@@ -79,8 +90,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "ffdc1f672ece559b0752b29ae3e2c99eecfc07dd3e1f67ff3c4f53649ac0f81b"
+  "hash": "1d92c08cbebd83612d36e6169022c5969a0c3915d4918bd42e94270bad605b5a"
 }

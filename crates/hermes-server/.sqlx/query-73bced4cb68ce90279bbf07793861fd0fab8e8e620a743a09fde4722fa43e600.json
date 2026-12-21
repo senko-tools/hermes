@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT held FROM channel_key_requests\n         WHERE channel_id = ? AND user_id = ? AND device_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "held",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_key_requests",
+            "name": "held"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "73bced4cb68ce90279bbf07793861fd0fab8e8e620a743a09fde4722fa43e600"
+}

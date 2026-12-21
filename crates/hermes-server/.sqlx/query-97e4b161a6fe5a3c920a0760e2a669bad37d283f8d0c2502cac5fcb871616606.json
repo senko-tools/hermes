@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT k.user_id AS \"user_id!: i64\",\n                  COALESCE(MIN(d.revoked_at IS NULL), 1) AS \"live!: i64\"\n           FROM channel_keys k\n           LEFT JOIN devices d ON d.user_id = k.user_id AND d.device_id = k.device_id\n           WHERE k.channel_id = ? AND k.epoch = ?\n           GROUP BY k.user_id",
+  "query": "SELECT k.user_id AS \"user_id!: i64\",\n                  COALESCE(MIN(d.revoked_at IS NULL), 1) AS \"live!: i64\"\n           FROM channel_keys k\n           LEFT JOIN devices d ON d.user_id = k.user_id AND d.device_id = k.device_id\n           WHERE k.channel_id = ? AND k.epoch = ? AND k.rejected = 0\n           GROUP BY k.user_id",
   "describe": {
     "columns": [
       {
@@ -29,5 +29,5 @@
       false
     ]
   },
-  "hash": "c9185710a098ee0740afaf42a5823a7ad6c16f486dd23280217de7528fb210d2"
+  "hash": "97e4b161a6fe5a3c920a0760e2a669bad37d283f8d0c2502cac5fcb871616606"
 }

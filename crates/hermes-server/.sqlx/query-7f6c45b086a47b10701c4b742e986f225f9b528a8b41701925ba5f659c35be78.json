@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT epoch AS \"epoch!: i64\", created_by, check_device AS \"device!\",\n                  check_hash AS \"hash!\", check_sig AS \"sig!\"\n           FROM channel_key_epochs\n           WHERE channel_id = ? AND check_device IS NOT NULL AND check_hash IS NOT NULL\n             AND check_sig IS NOT NULL\n           ORDER BY epoch",
+  "describe": {
+    "columns": [
+      {
+        "name": "epoch!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channel_key_epochs",
+            "name": "epoch"
+          }
+        }
+      },
+      {
+        "name": "created_by",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channel_key_epochs",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "name": "device!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_key_epochs",
+            "name": "check_device"
+          }
+        }
+      },
+      {
+        "name": "hash!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_key_epochs",
+            "name": "check_hash"
+          }
+        }
+      },
+      {
+        "name": "sig!",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_key_epochs",
+            "name": "check_sig"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "7f6c45b086a47b10701c4b742e986f225f9b528a8b41701925ba5f659c35be78"
+}

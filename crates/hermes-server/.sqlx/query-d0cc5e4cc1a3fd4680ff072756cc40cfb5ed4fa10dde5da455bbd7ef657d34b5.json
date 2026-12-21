@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT user_id, device_id, sender_id, sender_device, eph, key, sig, proof\n           FROM channel_keys WHERE channel_id = ? AND epoch = ? AND rejected = 0",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channel_keys",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "device_id",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_keys",
+            "name": "device_id"
+          }
+        }
+      },
+      {
+        "name": "sender_id",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channel_keys",
+            "name": "sender_id"
+          }
+        }
+      },
+      {
+        "name": "sender_device",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_keys",
+            "name": "sender_device"
+          }
+        }
+      },
+      {
+        "name": "eph",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_keys",
+            "name": "eph"
+          }
+        }
+      },
+      {
+        "name": "key",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_keys",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "sig",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_keys",
+            "name": "sig"
+          }
+        }
+      },
+      {
+        "name": "proof",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channel_keys",
+            "name": "proof"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "d0cc5e4cc1a3fd4680ff072756cc40cfb5ed4fa10dde5da455bbd7ef657d34b5"
+}

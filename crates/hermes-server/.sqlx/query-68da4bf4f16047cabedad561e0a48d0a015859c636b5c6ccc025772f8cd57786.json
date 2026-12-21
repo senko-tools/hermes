@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO channel_keys\n               (channel_id, epoch, user_id, device_id, sender_id, sender_device, eph, key, sig,\n                proof)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n             ON CONFLICT (channel_id, epoch, user_id, device_id) DO UPDATE SET\n               sender_id = excluded.sender_id, sender_device = excluded.sender_device,\n               eph = excluded.eph, key = excluded.key, sig = excluded.sig,\n               proof = excluded.proof, rejected = 0\n             WHERE (channel_keys.rejected = 0 AND channel_keys.sender_id = excluded.sender_id)\n                OR (channel_keys.rejected = 1\n                    AND channel_keys.sender_device <> excluded.sender_device)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "68da4bf4f16047cabedad561e0a48d0a015859c636b5c6ccc025772f8cd57786"
+}

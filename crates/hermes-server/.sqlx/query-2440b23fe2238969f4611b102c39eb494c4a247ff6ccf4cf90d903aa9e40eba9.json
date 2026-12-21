@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE channel_key_requests SET held = ?\n         WHERE channel_id = ? AND user_id = ? AND device_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "2440b23fe2238969f4611b102c39eb494c4a247ff6ccf4cf90d903aa9e40eba9"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO channel_key_epochs\n           (channel_id, epoch, created_by, created_at, check_device, check_hash, check_sig)\n         VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "2333cc5e7eecc89a2f23272272b0fc1ea8d681b0eb005a8d2ef7aecde8c604ca"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE channel_keys SET rejected = 1\n         WHERE channel_id = ? AND user_id = ? AND device_id = ?\n           AND epoch IN (SELECT value FROM json_each(?))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "12702525ca3579539c9f79ec364e56e0a43ed558d06c6403cffe46de2c520c2c"
+}

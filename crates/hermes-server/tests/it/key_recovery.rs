@@ -41,11 +41,23 @@ async fn a_key_backup_is_kept_per_account_and_counts_up() {
         .put(
             "/users/@me/key-backup",
             Some(&alice),
-            json!({ "data": "YWdhaW4=" }),
+            json!({ "data": "YWdhaW4=", "base_version": 1 }),
         )
         .await
         .ok();
     assert_eq!(second["version"], 2);
+    // Made from an older one, from none, or by a client that does not say: refused, so no
+    // device overwrites keys it has not seen.
+    for base in [json!(1), json!(0), json!(null)] {
+        server
+            .put(
+                "/users/@me/key-backup",
+                Some(&alice),
+                json!({ "data": "b2xk", "base_version": base }),
+            )
+            .await
+            .err(409, "CONFLICT");
+    }
     let kept = server.get("/users/@me/key-backup", Some(&alice)).await.ok();
     assert_eq!(
         (kept["version"].as_u64(), kept["data"].as_str()),

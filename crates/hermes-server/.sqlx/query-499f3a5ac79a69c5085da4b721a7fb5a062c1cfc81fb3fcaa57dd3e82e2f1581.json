@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO channel_key_requests\n           (channel_id, user_id, device_id, created_at, held)\n         VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "499f3a5ac79a69c5085da4b721a7fb5a062c1cfc81fb3fcaa57dd3e82e2f1581"
+}
