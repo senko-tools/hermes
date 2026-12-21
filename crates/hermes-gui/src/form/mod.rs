@@ -134,6 +134,9 @@ pub enum Purpose {
         space: Id,
     },
     ChangePassword(InstanceId),
+    /// My password opens my messages on every device ("Easy sign-in"), or no longer does.
+    EasySignIn(InstanceId),
+    EasySignInOff(InstanceId),
     /// A name for one of my signed-in devices (#81).
     RenameDevice {
         inst: InstanceId,

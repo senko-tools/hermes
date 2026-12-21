@@ -97,8 +97,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.core.has_key_backup(&inst) == Some(true) && !self.core.recovery_key_on(&inst) {
-            self.show_recovery(RecoveryDialog::Exists { inst }, cx);
+        let status = self.core.key_status(&inst);
+        if status.backup == Some(true) && !status.here {
+            // The password is the easier way in, where it works.
+            if status.easy {
+                self.open_form_easy_sign_in(inst, window, cx);
+            } else {
+                self.show_recovery(RecoveryDialog::Exists { inst }, cx);
+            }
             return;
         }
         self.show_new_recovery_key(inst, false, window, cx);
@@ -486,12 +492,16 @@ impl Shell {
                     .on_click(|this, _, cx| this.submit_recovery(cx))
                     .render(self, cx),
                 ])),
-            RecoveryDialog::TurnOff { busy, .. } => body
+            RecoveryDialog::TurnOff { inst, busy } => body
                 .child(heading("Turn off your recovery key?"))
-                .child(paragraph(
+                .child(paragraph(if self.core.key_status(inst).easy {
+                    "It then no longer opens your messages; your password still does. If you \
+                     forget the password and lose your devices, your older messages can't be read \
+                     anywhere."
+                } else {
                     "The backup on your server is deleted. If you then lose all your devices, \
-                     your older messages can't be read anywhere.",
-                ))
+                     your older messages can't be read anywhere."
+                }))
                 .child(buttons(vec![
                     cancel("Cancel"),
                     crate::ui::Button::new(
@@ -702,9 +712,32 @@ impl Shell {
             this.set_config(|c| c.privacy.recovery_suggested = true, cx);
         };
         let setup_inst = inst.clone();
-        // Made on another device: entering it is what helps here, never a second one.
-        let made_elsewhere = self.core.has_key_backup(inst) == Some(true);
-        let (text, go) = if made_elsewhere {
+        let status = self.core.key_status(inst);
+        // Made on another device: opening that is what helps here, never a second one.
+        let made_elsewhere = status.backup == Some(true) && !status.here;
+        let easy = if made_elsewhere {
+            status.easy || status.needs_password
+        } else {
+            status.backup == Some(false) && self.core.has_easy_sign_in(inst)
+        };
+        let (text, go) = if made_elsewhere && easy {
+            (
+                "Your older messages can be opened here with your password.",
+                "Enter password",
+            )
+        } else if easy {
+            (
+                "Only this device can read these messages. Turn on easy sign-in, and your password \
+                 opens them on a new one too.",
+                "Turn on",
+            )
+        } else if status.easy {
+            (
+                "Your password opens these messages on any device. A recovery key keeps them if \
+                 you ever forget it.",
+                "Set up",
+            )
+        } else if made_elsewhere {
             (
                 "Your account has a recovery key. Enter it here to read your older messages on \
                  this device too.",
@@ -748,7 +781,9 @@ impl Shell {
                         .primary()
                         .on_click(move |this, window, cx| {
                             answered(this, cx);
-                            if made_elsewhere {
+                            if easy {
+                                this.open_form_easy_sign_in(setup_inst.clone(), window, cx);
+                            } else if made_elsewhere {
                                 this.open_recovery_restore(setup_inst.clone(), window, cx);
                             } else {
                                 this.open_recovery_setup(setup_inst.clone(), window, cx);

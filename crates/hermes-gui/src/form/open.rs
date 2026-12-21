@@ -366,13 +366,70 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let form = Form::new(Purpose::ChangePassword(inst), "Change password", "Change").text(
-            "Your other devices are signed out afterwards, and can't read direct messages \
-                 sent to you before they sign in again.",
+            "Your other devices are signed out afterwards. Sign in there with the new password.",
         );
         let fields = Self::fields(form, window, cx)
             .password("Current password")
             .password("New password")
-            .password("New password again");
+            .password("New password again")
+            .check(
+                "Someone may know my old password",
+                "Also replaces the keys they could have opened with it. The people you write to \
+                 see a new device.",
+                false,
+            );
+        self.finish(fields);
+    }
+
+    /// Typing my password once: turns easy sign-in on, or opens my messages on this device.
+    pub fn open_form_easy_sign_in(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let status = self.core.key_status(&inst);
+        let (title, text) = if status.easy {
+            (
+                "Open your messages here",
+                "Your password opens the sealed copy of your keys, so older messages can be read \
+                 on this device.",
+            )
+        } else {
+            (
+                "Turn on easy sign-in",
+                "Your password will then be all you need to read your messages on a new device. \
+                 Your server keeps your keys sealed: it can't open them, and it is no longer sent \
+                 your password. A weak password would be the weak spot, so pick a good one.",
+            )
+        };
+        let form = Form::new(Purpose::EasySignIn(inst), title, "Continue").text(text);
+        let fields = Self::fields(form, window, cx).password("Your password");
+        self.finish(fields);
+    }
+
+    pub fn open_form_easy_sign_in_off(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = if self.core.key_status(&inst).recovery {
+            "A new device will then need your recovery key, or another device of yours, to read \
+             older messages. Other devices ask for the recovery key once."
+        } else {
+            "You have no recovery key, so the copy of your keys is deleted from the server. If you \
+             lose your devices, your older messages are gone for good. Set up a recovery key first \
+             to be safe."
+        };
+        let form = Form::new(
+            Purpose::EasySignInOff(inst),
+            "Turn off easy sign-in",
+            "Turn off",
+        )
+        .danger()
+        .text(text);
+        let fields = Self::fields(form, window, cx);
         self.finish(fields);
     }
 

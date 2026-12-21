@@ -3,7 +3,7 @@
 Direct messages, group DMs, messages in server channels, their files and reactions, and all voice (DM
 calls and space voice channels, with screen share video and sound) are encrypted on the sender's device
 and only readable on the devices of the people they are for. The server stores and forwards ciphertext.
-Nobody types a password or a code: it all happens by itself.
+Nobody types a code for it: the password you sign in with is enough.
 
 The code: `crates/hermes-client-core/src/e2ee.rs` (the cryptography), `secure.rs` (keys and messages in
 the client's flow), `channel_keys.rs` (server channels), `search_index.rs` (searching), `voice.rs` (sender keys
@@ -131,6 +131,48 @@ The bundle holds this device's identity, the identities of earlier devices it in
 key it holds. A message sealed for an earlier device opens with that device's key. A device brought keys this
 way backs them up as well, if the recovery key is on there.
 
+### Easy sign-in: one password, two secrets
+
+*On for new accounts; off with Settings, Privacy.* Name and password are then enough to read older messages on a new
+device, and the server still cannot. A copy of the keys locked with a password the server is sent at every sign-in
+would be locked with nothing, so the server is no longer sent the password:
+
+- The device runs **Argon2id** over the password (64 MiB, 3 passes, a random 16-byte salt per account) and splits the
+  result with HKDF-SHA256 into a **sign-in secret** and an **unlock secret**. The sign-in secret takes the place of the
+  password in every request that asks for one, and the server hashes it again like any password. The unlock secret
+  never leaves the device.
+- Salt and settings come from `POST /auth/prelogin`, for any name: one nobody has gets a made-up salt that stays the
+  same, so asking does not tell who exists. A device refuses settings weaker than the above, and absurdly strong ones.
+
+The backup is sealed with a random **account key**, and that key is kept beside it in up to two **locks**: one opens
+with the unlock secret, one with the recovery key. Each secret gives an X25519 key pair; a lock is the account key
+sealed to its public half with a one-time key (as message keys are sealed to devices). The public halves are kept
+*inside* the backup, so any device that opens it can renew both locks without asking for the password or the recovery
+key, and the server, which never sees them, cannot make a lock of its own. Devices keep the account key in the
+credential store, and no longer the recovery key.
+
+- **Changing the password** makes a new account key and new locks, saved in the same transaction as the password.
+- **A new recovery key, or turning a lock off,** makes a new account key too, so an old copy of the old lock opens
+  nothing written later. Other devices are then asked for the password or the recovery key.
+- **`hermes-server user reset-password`** cannot renew the password's lock. It is removed, and the next device that
+  signs in and still holds the account key makes a new one by itself; else the recovery key does.
+- **Older accounts** move when their person types the password once, on a device that is signed in or when changing the
+  password. A backup from before is taken over on the way.
+- **The last lock** cannot be removed without deleting the backup.
+
+**The account's own inbox.** With a backup, an account also has a key pair that belongs to no device: it is registered
+like a device (`account` in `PUT /users/@me/devices`), its secret is in the backup, and others seal to it as to any
+device. So what is written while every device is signed out can still be read later. In an *Approved* channel one of my
+approved devices hands it the channel's key: approving a person's device lets in all of that person's devices. *Someone
+may know my password* replaces it when changing the password.
+
+What it costs, said plainly:
+
+- Whoever steals the server's data can guess passwords against the lock, each guess costing the Argon2id work above. A
+  weak password falls; with *Recovery key only* there is nothing to guess. Hermes refuses the weakest ones.
+- A malicious server can say an account is an old one, to be sent the password itself. A device that has signed in the
+  new way remembers and refuses. A new device cannot know.
+
 ## What a device holds a server to
 
 A hostile server is the case all of this is for, so a device remembers what it has seen and does not
@@ -173,8 +215,9 @@ Said plainly, because promising more would be worse than saying nothing:
 - **Trust on first use:** a server that is already malicious the first time two people meet can give each its
   own keys. Comparing safety numbers is what catches that; the warning catches every later attempt.
 - **A device added later reads older direct messages only if keys are brought to it** (see Keeping your keys):
-  the server cannot add a device to get the history. Losing every device without a recovery key loses the
-  history. Anyone with the recovery key and the account's password can read it all. In a server channel a new
+  the server cannot add a device to get the history. With easy sign-in the password brings them. Losing every device
+  and the password, without a recovery key, loses the history. Anyone with the password (and the two-factor code), or
+  with the recovery key and a session, can read it all. In a server channel a new
   device gets older keys from another member, if the channel's rules allow it and someone is online to share them.
 - **No forward secrecy for messages:** messages stay on the server to be read later on any device, so whoever steals
   a device's key can open the messages sealed for it, given a copy of the server's data. Voice keys are not stored.

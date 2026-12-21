@@ -139,10 +139,54 @@ impl Shell {
         ]
     }
 
+    /// Whether my password opens my messages (docs/e2ee.md, "Easy sign-in").
+    fn easy_sign_in_row(&self, inst: &InstanceId, cx: &mut Context<Self>) -> AnyElement {
+        let status = self.core.key_status(inst);
+        let (hint, label) = if status.needs_password {
+            (
+                "Paused: your password was reset. Enter it once to turn this back on.",
+                "Enter password…",
+            )
+        } else if status.easy && !status.here {
+            (
+                "On for your account. Enter your password to read your older messages here too.",
+                "Enter password…",
+            )
+        } else if status.easy {
+            (
+                "On: name and password are enough to read your messages on a new device. Your \
+                 server keeps your keys sealed and can't open them.",
+                "Turn off",
+            )
+        } else {
+            (
+                "Off: a new device needs another of your devices, or your recovery key, to read \
+                 older messages.",
+                "Turn on",
+            )
+        };
+        let on = status.easy && status.here && !status.needs_password;
+        let inst = inst.clone();
+        let button =
+            crate::ui::Button::new("easy-sign-in", label).on_click(move |this, window, cx| {
+                if on {
+                    this.open_form_easy_sign_in_off(inst.clone(), window, cx);
+                } else {
+                    this.open_form_easy_sign_in(inst.clone(), window, cx);
+                }
+            });
+        let button = if on { button } else { button.primary() };
+        setting_fit(
+            "Easy sign-in",
+            hint,
+            button.render(self, cx).into_any_element(),
+        )
+    }
+
     /// The recovery key, and bringing keys to this device (docs/e2ee.md, "Keeping your keys").
     fn recovery_rows(&self, inst: &InstanceId, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let on = self.core.recovery_key_on(inst);
-        let elsewhere = !on && self.core.has_key_backup(inst) == Some(true);
+        let elsewhere = !on && self.core.key_status(inst).recovery;
         let ago = |at: i64| {
             hermes_client_core::time::ago(hermes_client_core::now_ms(), at, self.utc_offset)
                 .to_lowercase()
@@ -167,7 +211,9 @@ impl Shell {
              your older messages and joins the backup."
                 .to_owned()
         } else {
-            "Keeps your older messages readable if you lose all your devices. Off.".to_owned()
+            "Off. Keeps your older messages readable if you lose your devices and forget your \
+             password."
+                .to_owned()
         };
         let pair = |first: gpui_kit::Stateful<gpui_kit::Div>,
                     second: gpui_kit::Stateful<gpui_kit::Div>| {
@@ -200,7 +246,11 @@ impl Shell {
                 .render(self, cx)
                 .into_any_element()
         };
-        vec![
+        let mut rows = Vec::new();
+        if self.core.has_easy_sign_in(inst) {
+            rows.push(self.easy_sign_in_row(inst, cx));
+        }
+        rows.extend([
             setting_fit("Recovery key", &hint, recovery),
             setting_fit(
                 "Bring my keys here",
@@ -217,7 +267,8 @@ impl Shell {
                         .render(self, cx),
                 ),
             ),
-        ]
+        ]);
+        rows
     }
 
     pub(super) fn tab_privacy(&self, cx: &mut Context<Self>) -> AnyElement {

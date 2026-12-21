@@ -112,6 +112,8 @@ impl Shell {
             purpose @ (Purpose::DeleteAccount(_)
             | Purpose::RenameDevice { .. }
             | Purpose::ChangePassword(_)
+            | Purpose::EasySignIn(_)
+            | Purpose::EasySignInOff(_)
             | Purpose::ChangeUsername(_)) => self.submit_account_form(form, purpose, cx),
             purpose @ (Purpose::JumpToDate { .. }
             | Purpose::QuickReactions
@@ -546,8 +548,9 @@ impl Shell {
                 self.run(
                     cx,
                     async move {
+                        let secret = core.sign_in_secret(&inst, &password).await?;
                         core.rest(&inst)?
-                            .two_factor_begin(password)
+                            .two_factor_begin(secret)
                             .await
                             .map_err(CoreError::from)
                     },
@@ -571,7 +574,8 @@ impl Shell {
                 let password = form.raw(0, cx);
                 let code = form.required(1, "the code", cx)?;
                 self.form_call(cx, async move {
-                    core.rest(&inst)?.two_factor_disable(password, code).await?;
+                    let secret = core.sign_in_secret(&inst, &password).await?;
+                    core.rest(&inst)?.two_factor_disable(secret, code).await?;
                     Ok("Two-factor login is off".to_owned())
                 });
             }
@@ -603,8 +607,9 @@ impl Shell {
                     ),
                 };
                 self.form_call(cx, async move {
+                    let secret = core.sign_in_secret(&inst, &password).await?;
                     core.rest(&inst)?
-                        .delete_account(password, delete_messages)
+                        .delete_account(secret, delete_messages)
                         .await?;
                     core.remove_instance(&inst).await?;
                     Ok(done)
@@ -641,17 +646,43 @@ impl Shell {
                 if current.is_empty() || new.is_empty() {
                     return Err("Please fill in both passwords.".into());
                 }
+                let someone_knew = form.checked(3);
                 if new != again {
                     return Err("The new passwords are not the same.".into());
                 }
                 self.form_call(cx, async move {
-                    core.rest(&inst)?
-                        .change_password(&hermes_client_core::proto::api::ChangePasswordRequest {
-                            current_password: current,
-                            new_password: new,
-                        })
+                    core.change_password(&inst, &current, &new, someone_knew)
                         .await?;
                     Ok("Password changed; other devices were signed out".to_owned())
+                });
+            }
+            Purpose::EasySignIn(inst) => {
+                let password = form.raw(0, cx);
+                if password.is_empty() {
+                    return Err("Your password is needed.".into());
+                }
+                let account = inst.clone();
+                self.run(
+                    cx,
+                    async move { core.turn_on_easy_sign_in(&inst, &password).await },
+                    move |this, result, window, cx| match result {
+                        Ok(()) => this.form_done(
+                            Ok("Done: your password opens your messages on any device".to_owned()),
+                            cx,
+                        ),
+                        // An older backup needs its recovery key once, to be taken over.
+                        Err(CoreError::BackupExists) => {
+                            this.close_later("form", |s| s.form = None, cx);
+                            this.open_recovery_setup(account, window, cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
+            }
+            Purpose::EasySignInOff(inst) => {
+                self.form_call(cx, async move {
+                    core.turn_off_easy_sign_in(&inst).await?;
+                    Ok("Easy sign-in is off".to_owned())
                 });
             }
             Purpose::ChangeUsername(inst) => {
@@ -661,6 +692,7 @@ impl Shell {
                     return Err("Your password is needed to change the username.".into());
                 }
                 self.form_call(cx, async move {
+                    let current_password = core.sign_in_secret(&inst, &current_password).await?;
                     let me = core
                         .rest(&inst)?
                         .change_username(&hermes_client_core::proto::api::ChangeUsernameRequest {

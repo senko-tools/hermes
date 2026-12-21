@@ -102,14 +102,17 @@ DMs and channels marked encrypted are end-to-end encrypted: the server stores on
 New devices and new members get keys as described in [e2ee.md](e2ee.md). Server owners choose
 per server whether new members can read earlier messages (*Server settings → Encryption*).
 
-**Keys live on your devices, not on the server.** Each device you sign in on makes its own keys.
-What that means for you:
-- A new device, or a reinstall, can't read direct messages from before it was signed in, until
-  you bring your keys to it: *Settings → Privacy → Bring my keys here* asks another device of
-  yours (both show a six-digit number; check they match), or takes your recovery key.
-- A *recovery key* (*Settings → Privacy*) keeps your history if all your devices are gone. Keep
-  it somewhere safe, away from your password: with both, anyone can read your messages.
-- Direct messages sent while a device is signed out can't be read there later.
+**Signing in is enough to read your messages.** With *Easy sign-in* (*Settings → Privacy*, on for
+new accounts) your name and password open your older messages on a new device. The server keeps
+your keys sealed and is never sent the password itself, so it can't open them. What that means:
+- Pick a good password: it is what protects your messages if someone steals the server's data.
+- If you forget it, whoever runs the server can give you a new one for signing in, but that
+  doesn't open your messages. A device that still has them does, or a *recovery key*
+  (*Settings → Privacy*). Keep it somewhere safe.
+- Accounts from before this turn it on once, in *Settings → Privacy*.
+- *Turn off* means only a recovery key or another device of yours opens older messages on a new
+  one: *Bring my keys here* asks another device (both show a six-digit number; check they match).
+- If someone may know your password, change it and tick *Someone may know my old password*.
 - *Remove* an account (in *Settings → Account*) deletes that device's keys, with your saved
   messages, notes and drafts; *Sign out* keeps them.
 - Uninstalling and choosing to delete your data deletes the keys too.

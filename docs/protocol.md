@@ -318,6 +318,18 @@ See [e2ee.md](e2ee.md). On the wire: `PUT /users/@me/devices` publishes this dev
 messages carry it back. The voice control stream relays `voice_key` (`to` from the client, `from` from the
 server, `key` opaque). Audio and video are packet version 2.
 
+### Passwords
+
+On servers with the feature `easy_sign_in` a client does not send passwords. `POST /auth/prelogin` (`username`)
+returns `kdf` (`salt`, `memory_kib`, `passes`, `lanes`: Argon2id), missing for accounts from before. The client sends
+the sign-in secret made with it wherever a password is asked for: `POST /auth/login` with `derived: true`,
+`POST /users/@me/username`, `/users/@me/2fa...`, `/users/@me/delete`. `POST /auth/register` takes `kdf` and
+`password_lock` (the locked key of a backup that starts empty). `POST /users/@me/password` takes `kdf`, `backup` (as in
+`PUT /users/@me/key-backup`, stored in the same transaction) and `keep_sessions`; without `backup`, an existing password
+lock is removed and `locks.relock` is set. A key backup has `locks` (`password`, `recovery`, `relock`); a `PUT` without
+them keeps those there are. `PUT /users/@me/devices` takes `account: true` for the account's own key pair, which belongs
+to no session and replaces the one before it.
+
 ## Friends and tags
 
 `POST /users/@me/username` (`username`, `current_password`), `GET` and `POST /users/@me/friends` (`handle`),
