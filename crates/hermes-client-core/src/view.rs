@@ -62,8 +62,15 @@ pub fn channel_tree(store: &InstanceStore, space: Id) -> Vec<TreeChannel> {
             kind: c.kind,
             name: c.name.clone().unwrap_or_default(),
             depth,
-            unread: c.kind.has_messages() && !muted && store.unread(c.id),
-            mentions: store.mention_count(c.id),
+            unread: c.kind.has_messages()
+                && !muted
+                && (store.unread(c.id)
+                    || store.threads_of(c.id).any(|t| store.unread(t.channel.id))),
+            mentions: store.mention_count(c.id)
+                + store
+                    .threads_of(c.id)
+                    .map(|t| store.mention_count(t.channel.id))
+                    .sum::<u32>(),
             muted,
         }
     };
@@ -365,8 +372,22 @@ pub fn channel_title(store: &InstanceStore, channel: &Channel) -> String {
     match channel.kind {
         ChannelKind::Dm | ChannelKind::GroupDm => dm_name(store, channel),
         ChannelKind::Text => format!("#{}", channel.name.as_deref().unwrap_or("")),
+        ChannelKind::Thread => {
+            let parent = channel.parent_id.and_then(|p| store.channel(p));
+            let name = parent.and_then(|p| p.name.as_deref()).unwrap_or("");
+            format!("thread in #{name}")
+        }
         _ => channel.name.clone().unwrap_or_default(),
     }
+}
+
+/// What there is to mark read in a channel and its threads: each with its newest message.
+pub fn unread_with_threads(store: &InstanceStore, channel: Id) -> Vec<(Id, Id)> {
+    let threads = store.threads_of(channel).map(|t| &t.channel);
+    (store.channel(channel).into_iter().chain(threads))
+        .filter(|c| store.unread(c.id) || store.mention_count(c.id) > 0)
+        .filter_map(|c| Some((c.id, c.last_message_id?)))
+        .collect()
 }
 
 /// The voice channel called `name` (`/join Lounge`, `:voice lounge`), case-insensitive. One in
@@ -416,7 +437,7 @@ pub fn member_groups(store: &InstanceStore, space: Id, channel: Option<Id>) -> V
         return Vec::new();
     };
     // In a channel, only the people who can see it.
-    let channel = channel.and_then(|c| state.channels.get(&c));
+    let channel = channel.and_then(|c| state.channels.get(&store.ruling_channel(c)));
     let sees = |member: &hermes_proto::models::Member| {
         channel.is_none_or(|c| {
             hermes_proto::permissions::compute_for(
@@ -498,7 +519,7 @@ pub fn is_grouped(prev: &Message, message: &Message, minutes: u32) -> bool {
 pub fn has_chat(kind: ChannelKind) -> bool {
     matches!(
         kind,
-        ChannelKind::Text | ChannelKind::Dm | ChannelKind::GroupDm
+        ChannelKind::Text | ChannelKind::Thread | ChannelKind::Dm | ChannelKind::GroupDm
     )
 }
 

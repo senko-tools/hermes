@@ -28,7 +28,7 @@ use hermes_proto::id::Id;
 use hermes_proto::models::Relationship;
 use hermes_proto::models::{
     Attachment, AuditEntry, Ban, Channel, CurrentUser, Invite, Member, Message, PrivacySettings,
-    Role, Space,
+    Role, Space, Thread, ThreadListing,
 };
 use hermes_proto::{ApiError, ErrorBody, ErrorCode};
 use reqwest::{Method, StatusCode};
@@ -1124,6 +1124,22 @@ impl Rest {
             encode(emoji)
         );
         self.empty::<()>(Method::PUT, &path, None).await
+    }
+
+    /// The thread of a message, started if there is none yet.
+    pub async fn open_thread(&self, channel: Id, message: Id) -> Result<Thread> {
+        let path = format!("/channels/{channel}/messages/{message}/thread");
+        self.call::<(), _>(Method::POST, &path, None).await
+    }
+
+    pub async fn thread(&self, id: Id) -> Result<Thread> {
+        self.get(&format!("/threads/{id}")).await
+    }
+
+    pub async fn threads(&self, channel: Id) -> Result<Vec<ThreadListing>> {
+        self.get::<Lenient<ThreadListing>>(&format!("/channels/{channel}/threads"))
+            .await
+            .map(|l| l.0)
     }
 
     pub async fn vote(&self, channel: Id, message: Id, choices: Vec<u8>) -> Result<()> {

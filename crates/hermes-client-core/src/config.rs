@@ -447,6 +447,8 @@ pub struct Sidebar {
     pub show_voice_users: bool,
     /// Width of the member list (desktop client).
     pub member_list_width: u16,
+    /// Width of the pane a thread opens in (desktop client).
+    pub thread_width: u16,
     /// The servers on the rail, as `instance/id`; those not listed follow.
     pub server_order: Vec<String>,
     /// The member list shows beside a chat.
@@ -467,6 +469,7 @@ impl Default for Sidebar {
             width: 240,
             show_voice_users: true,
             member_list_width: 232,
+            thread_width: 380,
             server_order: Vec::new(),
             show_members: true,
             visible: true,

@@ -17,7 +17,7 @@ use hermes_proto::compat::{features, has_feature};
 use hermes_proto::gateway::{ServerEvent, SpaceSnapshot};
 use hermes_proto::id::Id;
 use hermes_proto::markup;
-use hermes_proto::models::{Attachment, Invite, Message, PresenceStatus};
+use hermes_proto::models::{Attachment, Invite, Message, PresenceStatus, Thread, ThreadListing};
 use hermes_proto::{ErrorCode, MIN_SERVER_PROTOCOL};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
@@ -2083,6 +2083,78 @@ impl Core {
     pub async fn react(&self, inst: &str, channel: Id, message: Id, emoji: &str) -> Result<()> {
         let emoji = self.reaction_form(inst, channel, message, emoji);
         Ok(self.rest(inst)?.react(channel, message, &emoji).await?)
+    }
+
+    /// Opens the thread of a message, starting it if there is none yet.
+    pub async fn open_thread(&self, inst: &str, channel: Id, message: Id) -> Result<()> {
+        let thread = self.rest(inst)?.open_thread(channel, message).await?;
+        self.take_thread(inst, channel, message, thread)?;
+        self.load_thread_root(inst, channel, message).await
+    }
+
+    /// A thread known only by its ID (from a search or a saved message), and its message.
+    pub async fn find_thread(&self, inst: &str, id: Id) -> Result<()> {
+        let known = self.ruling_channel(inst, id);
+        let channel = if known == id {
+            let thread = self.rest(inst)?.thread(id).await?;
+            let parent = thread.channel.parent_id.unwrap_or(id);
+            self.take_thread(inst, parent, id, thread)?;
+            parent
+        } else {
+            known
+        };
+        self.load_thread_root(inst, channel, id).await
+    }
+
+    fn take_thread(&self, inst: &str, channel: Id, id: Id, thread: Thread) -> Result<()> {
+        // What is written in it is sealed for this channel: the server can't name another.
+        if thread.channel.id != id || thread.channel.parent_id != Some(channel) {
+            return Err(CoreError::Refused("The server sent another thread".into()));
+        }
+        let changed = self.with_store(inst, |s| {
+            s.apply(ServerEvent::ThreadUpdate(thread), now_ms())
+        });
+        self.changed(inst, changed.unwrap_or_default());
+        if self.ruling_channel(inst, id) == channel {
+            Ok(())
+        } else {
+            Err(CoreError::Refused("This thread can't be opened".into()))
+        }
+    }
+
+    async fn load_thread_root(&self, inst: &str, channel: Id, id: Id) -> Result<()> {
+        let loaded = |s: &InstanceStore| s.thread_root(id).is_some();
+        if self.store().instance(inst).is_some_and(loaded) {
+            return Ok(());
+        }
+        let query = HistoryQuery {
+            around: Some(id),
+            limit: Some(1),
+            ..HistoryQuery::default()
+        };
+        let found = self.rest(inst)?.messages(channel, &query).await?;
+        if let Some(mut root) = found.into_iter().find(|m| m.id == id) {
+            self.open_message(inst, &mut root).await;
+            self.with_store(inst, |s| s.thread_roots.insert(id, root));
+            self.changed(inst, [Changed::Messages(id)]);
+        }
+        Ok(())
+    }
+
+    /// A channel's threads, those written in last first.
+    pub async fn threads(&self, inst: &str, channel: Id) -> Result<Vec<ThreadListing>> {
+        let mut listed = self.rest(inst)?.threads(channel).await?;
+        listed.retain(|l| l.thread.channel.parent_id == Some(channel));
+        for listing in &mut listed {
+            self.open_message(inst, &mut listing.root).await;
+            let (thread, root) = (listing.thread.clone(), listing.root.clone());
+            self.with_store(inst, |s| {
+                if s.insert_thread(thread) {
+                    s.thread_roots.insert(root.id, root);
+                }
+            });
+        }
+        Ok(listed)
     }
 
     /// Makes `choices` all my votes in the poll; none takes them back.

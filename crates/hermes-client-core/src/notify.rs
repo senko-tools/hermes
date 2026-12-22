@@ -22,6 +22,8 @@ pub struct Notification {
 /// The notification level for a channel: its own setting, else its space's, else the default
 /// (`all` for DMs, `mentions` for spaces). `None` when muted.
 pub fn level(store: &InstanceStore, channel: Id, now: i64) -> Option<NotificationLevel> {
+    // A thread goes by its channel.
+    let channel = store.ruling_channel(channel);
     let space = store.space_of(channel);
     for target in [Some(channel), space].into_iter().flatten() {
         if let Some(setting) = store.notification_settings.get(&target) {
@@ -101,9 +103,13 @@ pub fn check_with(
     }
     let mention = force || store.mentions_me(message);
     match level(store, message.channel_id, now)? {
-        NotificationLevel::All => {}
+        // Of threads only those I follow.
+        NotificationLevel::All
+            if mention
+                || !store.threads.contains_key(&message.channel_id)
+                || store.follows(message.channel_id) => {}
         NotificationLevel::Mentions if mention => {}
-        NotificationLevel::Mentions | NotificationLevel::None => return None,
+        _ => return None,
     }
     let space = store.space_of(message.channel_id);
     let channel = store.channel(message.channel_id)?;
@@ -114,8 +120,8 @@ pub fn check_with(
                 .get(&space_id)
                 .map_or("", |s| s.space.name.as_str());
             format!(
-                "#{} ({space_name})",
-                channel.name.as_deref().unwrap_or("channel")
+                "{} ({space_name})",
+                crate::view::channel_title(store, channel)
             )
         }
         None => match store.dm_partner(channel) {

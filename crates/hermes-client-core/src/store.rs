@@ -12,7 +12,7 @@ use hermes_proto::id::Id;
 use hermes_proto::models::{
     Attachment, Channel, ChannelKind, CurrentUser, CustomEmoji, Member, Message,
     NotificationSetting, PrivacySettings, ReactionSummary, ReadState, Relationship, Role, Space,
-    Status, User, VoiceState,
+    Status, Thread, ThreadSummary, User, VoiceState,
 };
 use hermes_proto::permissions::{self, Permissions};
 
@@ -215,6 +215,10 @@ pub struct InstanceStore {
     pub voice: Option<VoiceInfo>,
     pub spaces: BTreeMap<Id, SpaceState>,
     pub dms: BTreeMap<Id, Channel>,
+    /// The threads of servers' channels I know of, by the message they start from.
+    pub threads: BTreeMap<Id, Thread>,
+    /// The messages threads start from, where their channel's window lacks them.
+    pub thread_roots: HashMap<Id, Message>,
     pub users: HashMap<Id, User>,
     pub read_states: HashMap<Id, ReadState>,
     /// Users not listed are offline.
@@ -387,7 +391,79 @@ impl InstanceStore {
         for state in &snapshot.voice_states {
             self.voice_states.insert(state.user_id, *state);
         }
+        let mut snapshot = snapshot;
+        let threads = std::mem::take(&mut snapshot.threads);
         self.spaces.insert(space_id, SpaceState::new(snapshot));
+        for thread in threads {
+            self.insert_thread(thread);
+        }
+    }
+
+    /// Takes a thread in, or its new state. `false` if it can't be one.
+    pub fn insert_thread(&mut self, thread: Thread) -> bool {
+        let id = thread.channel.id;
+        let (Some(parent), Some(space)) = (thread.channel.parent_id, thread.channel.space_id)
+        else {
+            return false;
+        };
+        let known = self.spaces.get(&space);
+        let in_channel = known.is_some_and(|s| s.channels.contains_key(&parent));
+        // What I write in it is sealed for the people of its channel, so it never moves to
+        // another one, whatever the server says.
+        let moved = (self.threads.get(&id)).is_some_and(|t| t.channel.parent_id != Some(parent));
+        let is_channel = known.is_some_and(|s| s.channels.contains_key(&id));
+        if thread.channel.kind != ChannelKind::Thread || !in_channel || moved || is_channel {
+            return false;
+        }
+        self.channel_space.insert(id, space);
+        let summary = (thread.messages > 0).then_some(ThreadSummary {
+            messages: thread.messages,
+            last_message_id: thread.channel.last_message_id,
+        });
+        if let Some(root) = self.windows.get_mut(&parent).and_then(|w| w.get_mut(id)) {
+            root.thread = summary;
+        }
+        self.threads.insert(id, thread);
+        true
+    }
+
+    /// The channel whose permissions, rules and keys count for `channel`: the one a thread is
+    /// in, else itself.
+    pub fn ruling_channel(&self, channel: Id) -> Id {
+        self.threads
+            .get(&channel)
+            .and_then(|t| t.channel.parent_id)
+            .unwrap_or(channel)
+    }
+
+    pub fn threads_of(&self, channel: Id) -> impl Iterator<Item = &Thread> {
+        self.threads
+            .values()
+            .filter(move |t| t.channel.parent_id == Some(channel))
+    }
+
+    /// Whether I follow a thread: I wrote or was mentioned in it, opened it, or it answers me.
+    pub fn follows(&self, thread: Id) -> bool {
+        self.read_states.contains_key(&thread)
+    }
+
+    /// The message a thread starts from, if it was loaded.
+    pub fn thread_root(&self, thread: Id) -> Option<&Message> {
+        self.window(self.ruling_channel(thread))
+            .and_then(|w| w.get(thread))
+            .or_else(|| self.thread_roots.get(&thread))
+    }
+
+    fn remove_threads(&mut self, gone: impl Fn(&Channel) -> bool) {
+        let ids: Vec<Id> = (self.threads.values())
+            .filter(|t| gone(&t.channel))
+            .map(|t| t.channel.id)
+            .collect();
+        for id in ids {
+            self.threads.remove(&id);
+            self.thread_roots.remove(&id);
+            self.remove_channel_data(id);
+        }
     }
 
     fn insert_dm(&mut self, dm: Channel) {
@@ -412,14 +488,20 @@ impl InstanceStore {
 
     pub fn channel(&self, id: Id) -> Option<&Channel> {
         match self.channel_space.get(&id) {
-            Some(space) => self.spaces.get(space)?.channels.get(&id),
+            Some(space) => {
+                let channel = self.spaces.get(space)?.channels.get(&id);
+                channel.or_else(|| Some(&self.threads.get(&id)?.channel))
+            }
             None => self.dms.get(&id),
         }
     }
 
     fn channel_mut(&mut self, id: Id) -> Option<&mut Channel> {
         match self.channel_space.get(&id) {
-            Some(space) => self.spaces.get_mut(space)?.channels.get_mut(&id),
+            Some(space) => match self.threads.get_mut(&id) {
+                Some(thread) => Some(&mut thread.channel),
+                None => self.spaces.get_mut(space)?.channels.get_mut(&id),
+            },
             None => self.dms.get_mut(&id),
         }
     }
@@ -509,7 +591,7 @@ impl InstanceStore {
         else {
             return Permissions::empty();
         };
-        let channel = channel.and_then(|c| state.channels.get(&c));
+        let channel = channel.and_then(|c| state.channels.get(&self.ruling_channel(c)));
         permissions::compute(&state.space, &state.roles, &member, channel)
     }
 
@@ -518,7 +600,7 @@ impl InstanceStore {
         let (Some(member), Some(state)) = (self.own_member(space), self.spaces.get(&space)) else {
             return Permissions::empty();
         };
-        let channel = channel.and_then(|c| state.channels.get(&c));
+        let channel = channel.and_then(|c| state.channels.get(&self.ruling_channel(c)));
         permissions::compute(&state.space, &state.roles, &member, channel)
     }
 
@@ -632,11 +714,13 @@ impl InstanceStore {
             .get(&channel)
             .and_then(|w| w.get(last))
             .is_some_and(|m| Some(m.author.id) == self.me_id());
-        !mine
-            && self
-                .read_states
-                .get(&channel)
-                .is_none_or(|r| r.last_read_id < last)
+        let read = self.read_states.get(&channel).map(|r| r.last_read_id);
+        // A thread I don't follow is never new to me.
+        let new = match read {
+            Some(read) => read < last,
+            None => c.kind != ChannelKind::Thread,
+        };
+        !mine && new
     }
 
     /// What to mark read up to while the channel is open at its newest messages: the newest one
@@ -1128,7 +1212,18 @@ impl InstanceStore {
                     }
                 }
             }
+            ServerEvent::ThreadUpdate(thread) => {
+                let id = thread.channel.id;
+                let parent = thread.channel.parent_id;
+                match parent {
+                    Some(parent) if self.insert_thread(thread) => {
+                        vec![C::Channel(id), C::Channel(parent), C::Messages(parent)]
+                    }
+                    _ => vec![],
+                }
+            }
             ServerEvent::ChannelDelete { id, space_id } => {
+                self.remove_threads(|c| c.parent_id == Some(id));
                 if let Some(state) = self.spaces.get_mut(&space_id) {
                     state.channels.remove(&id);
                 }
@@ -1151,6 +1246,7 @@ impl InstanceStore {
                 }
             }
             ServerEvent::SpaceDelete { id } => {
+                self.remove_threads(|c| c.space_id == Some(id));
                 if let Some(state) = self.spaces.remove(&id) {
                     for channel in state.channels.keys() {
                         self.remove_channel_data(*channel);
@@ -1337,6 +1433,7 @@ pub(crate) mod tests {
             reactions: vec![],
             mentions: Mentions::default(),
             poll: None,
+            thread: None,
             nonce: None,
             e2ee: None,
             lock: Default::default(),
@@ -1375,6 +1472,7 @@ pub(crate) mod tests {
                 channels: vec![channel(11, Some(10), ChannelKind::Text, "general")],
                 members: vec![],
                 emojis: vec![],
+                threads: vec![],
                 voice_states: vec![],
             }],
             dms: vec![],
@@ -2053,5 +2151,49 @@ pub(crate) mod tests {
         let w = s.window(Id(11)).unwrap();
         assert!(!w.loaded);
         assert_eq!(w.pending.len(), 1);
+    }
+
+    #[test]
+    fn a_thread_goes_by_its_channel_and_never_moves() {
+        let mut s = store();
+        let mut thread = Thread {
+            channel: channel(500, Some(10), ChannelKind::Thread, ""),
+            messages: 1,
+        };
+        thread.channel.parent_id = Some(Id(11));
+        thread.channel.last_message_id = Some(Id(501));
+        s.apply(ServerEvent::ThreadUpdate(thread.clone()), 0);
+        assert_eq!(s.ruling_channel(Id(500)), Id(11));
+        assert_eq!(
+            s.own_permissions(Id(10), Some(Id(500))),
+            s.own_permissions(Id(10), Some(Id(11)))
+        );
+        assert!(!s.unread(Id(500)), "not one I follow");
+        let mark = ReadState {
+            channel_id: Id(500),
+            last_read_id: Id(500),
+            mention_count: 0,
+        };
+        s.apply(ServerEvent::ReadStateUpdate(mark), 0);
+        assert!(s.unread(Id(500)));
+
+        // What I write there is sealed for channel 11: the server can't move it elsewhere, or
+        // make a thread of a channel.
+        s.apply(
+            ServerEvent::ChannelCreate(channel(12, Some(10), ChannelKind::Text, "open")),
+            0,
+        );
+        let mut moved = thread.clone();
+        moved.channel.parent_id = Some(Id(12));
+        s.apply(ServerEvent::ThreadUpdate(moved), 0);
+        assert_eq!(s.ruling_channel(Id(500)), Id(11));
+        let mut taken = thread;
+        taken.channel.id = Id(12);
+        s.apply(ServerEvent::ThreadUpdate(taken), 0);
+        assert_eq!(s.ruling_channel(Id(12)), Id(12));
+
+        let (id, space_id) = (Id(11), Id(10));
+        s.apply(ServerEvent::ChannelDelete { id, space_id }, 0);
+        assert!(s.channel(Id(500)).is_none());
     }
 }

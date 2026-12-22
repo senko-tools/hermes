@@ -467,8 +467,10 @@ impl Core {
         let (said, server_channel) = self.store().instance(inst).map_or((false, false), |s| {
             (
                 s.channel_encrypted(channel),
+                // One gone meanwhile counts too: what waited to be sent there must not go out
+                // in clear.
                 s.channel(channel)
-                    .is_some_and(|c| !c.kind.is_private() && c.kind.has_messages()),
+                    .is_none_or(|c| !c.kind.is_private() && c.kind.has_messages()),
             )
         });
         let Some(keys) = self.account_keys(inst) else {
@@ -851,6 +853,14 @@ impl Core {
         Ok(())
     }
 
+    /// The channel whose keys count for `channel`: a thread uses those of the one it is in.
+    pub(crate) fn ruling_channel(&self, inst: &str, channel: Id) -> Id {
+        let store = self.store();
+        store
+            .instance(inst)
+            .map_or(channel, |s| s.ruling_channel(channel))
+    }
+
     /// The key to write in a channel with. Makes one if there is none or it has to be replaced.
     pub(crate) async fn key_for_sending(
         &self,
@@ -939,6 +949,7 @@ impl Core {
     /// Asks once more for a channel's keys after someone turned this device down.
     pub async fn ask_for_channel_keys_again(&self, inst: &str, channel: Id) -> Result<()> {
         let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
+        let channel = self.ruling_channel(inst, channel);
         self.ask_for_keys_of(inst, &keys, channel, Vec::new(), true)
             .await;
         self.keys_delivered(inst, channel);
@@ -1024,11 +1035,15 @@ impl Core {
                 tracing::warn!("could not fetch the keys of channel {channel}: {err}");
                 return;
             }
-            let open = core
-                .store()
-                .instance(&inst)
-                .is_some_and(|s| s.window(channel).is_some());
-            if open {
+            // Its threads are sealed with them too.
+            let open: Vec<Id> = core.store().instance(&inst).map_or_else(Vec::new, |s| {
+                let threads = s.threads_of(channel).map(|t| t.channel.id);
+                std::iter::once(channel)
+                    .chain(threads)
+                    .filter(|c| s.window(*c).is_some())
+                    .collect()
+            });
+            for channel in open {
                 let _ = core
                     .load_history(&inst, channel, HistoryAnchor::Latest)
                     .await;
@@ -1205,6 +1220,7 @@ impl Core {
     /// can write again; messages under the old key stay unreadable on devices that never had it.
     /// Only for the server's owner and those with Manage Server.
     pub async fn restart_channel_key(&self, inst: &str, channel: Id) -> Result<()> {
+        let channel = self.ruling_channel(inst, channel);
         let allowed = self
             .store()
             .instance(inst)
@@ -1371,7 +1387,7 @@ impl Core {
                             w.pending
                                 .iter()
                                 .filter(|p| p.state == crate::store::PendingState::Queued)
-                                .filter(|p| p.attachments.is_empty())
+                                .filter(|p| p.attachments.is_empty() && p.poll.is_none())
                                 .map(|p| (*channel, p.content.clone(), p.reply_to))
                         })
                         .collect()

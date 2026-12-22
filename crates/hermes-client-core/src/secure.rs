@@ -404,7 +404,8 @@ impl Core {
             let devices = self.devices_for(inst, &keys, channel).await?;
             e2ee::seal_message(&keys.identity, keys.me, channel, &devices, &inner)
         } else {
-            let (epoch, key) = self.key_for_sending(inst, &keys, channel).await?;
+            let keys_of = self.ruling_channel(inst, channel);
+            let (epoch, key) = self.key_for_sending(inst, &keys, keys_of).await?;
             e2ee::seal_channel_message(&keys.identity, keys.me, channel, epoch, &key, &inner)
         };
         sealed.map_err(|err| CoreError::Encryption(format!("Could not encrypt: {err}")))
@@ -471,13 +472,10 @@ impl Core {
         }
         let opened = match envelope.epoch {
             Some(epoch) => {
-                let key = self
-                    .key_for_reading(inst, &keys, message.channel_id, epoch)
-                    .await;
+                let keys_of = self.ruling_channel(inst, message.channel_id);
+                let key = self.key_for_reading(inst, &keys, keys_of, epoch).await;
                 let Some(key) = key else {
-                    let why = self
-                        .waiting_reason(inst, &keys, message.channel_id, epoch)
-                        .await;
+                    let why = self.waiting_reason(inst, &keys, keys_of, epoch).await;
                     refuse(message, MessageLock::NotForThisDevice, why);
                     return;
                 };

@@ -124,6 +124,8 @@ pub enum Action {
     AddReaction,
     Edit,
     EndPoll,
+    /// Opens the thread of a message, or starts one.
+    Thread,
     QuoteText,
     CopyText,
     CopyMessageId,
@@ -256,6 +258,7 @@ impl Action {
             Action::AddReaction => "Add reaction",
             Action::Edit => "Edit",
             Action::EndPoll => "End poll",
+            Action::Thread => "Reply in thread",
             Action::QuoteText => "Quote",
             Action::CopyText => "Copy text",
             Action::CopyMessageId => "Copy message ID",
@@ -685,6 +688,8 @@ pub fn entries_with(
             match c.kind {
                 // From a newer server: nothing here can act on it.
                 ChannelKind::Unknown => {}
+                // Its channel holds what there is to set.
+                ChannelKind::Thread => push(&mut out, [Action::MarkRead]),
                 ChannelKind::Category => {
                     // As the server checks them: creating space-wide, editing and deleting in the
                     // category itself (an override there can take Manage channels away).
@@ -776,6 +781,13 @@ pub fn entries_with(
             let can_send = view::can(s, *channel, Permissions::SEND_MESSAGES);
             if can_send {
                 push(&mut out, [Action::Reply]);
+            }
+            let threads = s
+                .channel(*channel)
+                .is_some_and(|c| c.kind == ChannelKind::Text)
+                && s.has_feature(hermes_proto::compat::features::THREADS);
+            if threads && (can_send || msg.is_some_and(|m| m.thread.is_some())) {
+                push(&mut out, [Action::Thread]);
             }
             if view::can(s, *channel, Permissions::ADD_REACTIONS) {
                 push(&mut out, [Action::AddReaction]);
@@ -1333,6 +1345,7 @@ mod tests {
                 a,
                 Action::Reply
                     | Action::AddReaction
+                    | Action::Thread
                     | Action::Edit
                     | Action::CopyText
                     | Action::CopyMessageId
@@ -1341,8 +1354,13 @@ mod tests {
             "{top:?}"
         );
         assert_eq!(
-            top[..3],
-            [Action::Reply, Action::AddReaction, Action::CopyText]
+            top[..4],
+            [
+                Action::Reply,
+                Action::Thread,
+                Action::AddReaction,
+                Action::CopyText
+            ]
         );
     }
 

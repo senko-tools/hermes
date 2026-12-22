@@ -847,6 +847,52 @@ async fn a_channel_is_sealed_and_a_new_member_can_read_its_past() {
 }
 
 #[tokio::test]
+async fn a_thread_is_sealed_with_its_channels_key_and_has_its_own_read_mark() {
+    let server = start_with("channel-thread", true).await;
+    let (alice, _a_events, a, _, channel, invite) = channel_pair(&server).await;
+    let (bob, _b_events, b) = join(&server, &invite).await;
+    bob.open_channel(&b, channel).await.unwrap();
+    say(&alice, &a, channel, "Dinner plans").await;
+    wait_for_window(&bob, &b, channel, "Dinner plans").await;
+    let root = {
+        let store = bob.store();
+        let window = store.instance(&b).unwrap().window(channel).unwrap();
+        window.messages.last().unwrap().id
+    };
+    bob.open_thread(&b, channel, root).await.unwrap();
+    bob.open_channel(&b, root).await.unwrap();
+    say(&bob, &b, root, "Stew, with carrots").await;
+
+    // Alice wrote the message, so she follows its thread.
+    eventually(&alice, "an unread thread", |s| {
+        s.instance(&a).is_some_and(|s| {
+            let window = s.window(channel).unwrap();
+            let summary = window.get(root).and_then(|m| m.thread);
+            s.unread(root) && !s.unread(channel) && summary.is_some_and(|t| t.messages == 1)
+        })
+    })
+    .await;
+    alice.open_channel(&a, root).await.unwrap();
+    wait_for_window(&alice, &a, root, "Stew, with carrots").await;
+    let raw = alice
+        .rest(&a)
+        .unwrap()
+        .messages(root, &Default::default())
+        .await
+        .unwrap();
+    assert!(raw.iter().all(|m| m.content.is_empty()));
+    assert_eq!(raw[0].e2ee.as_ref().unwrap().epoch, Some(1));
+
+    let listed = alice.threads(&a, channel).await.unwrap();
+    assert_eq!(listed[0].root.content, "Dinner plans");
+    // Only by its ID, as from a saved message: its first message comes along.
+    alice.find_thread(&a, root).await.unwrap();
+    let store = alice.store();
+    let shown = store.instance(&a).unwrap().thread_root(root).unwrap();
+    assert_eq!(shown.content, "Dinner plans");
+}
+
+#[tokio::test]
 async fn a_polls_words_are_sealed_and_its_votes_are_counted() {
     let server = start_with("channel-poll", true).await;
     let (alice, _a_events, a, _, channel, invite) = channel_pair(&server).await;

@@ -510,6 +510,7 @@ impl Core {
                     .values()
                     .flat_map(|space| space.channels.keys().copied())
                     .chain(s.dms.keys().copied())
+                    .chain(s.threads.keys().copied())
                     .collect()
             })
         };

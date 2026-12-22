@@ -115,6 +115,7 @@ pub fn store() -> InstanceStore {
             ],
             members: vec![member(me), member(bob)],
             emojis: vec![],
+            threads: vec![],
             voice_states: vec![VoiceState {
                 user_id: Id(3),
                 channel_id: Id(14),
