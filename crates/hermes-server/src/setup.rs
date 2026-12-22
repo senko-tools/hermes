@@ -32,7 +32,7 @@ pub async fn first_start(
             invites::create(&state.db.write, None, None, Some(1), expires_at, now).await?
         }
     };
-    let links = invites::links(&state.config, fingerprint, &invite.code);
+    let links = invites::links(&state.config(), fingerprint, &invite.code);
     print_banner(&links.web);
     Ok(Some(links))
 }
@@ -99,7 +99,7 @@ impl DefaultSpace {
                 ChannelKind::Voice,
                 "General",
                 1,
-                Some(state.config.voice.default_bitrate),
+                Some(state.config().voice.default_bitrate),
             ),
         ];
         DefaultSpace {

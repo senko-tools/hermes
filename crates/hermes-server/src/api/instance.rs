@@ -5,12 +5,13 @@ use std::sync::Arc;
 use axum::extract::State;
 use hermes_proto::PROTOCOL_VERSION;
 use hermes_proto::api::{InstanceResponse, InstanceVoice};
+use hermes_proto::gateway::InstanceInfo;
 
 use super::Json;
 use crate::state::AppState;
 
 pub async fn get(State(state): State<Arc<AppState>>) -> Json<InstanceResponse> {
-    let config = &state.config;
+    let config = state.config();
     Json(InstanceResponse {
         name: config.instance.name.clone(),
         description: config.instance.description.clone(),
@@ -24,6 +25,17 @@ pub async fn get(State(state): State<Arc<AppState>>) -> Json<InstanceResponse> {
         features: features(),
         deletion_grace_days: config.accounts.deletion_grace_days,
     })
+}
+
+/// What signed-in clients are told, in `ready` and when it changes.
+pub fn info(state: &AppState) -> InstanceInfo {
+    let config = state.config();
+    InstanceInfo {
+        name: config.instance.name.clone(),
+        limits: config.instance_limits(),
+        features: features(),
+        deletion_grace_days: config.accounts.deletion_grace_days,
+    }
 }
 
 /// What this server can do beyond protocol 2, for `GET /instance` and `ready`.

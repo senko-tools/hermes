@@ -61,7 +61,8 @@ pub async fn upload(
         .map_or_else(|| DEFAULT_CONTENT_TYPE.to_owned(), content_type);
     let measured = measured(&headers)?;
 
-    let storage = &state.config.storage;
+    let config = state.config();
+    let storage = &config.storage;
     let max = u64::from(storage.max_upload_mb) * MIB;
     let too_large = || {
         Error::new(
@@ -140,7 +141,8 @@ pub async fn upload(
 
 /// What uploads may take up in all (0 = no limit), leaving room for the database if it counts.
 fn total_quota(state: &AppState) -> u64 {
-    let storage = &state.config.storage;
+    let config = state.config();
+    let storage = &config.storage;
     let quota = u64::from(storage.max_total_storage_gb) * GIB;
     if quota == 0 || !storage.limit_includes_messages {
         return quota;
@@ -153,7 +155,7 @@ fn total_quota(state: &AppState) -> u64 {
 
 /// Refuses an upload of `size` bytes that takes `user` past `storage.max_user_storage_mb`.
 async fn check_user_quota(state: &AppState, user: Id, size: u64) -> ApiResult<()> {
-    let limit_mb = state.config.storage.max_user_storage_mb;
+    let limit_mb = state.config().storage.max_user_storage_mb;
     if limit_mb == 0 {
         return Ok(());
     }
@@ -232,7 +234,7 @@ async fn store(
     measured: Measured,
 ) -> ApiResult<AttachmentRow> {
     let thumb = state
-        .config
+        .config()
         .storage
         .thumbnails
         .then(|| thumb_part.to_owned());

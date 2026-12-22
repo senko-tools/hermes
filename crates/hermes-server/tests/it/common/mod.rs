@@ -145,9 +145,9 @@ pub async fn start_with(
     config.privacy.require_channel_encryption = false;
     let mut state = AppState::load(config).await.unwrap();
     configure(&mut state);
-    let quic = state.config.voice.enabled.then(|| {
+    let quic = state.config().voice.enabled.then(|| {
         let (endpoint, cert_sha256) =
-            hermes_server::voice::endpoint::bind(&state.config, "127.0.0.1:0".parse().unwrap())
+            hermes_server::voice::endpoint::bind(&state.config(), "127.0.0.1:0".parse().unwrap())
                 .unwrap();
         state
             .voice

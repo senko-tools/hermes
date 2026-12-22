@@ -134,7 +134,8 @@ fn run(line: &str, defaults: &Shown, state: &AppState) -> String {
 /// Reads commands from stdin until it closes. The config's log section is what `log reset`
 /// goes back to.
 pub fn start(state: Arc<AppState>) {
-    let log = &state.config.log;
+    let config = state.config();
+    let log = &config.log;
     let defaults = Shown {
         level: log.level.clone(),
         topics: log.topics.iter().copied().collect(),

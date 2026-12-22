@@ -30,13 +30,14 @@ const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:;
 
 /// `GET /`: the instance name, how to join and the download link.
 pub async fn landing(State(state): State<Arc<AppState>>) -> Response {
-    let instance = &state.config.instance;
+    let config = state.config();
+    let instance = &config.instance;
     let name = escape(&instance.name);
     let description = match instance.description.trim() {
         "" => String::new(),
         text => format!("<p>{}</p>\n", escape(text)),
     };
-    let address = escape(&invites::address(&state.config));
+    let address = escape(&invites::address(&state.config()));
     let body = format!(
         r#"<div class="icon" aria-hidden="true">{initial}</div>
 <p class="eyebrow">Hermes chat server</p>
@@ -68,9 +69,9 @@ pub async fn invite(State(state): State<Arc<AppState>>, Path(code): Path<String>
 }
 
 async fn valid_invite(state: &AppState, invite: &Invite) -> Response {
-    let config = &state.config;
+    let config = state.config();
     let instance = escape(&config.instance.name);
-    let link = invites::links(config, state.fingerprint.as_ref(), &invite.code);
+    let link = invites::links(&config, state.fingerprint.as_ref(), &invite.code);
     let (icon, eyebrow, title, details) = match &invite.space {
         Some(space) => (
             space_icon(state, space).await,
@@ -115,7 +116,7 @@ fn invalid_invite(state: &AppState) -> Response {
 <div class="actions">
 <a class="button" href="{DOWNLOAD_URL}">Download Hermes</a>
 </div>"#,
-        instance = escape(&state.config.instance.name),
+        instance = escape(&state.config().instance.name),
     );
     page(StatusCode::NOT_FOUND, "Invalid invite", &body, "no-store")
 }

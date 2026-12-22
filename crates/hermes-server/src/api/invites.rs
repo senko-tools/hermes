@@ -58,7 +58,7 @@ pub async fn create(
         return Err(Error::missing_permission("CREATE_INVITES"));
     }
     state.throttle(auth.user_id, Action::Invite)?;
-    let limits = state.config.instance_limits();
+    let limits = state.config().instance_limits();
     let expires_in = req.expires_in_secs.unwrap_or(limits.invite_default_secs);
     let mut fields = Fields::new();
     if expires_in > limits.invite_max_secs {
@@ -66,7 +66,8 @@ pub async fn create(
             "expires_in_secs",
             format!(
                 "must be at most {} ({} days), or 0 for never",
-                limits.invite_max_secs, state.config.limits.invite_max_days
+                limits.invite_max_secs,
+                state.config().limits.invite_max_days
             ),
         );
     }

@@ -68,8 +68,9 @@ pub const JSON_BODY_LIMIT: usize = 256 * 1024;
 /// The `/api/v1` router plus everything outside it. Must run inside a tokio runtime (the rate
 /// limiters start cleanup tasks).
 pub fn router(state: Arc<AppState>) -> Router {
-    let trusted = &state.config.network.trusted_proxies;
-    let limits = &state.config.limits;
+    let trusted = &state.config().network.trusted_proxies;
+    let config = state.config();
+    let limits = &config.limits;
     let api = Router::new()
         .route("/gateway", get(crate::gateway::handler))
         .route("/instance", get(instance::get))

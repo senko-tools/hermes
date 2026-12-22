@@ -200,7 +200,7 @@ async fn serve(config: Config) -> ExitCode {
         tracing::error!("could not create the setup invite: {err}");
         return ExitCode::FAILURE;
     }
-    let listeners = match crate::bind::listen(&state.config) {
+    let listeners = match crate::bind::listen(&state.config()) {
         Ok(listeners) => listeners,
         Err(err) => {
             tracing::error!("{err}");
@@ -209,15 +209,15 @@ async fn serve(config: Config) -> ExitCode {
     };
     let (addrs, tcp): (Vec<SocketAddr>, Vec<_>) = listeners.into_iter().unzip();
     let mut quic = Vec::new();
-    if state.config.voice.enabled {
+    if state.config().voice.enabled {
         // Voice listens where HTTPS does, including a fallback from `::` to `0.0.0.0`.
         for &addr in &addrs {
-            match crate::voice::endpoint::bind(&state.config, addr) {
+            match crate::voice::endpoint::bind(&state.config(), addr) {
                 Ok((endpoint, cert_sha256)) => {
                     tracing::info!("voice (QUIC) listens on udp {addr}, certificate {cert_sha256}");
                     state.voice.set_endpoint(crate::voice::EndpointInfo {
                         cert_sha256,
-                        port: state.config.public_port(),
+                        port: state.config().public_port(),
                     });
                     quic.push(endpoint);
                 }
@@ -326,7 +326,7 @@ fn invite_create(path: &Path, space: Option<Id>, uses: Option<u32>, expires: Lif
                 return ExitCode::FAILURE;
             }
         };
-        let links = invites::links(&state.config, fingerprint.as_ref(), &invite.code);
+        let links = invites::links(&state.config(), fingerprint.as_ref(), &invite.code);
         match space_name {
             Some(name) => println!("Invite {} for the space {name:?}", invite.code),
             None => println!(

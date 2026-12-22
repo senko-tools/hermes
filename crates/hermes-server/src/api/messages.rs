@@ -256,12 +256,12 @@ async fn check_epoch(
 /// (`privacy.require_channel_encryption`).
 fn check_encryption(state: &AppState, kind: ChannelKind, e2ee: Option<&String>) -> ApiResult<()> {
     if kind.is_private() {
-        if e2ee.is_none() && state.config.privacy.require_dm_encryption {
+        if e2ee.is_none() && state.config().privacy.require_dm_encryption {
             return Err(Error::bad_request(
                 "Direct messages are end-to-end encrypted here: update Hermes to send them",
             ));
         }
-    } else if e2ee.is_none() && state.config.privacy.require_channel_encryption {
+    } else if e2ee.is_none() && state.config().privacy.require_channel_encryption {
         return Err(Error::bad_request(
             "Channels are end-to-end encrypted here: update Hermes to write in them",
         ));
@@ -294,7 +294,7 @@ pub async fn send(
     Json(req): Json<SendMessageRequest>,
 ) -> ApiResult<Json<Message>> {
     let mut fields = Fields::new();
-    let max = state.config.limits.max_message_length as usize;
+    let max = state.config().limits.max_message_length as usize;
     fields.check("content", validate::message_content(&req.content, max));
     let nonce_chars = req.nonce.chars().count();
     if !(1..=SendMessageRequest::MAX_NONCE_CHARS).contains(&nonce_chars)
@@ -312,13 +312,13 @@ pub async fn send(
     attachment_ids.sort();
     attachment_ids.dedup();
     // Each file may also link its encrypted preview.
-    let max_attachments = 2 * state.config.limits.max_files_per_message as usize;
+    let max_attachments = 2 * state.config().limits.max_files_per_message as usize;
     if attachment_ids.len() > max_attachments {
         fields.add(
             "attachment_ids",
             format!(
                 "at most {} files",
-                state.config.limits.max_files_per_message
+                state.config().limits.max_files_per_message
             ),
         );
     }
@@ -349,7 +349,7 @@ pub async fn send(
             t.require(Permissions::ATTACH_FILES)?;
         }
         let raw = mentions_of(&req.content, e2ee.is_some(), req.mentions.as_ref());
-        let max_mentions = state.config.limits.max_mentions_per_message as usize;
+        let max_mentions = state.config().limits.max_mentions_per_message as usize;
         if max_mentions > 0 && raw.users.len() + raw.roles.len() > max_mentions {
             return Err(validate::field_error("content", "mentions too many people"));
         }
@@ -397,7 +397,7 @@ pub async fn send(
         .message_limiter
         .check(
             &(channel_id, auth.user_id),
-            state.config.limits.messages_per_5s,
+            state.config().limits.messages_per_5s,
             ratelimit::MESSAGES_PERIOD,
         )
         .map_err(|wait| Error(ApiError::rate_limited(ratelimit::retry_ms(wait))))?;
@@ -488,7 +488,7 @@ pub async fn edit(
     Json(req): Json<EditMessageRequest>,
 ) -> ApiResult<Json<Message>> {
     state.throttle(auth.user_id, Action::Edit)?;
-    let max = state.config.limits.max_message_length as usize;
+    let max = state.config().limits.max_message_length as usize;
     validate::message_content(&req.content, max)
         .map_err(|problem| validate::field_error("content", problem))?;
     let e2ee = sealed_form(req.e2ee.as_ref(), &req.content)?;
@@ -749,7 +749,7 @@ async fn set_pinned(
     if row.pinned == pinned {
         return Ok(StatusCode::NO_CONTENT);
     }
-    let max_pins = state.config.limits.max_pins_per_channel;
+    let max_pins = state.config().limits.max_pins_per_channel;
     if pinned && db::messages::pinned_count(&mut *tx, channel_id).await? >= max_pins {
         return Err(Error::bad_request(format!(
             "A channel can have at most {max_pins} pinned messages"
@@ -797,7 +797,7 @@ pub async fn pins(
     let rows = db::messages::pinned(
         &state.db.read,
         channel_id,
-        state.config.limits.max_pins_per_channel,
+        state.config().limits.max_pins_per_channel,
     )
     .await?;
     Ok(Json(messages::to_wire(&state, rows, auth.user_id).await?))
@@ -839,7 +839,7 @@ pub async fn add_reaction(
                 return Err(validate::field_error("emoji", "is not one you can use"));
             }
         }
-        let max = state.config.limits.max_reactions_per_message;
+        let max = state.config().limits.max_reactions_per_message;
         if existing.len() >= max as usize {
             return Err(Error::bad_request(format!(
                 "A message can have at most {max} different reactions"

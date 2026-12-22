@@ -46,7 +46,7 @@ fn check_policy(state: &AppState, cache: &Cache, user_id: Id, other: Id) -> ApiR
     if cache.pending_deletion(other) {
         return Err(deactivated());
     }
-    match state.config.privacy.dm_policy {
+    match state.config().privacy.dm_policy {
         DmPolicy::Anyone => Ok(()),
         DmPolicy::SharedSpace
             if cache.shares_space(user_id, other) || cache.are_friends(user_id, other) =>
@@ -125,7 +125,7 @@ pub async fn create(
             "must name at least one other user",
         ));
     }
-    let max = state.config.limits.max_group_dm_size;
+    let max = state.config().limits.max_group_dm_size;
     if others.len() > 1 && others.len() + 1 > max as usize {
         return Err(group_too_large(max));
     }
@@ -382,7 +382,7 @@ pub async fn add_recipient(
         if recipients.contains(&user_id) {
             return Ok(StatusCode::NO_CONTENT);
         }
-        let max = state.config.limits.max_group_dm_size;
+        let max = state.config().limits.max_group_dm_size;
         if recipients.len() >= max as usize {
             return Err(group_too_large(max));
         }

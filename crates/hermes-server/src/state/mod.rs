@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use axum::http::HeaderMap;
@@ -31,7 +32,10 @@ use crate::tls::Fingerprint;
 /// Everything the request handlers share.
 #[derive(Debug)]
 pub struct AppState {
-    pub config: Config,
+    /// The config file's, as the server started with.
+    file_config: Config,
+    /// What counts: the file's, with what admins changed in the app ([`crate::live_config`]).
+    config: RwLock<Arc<Config>>,
     pub db: Db,
     pub ids: Snowflake,
     pub cache: RwLock<Cache>,
@@ -83,8 +87,11 @@ impl AppState {
         let files = Files::open(&config.storage.data_dir, used)?;
         let voice = crate::voice::Voice::new(config.voice.enabled);
         let config_limits = config.limits.clone();
+        let stored = crate::db::state::config_overrides(&db.read).await?;
+        let live = crate::live_config::at_start(&config, stored);
         Ok(Self {
-            config,
+            file_config: config,
+            config: RwLock::new(Arc::new(live)),
             db,
             ids: Snowflake::new(),
             cache: RwLock::new(cache),
@@ -111,6 +118,27 @@ impl AppState {
             fingerprint: None,
             started: std::time::Instant::now(),
         })
+    }
+
+    /// The config as it is now. Ask again after waiting for something: an admin can change it.
+    pub fn config(&self) -> Arc<Config> {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn file_config(&self) -> &Config {
+        &self.file_config
+    }
+
+    pub fn set_config(&self, config: Config) {
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(config);
+    }
+
+    /// For setting the server up, before it is shared.
+    pub fn config_mut(&mut self) -> &mut Config {
+        Arc::make_mut(self.config.get_mut().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Publishes a dispatch event to `audience`, resolved with the cache as it is now. Call it
@@ -162,7 +190,7 @@ impl AppState {
 
     /// The client's IP; see [`client_ip`].
     pub fn client_ip(&self, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
-        client_ip(&self.config.network.trusted_proxies, peer, headers)
+        client_ip(&self.config().network.trusted_proxies, peer, headers)
     }
 }
 

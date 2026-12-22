@@ -134,7 +134,7 @@ pub async fn post(
         .await?
         .filter(|(_, hash)| *hash == token_hash(&token))
         .ok_or_else(|| Error::not_found("webhook"))?;
-    let max = state.config.limits.max_message_length as usize;
+    let max = state.config().limits.max_message_length as usize;
     validate::message_content(&req.content, max)
         .map_err(|problem| validate::field_error("content", problem))?;
     if req.content.trim().is_empty() {

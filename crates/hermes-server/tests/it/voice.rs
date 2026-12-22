@@ -164,7 +164,7 @@ async fn join_checks_permissions_and_returns_the_endpoint() {
 #[tokio::test]
 async fn voice_can_be_disabled() {
     let server = start_with("voice-disabled", RegistrationMode::Open, |state| {
-        state.config.voice.enabled = false;
+        state.config_mut().voice.enabled = false;
     })
     .await;
     let (owner, _, space_id) = server.owner().await;

@@ -67,9 +67,9 @@ pub async fn run(
         }
     };
     let caps = api::conn_limit::Caps {
-        total: state.config.limits.max_connections,
-        per_ip: state.config.limits.max_connections_per_ip,
-        trusted_proxies: state.config.network.trusted_proxies.as_slice().into(),
+        total: state.config().limits.max_connections,
+        per_ip: state.config().limits.max_connections_per_ip,
+        trusted_proxies: state.config().network.trusted_proxies.as_slice().into(),
     };
     let mut server = tokio::spawn(async move { api::serve(tcp, &tls, app, caps, graceful).await });
     tracing::info!("Hermes is ready on {}", listening.join(", "));

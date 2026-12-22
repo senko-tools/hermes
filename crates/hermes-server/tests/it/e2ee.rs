@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 async fn server(name: &str) -> TestServer {
     start_with(name, RegistrationMode::Open, |state| {
-        state.config.privacy.require_dm_encryption = true;
-        state.config.privacy.dm_policy = DmPolicy::Anyone;
+        state.config_mut().privacy.require_dm_encryption = true;
+        state.config_mut().privacy.dm_policy = DmPolicy::Anyone;
     })
     .await
 }

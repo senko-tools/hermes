@@ -79,7 +79,7 @@ async fn connection(state: Arc<AppState>, socket: WebSocket, ip: IpAddr) {
     let interval = state.gateway.timings.heartbeat_interval;
     let identify_within = state.gateway.timings.identify_within;
     let shutdown = state.gateway.shutting_down();
-    let gateway_ops = state.config.limits.gateway_ops_per_minute;
+    let gateway_ops = state.config().limits.gateway_ops_per_minute;
     let mut conn = Connection {
         deadline: Instant::now() + (interval * 2).min(identify_within),
         state,
@@ -218,7 +218,7 @@ impl Connection {
                     if self
                         .ops
                         .take(
-                            self.state.config.limits.gateway_ops_per_minute,
+                            self.state.config().limits.gateway_ops_per_minute,
                             ratelimit::GATEWAY_OPS_PERIOD,
                             now,
                         )

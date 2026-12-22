@@ -148,7 +148,7 @@ pub fn report(state: &AppState) -> ServerHealth {
         gateway: state.gateway.health(),
         voice: state.voice.health(),
         storage: StorageHealth {
-            database_bytes: crate::db::database_size(&state.config.storage.data_dir),
+            database_bytes: crate::db::database_size(&state.config().storage.data_dir),
             attachment_bytes: state.files.used(),
         },
     }

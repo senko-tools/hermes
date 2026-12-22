@@ -77,7 +77,7 @@ pub async fn register(
         validate::password_or_secret(
             &req.password,
             req.kdf.as_ref(),
-            state.config.registration.min_password_length,
+            state.config().registration.min_password_length,
         ),
     );
     let device_name = fields.check("device_name", validate::device_name(&req.device_name));
@@ -177,7 +177,7 @@ pub async fn register(
         db::key_backups::put(&mut tx, user_id, "", 0, Some(&locks), now).await?;
     }
     let default_space = if first_user {
-        let space = DefaultSpace::new(&state, user_id, state.config.instance.name.clone());
+        let space = DefaultSpace::new(&state, user_id, state.config().instance.name.clone());
         space.insert(&mut tx, now).await?;
         Some(space)
     } else {
@@ -352,7 +352,7 @@ async fn login_checked(
         .check(
             &login,
             state
-                .config
+                .config()
                 .limits
                 .login_attempts_per_minute
                 .saturating_mul(2),
@@ -392,7 +392,7 @@ async fn login_checked(
         && !req.restore
     {
         let deletes_at =
-            crate::accounts::deletes_at(requested_at, state.config.accounts.deletion_grace_days);
+            crate::accounts::deletes_at(requested_at, state.config().accounts.deletion_grace_days);
         return Err(Error(ApiError {
             deletes_at: Some(deletes_at),
             ..ApiError::new(

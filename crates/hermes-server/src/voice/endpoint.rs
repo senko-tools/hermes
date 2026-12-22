@@ -186,7 +186,8 @@ pub async fn serve(state: Arc<AppState>, endpoint: quinn::Endpoint) {
         }
         let remote = incoming.remote_address();
         let ip = remote.ip().to_canonical();
-        let Some((turn, waiting)) = admission.admit(ip, state.config.limits.max_connections_per_ip)
+        let Some((turn, waiting)) =
+            admission.admit(ip, state.config().limits.max_connections_per_ip)
         else {
             tracing::debug!("voice connection from {ip} refused: too many connections");
             incoming.refuse();

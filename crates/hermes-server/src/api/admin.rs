@@ -10,15 +10,17 @@ use axum::http::StatusCode;
 use hermes_proto::ErrorCode;
 use hermes_proto::api::{
     AdminDeleteUserRequest, AdminLogEntry, AdminSettings, AdminUser, AdminUserDetail,
-    AdminUserPatch, Pagination, ServerHealth,
+    AdminUserPatch, Pagination, ServerHealth, UpdateAdminSettings,
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 
+use super::validate::Fields;
 use super::{ApiResult, Error, Json, Path, Query};
 use crate::auth::Auth;
 use crate::db;
 use crate::gateway::bus::Audience;
+use crate::live_config;
 use crate::state::AppState;
 use crate::time::now_ms;
 
@@ -104,30 +106,88 @@ pub async fn settings(
     auth: Auth,
 ) -> ApiResult<Json<AdminSettings>> {
     require_admin(&state, auth.user_id)?;
-    Ok(Json(AdminSettings {
+    Ok(Json(settings_now(&state)))
+}
+
+fn settings_now(state: &AppState) -> AdminSettings {
+    let config = state.config();
+    let values = live_config::values(&config);
+    let mut file_values = live_config::values(state.file_config());
+    file_values.retain(|key, value| values.get(key) != Some(value));
+    AdminSettings {
         registration_mode: state.registration_mode(),
-        delete_messages_on_removal: state.config.accounts.delete_messages_on_removal,
-    }))
+        delete_messages_on_removal: config.accounts.delete_messages_on_removal,
+        values,
+        file_values,
+        owner_only: live_config::owner_only().map(str::to_owned).collect(),
+    }
 }
 
 pub async fn update_settings(
     State(state): State<Arc<AppState>>,
     auth: Auth,
-    Json(req): Json<AdminSettings>,
+    Json(req): Json<UpdateAdminSettings>,
 ) -> ApiResult<Json<AdminSettings>> {
     require_admin(&state, auth.user_id)?;
-    let value = serde_json::to_string(&req.registration_mode)
-        .map_err(|err| Error::internal(format!("registration mode: {err}")))?;
+    let owner = state.cache().is_instance_owner(auth.user_id);
+    if !owner && live_config::owner_only().any(|key| req.values.contains_key(key)) {
+        return Err(Error::forbidden(
+            "Only an owner of this server can change what gets deleted",
+        ));
+    }
+    let _writes = state.writes.lock().await;
+    let before = state.config();
+    let mut fields = Fields::new();
+    let changed =
+        live_config::change(&before, state.file_config(), &req.values).unwrap_or_else(|problems| {
+            for (key, problem) in problems {
+                fields.add(&key, problem);
+            }
+            before.as_ref().clone()
+        });
+    fields.finish()?;
+    let old = live_config::values(&before);
+    let new = live_config::values(&changed);
+    let file = live_config::values(state.file_config());
+
     let mut tx = state.db.write.begin().await?;
-    db::moderation::set_instance_setting(&mut *tx, "registration_mode", &value).await?;
-    let entry = log_entry(&state, auth.user_id, None, "registration_mode", &value);
-    db::moderation::write_log(&mut *tx, &entry).await?;
+    if let Some(mode) = req.registration_mode {
+        let value = json(&mode)?;
+        db::moderation::set_instance_setting(&mut *tx, "registration_mode", &value).await?;
+        let entry = log_entry(&state, auth.user_id, None, "registration_mode", &value);
+        db::moderation::write_log(&mut *tx, &entry).await?;
+    }
+    for key in req.values.keys() {
+        let stored = format!("{}{key}", live_config::PREFIX);
+        let value = json(&new[key])?;
+        if new[key] == file[key] {
+            db::moderation::clear_instance_setting(&mut *tx, &stored).await?;
+        } else {
+            db::moderation::set_instance_setting(&mut *tx, &stored, &value).await?;
+        }
+        if new[key] != old[key] {
+            let details = format!("{key}: {} -> {value}", json(&old[key])?);
+            let entry = log_entry(&state, auth.user_id, None, "setting", &details);
+            db::moderation::write_log(&mut *tx, &entry).await?;
+        }
+    }
     tx.commit().await?;
-    state.set_registration_mode(req.registration_mode);
-    Ok(Json(AdminSettings {
-        delete_messages_on_removal: state.config.accounts.delete_messages_on_removal,
-        ..req
-    }))
+    if let Some(mode) = req.registration_mode {
+        state.set_registration_mode(mode);
+    }
+    if changed != *before {
+        state.set_config(changed);
+        let everyone = state.cache().users.keys().copied().collect();
+        state.publish(
+            ServerEvent::InstanceUpdate(super::instance::info(&state)),
+            Audience::Users(everyone),
+        );
+    }
+    Ok(Json(settings_now(&state)))
+}
+
+fn json(value: &impl serde::Serialize) -> ApiResult<String> {
+    serde_json::to_string(value).map_err(|err| Error::internal(format!("setting: {err}")))
 }
 
 pub async fn reports(
@@ -173,7 +233,7 @@ pub async fn list_users(
                 instance_admin: u.instance_admin || u.instance_owner,
                 instance_owner: u.instance_owner,
                 deletes_at: u.deletion_requested_at.map(|at| {
-                    crate::accounts::deletes_at(at, state.config.accounts.deletion_grace_days)
+                    crate::accounts::deletes_at(at, state.config().accounts.deletion_grace_days)
                 }),
             })
             .collect(),
@@ -226,8 +286,8 @@ pub async fn delete_user(
         user_id,
         "This account owns servers; they must be given away or deleted first",
     )?;
-    let delete_messages = state.config.accounts.delete_messages_on_removal;
-    let now = req.now || state.config.accounts.deletion_grace_days == 0;
+    let delete_messages = state.config().accounts.delete_messages_on_removal;
+    let now = req.now || state.config().accounts.deletion_grace_days == 0;
     if now {
         crate::accounts::purge(&state, user_id, delete_messages).await?;
     } else if !pending {

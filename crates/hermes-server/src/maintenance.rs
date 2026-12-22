@@ -18,7 +18,8 @@ const DEAD_INVITE_KEEP_MS: i64 = 7 * DAY_MS;
 /// Sessions to end: unused for `limits.session_idle_days`, or beyond a person's
 /// `limits.max_sessions_per_user`, least recently used first.
 async fn expired_sessions(state: &AppState, now: i64) -> Result<Vec<Id>, sqlx::Error> {
-    let limits = &state.config.limits;
+    let config = state.config();
+    let limits = &config.limits;
     let idle_days = i64::from(limits.session_idle_days);
     let cutoff = if idle_days == 0 {
         i64::MIN
@@ -46,7 +47,8 @@ async fn expired_sessions(state: &AppState, now: i64) -> Result<Vec<Id>, sqlx::E
 
 /// Deletes what `[privacy]` says is not to be kept, a batch at a time so that writers go on.
 async fn retention(state: &AppState, now: i64) -> Result<(), sqlx::Error> {
-    let privacy = &state.config.privacy;
+    let config = state.config();
+    let privacy = &config.privacy;
     let id_at = |days: u32| {
         hermes_proto::id::Id::min_at_unix_ms(
             u64::try_from(now - i64::from(days) * DAY_MS).unwrap_or(0),

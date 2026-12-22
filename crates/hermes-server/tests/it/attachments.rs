@@ -238,7 +238,7 @@ async fn access_follows_the_message_channel() {
 #[tokio::test]
 async fn validation_and_size_limits() {
     let server = start_with("attachments-limits", RegistrationMode::Open, |state| {
-        state.config.storage.max_upload_mb = 1;
+        state.config_mut().storage.max_upload_mb = 1;
     })
     .await;
     let (owner, _, _) = server.owner().await;
@@ -283,7 +283,7 @@ async fn validation_and_size_limits() {
     // Nothing of the rejected uploads is left behind.
     let tmp = server
         .state
-        .config
+        .config()
         .storage
         .data_dir
         .join("files")
@@ -295,7 +295,7 @@ async fn validation_and_size_limits() {
 async fn storage_quota() {
     const GIB: u64 = 1024 * 1024 * 1024;
     let server = start_with("attachments-quota", RegistrationMode::Open, |state| {
-        state.config.storage.max_total_storage_gb = 1;
+        state.config_mut().storage.max_total_storage_gb = 1;
         assert!(state.files.reserve(GIB - 10, 0));
     })
     .await;
@@ -314,7 +314,7 @@ async fn storage_quota() {
 #[tokio::test]
 async fn one_person_cannot_pass_their_storage() {
     let server = start_with("attachments-user-quota", RegistrationMode::Open, |state| {
-        state.config.storage.max_user_storage_mb = 1;
+        state.config_mut().storage.max_user_storage_mb = 1;
     })
     .await;
     const MIB: usize = 1024 * 1024;
@@ -349,8 +349,8 @@ async fn one_person_cannot_pass_their_storage() {
 async fn text_counts_towards_the_limit_only_when_asked_to() {
     const GIB: u64 = 1024 * 1024 * 1024;
     let server = start_with("attachments-text-quota", RegistrationMode::Open, |state| {
-        state.config.storage.max_total_storage_gb = 1;
-        state.config.storage.limit_includes_messages = true;
+        state.config_mut().storage.max_total_storage_gb = 1;
+        state.config_mut().storage.limit_includes_messages = true;
         assert!(state.files.reserve(GIB - 10, 0));
     })
     .await;
@@ -365,7 +365,7 @@ async fn text_counts_towards_the_limit_only_when_asked_to() {
 #[tokio::test]
 async fn thumbnails_can_be_disabled() {
     let server = start_with("attachments-nothumbs", RegistrationMode::Open, |state| {
-        state.config.storage.thumbnails = false;
+        state.config_mut().storage.thumbnails = false;
     })
     .await;
     let (owner, _, _) = server.owner().await;

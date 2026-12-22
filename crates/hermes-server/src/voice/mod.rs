@@ -376,7 +376,8 @@ impl Voice {
             if !perms.contains(Permissions::VIEW_CHANNEL | Permissions::CONNECT) {
                 return Err(JoinError::NoAccess);
             }
-            let config = &state.config.voice;
+            let config = state.config();
+            let config = &config.voice;
             let bitrate = channel
                 .bitrate
                 .unwrap_or(config.default_bitrate)
@@ -397,7 +398,7 @@ impl Voice {
                 .filter(|m| m.state.user_id != user_id)
                 .count()
         });
-        let max = state.config.voice.max_users_per_room as usize;
+        let max = state.config().voice.max_users_per_room as usize;
         if others >= max || limit.is_some_and(|l| others >= l as usize) {
             return Err(JoinError::Full);
         }

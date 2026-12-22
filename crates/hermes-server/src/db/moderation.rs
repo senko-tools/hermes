@@ -170,3 +170,14 @@ pub async fn set_instance_setting(
     .await?;
     Ok(())
 }
+
+pub async fn clear_instance_setting(
+    e: impl SqliteExecutor<'_>,
+    key: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM instance_settings WHERE key = ?")
+        .bind(key)
+        .execute(e)
+        .await?;
+    Ok(())
+}

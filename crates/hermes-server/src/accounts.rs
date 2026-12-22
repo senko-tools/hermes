@@ -324,7 +324,8 @@ pub async fn purge(
 
 /// Purges every account whose grace period has passed by `now`; returns how many.
 pub async fn purge_due(state: &AppState, now: i64) -> Result<usize, sqlx::Error> {
-    let cutoff = now.saturating_sub(i64::from(state.config.accounts.deletion_grace_days) * DAY_MS);
+    let cutoff =
+        now.saturating_sub(i64::from(state.config().accounts.deletion_grace_days) * DAY_MS);
     let due: Vec<(i64, bool)> = sqlx::query_as(
         "SELECT id, delete_messages_on_purge FROM users
          WHERE deletion_requested_at IS NOT NULL AND deletion_requested_at <= ?",

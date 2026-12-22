@@ -78,6 +78,23 @@ pub async fn registration_override(
     Ok(value.and_then(|v| serde_json::from_str(&v).ok()))
 }
 
+/// What instance admins changed from the config file's ([`crate::live_config`]).
+pub async fn config_overrides(
+    pool: &SqlitePool,
+) -> Result<crate::live_config::Values, sqlx::Error> {
+    let prefix = crate::live_config::PREFIX;
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM instance_settings")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let key = key.strip_prefix(prefix)?.to_owned();
+            Some((key, serde_json::from_str(&value).ok()?))
+        })
+        .collect())
+}
+
 pub async fn load(pool: &SqlitePool) -> Result<Snapshot, sqlx::Error> {
     Ok(Snapshot {
         users: users(pool).await?,

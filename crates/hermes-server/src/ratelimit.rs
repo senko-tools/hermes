@@ -341,7 +341,7 @@ pub fn limit_rest<S: Clone + Send + Sync + 'static>(
 impl crate::state::AppState {
     /// One more `action` of `user`, unless they have done too many this minute.
     pub fn throttle(&self, user: hermes_proto::id::Id, action: Action) -> Result<(), Error> {
-        let burst = (self.config.limits.actions_per_minute / action.divisor()).max(1);
+        let burst = (self.config().limits.actions_per_minute / action.divisor()).max(1);
         self.action_limiter
             .check(&(user, action), burst, Duration::from_secs(60))
             .map_err(|wait| {
@@ -366,7 +366,7 @@ impl crate::state::AppState {
     /// Checked before the token, so guessing tokens costs too.
     pub fn sign_in_from(&self, ip: IpAddr) -> Result<(), Duration> {
         let burst = self
-            .config
+            .config()
             .limits
             .gateway_identifies_per_minute
             .saturating_mul(SIGN_IN_IP_FACTOR);
@@ -378,7 +378,7 @@ impl crate::state::AppState {
     /// One more gateway sign-in of `user`. Each one builds a `ready` or replays events and tells
     /// everyone who sees them that they came online, so they are rarer than other ops.
     pub fn sign_in_as(&self, user: hermes_proto::id::Id) -> Result<(), Duration> {
-        let burst = self.config.limits.gateway_identifies_per_minute;
+        let burst = self.config().limits.gateway_identifies_per_minute;
         self.sign_in_limiter
             .check(&SignInKey::User(user), burst, GATEWAY_OPS_PERIOD)
             .inspect_err(|_| note(AWAY_SIGN_INS))

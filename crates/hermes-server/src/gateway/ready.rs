@@ -1,6 +1,6 @@
 //! The `ready` snapshot sent after `identify` (PLAN.md section 11.3).
 
-use hermes_proto::gateway::{InstanceInfo, Ready, VoiceInfo};
+use hermes_proto::gateway::{Ready, VoiceInfo};
 use hermes_proto::id::Id;
 use hermes_proto::models::{Channel, NotificationSetting, ReadState, Status};
 use hermes_proto::permissions::Permissions;
@@ -24,7 +24,6 @@ pub async fn load_rows(state: &AppState, user_id: Id) -> Result<Rows, sqlx::Erro
 
 /// Everything `user_id` sees, from the cache. `None` if the user is not cached.
 pub fn build(state: &AppState, user_id: Id, session_id: String, rows: Rows) -> Option<Ready> {
-    let config = &state.config;
     let cache = state.cache();
     let user = cache.users.get(&user_id)?.current_user();
 
@@ -98,11 +97,6 @@ pub fn build(state: &AppState, user_id: Id, session_id: String, rows: Rows) -> O
             quic_port: endpoint.map(|e| e.port),
             cert_sha256: endpoint.map(|e| e.cert_sha256.clone()),
         },
-        instance: InstanceInfo {
-            name: config.instance.name.clone(),
-            limits: config.instance_limits(),
-            features: crate::api::instance::features(),
-            deletion_grace_days: config.accounts.deletion_grace_days,
-        },
+        instance: crate::api::instance::info(state),
     })
 }

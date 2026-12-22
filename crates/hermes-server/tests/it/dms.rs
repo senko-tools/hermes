@@ -130,7 +130,7 @@ async fn validation_and_dm_policy() {
         .err(403, "MISSING_PERMISSION");
 
     let server = start_with("dm-policy-anyone", RegistrationMode::Open, |state| {
-        state.config.privacy.dm_policy = DmPolicy::Anyone;
+        state.config_mut().privacy.dm_policy = DmPolicy::Anyone;
     })
     .await;
     let (_, owner_id, _) = server.owner().await;
@@ -148,7 +148,7 @@ async fn validation_and_dm_policy() {
 #[tokio::test]
 async fn group_dms() {
     let server = start_with("dm-group", RegistrationMode::InviteOnly, |state| {
-        state.config.limits.max_group_dm_size = 4;
+        state.config_mut().limits.max_group_dm_size = 4;
     })
     .await;
     let (owner, owner_id, space_id) = server.owner().await;
@@ -410,7 +410,7 @@ async fn closing_and_reopening_a_dm() {
 #[tokio::test]
 async fn privacy_settings_and_message_requests() {
     let server = start_with("dm-privacy", RegistrationMode::Open, |state| {
-        state.config.privacy.dm_policy = DmPolicy::Anyone;
+        state.config_mut().privacy.dm_policy = DmPolicy::Anyone;
     })
     .await;
     let (owner, _, space_id) = server.owner().await;

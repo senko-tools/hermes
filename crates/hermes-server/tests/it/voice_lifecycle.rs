@@ -163,7 +163,7 @@ async fn a_call_running_at_shutdown_gets_its_end_message() {
 
     server.shut_down().await.unwrap();
 
-    let db = hermes_server::db::Db::open(&server.state.config.storage.data_dir)
+    let db = hermes_server::db::Db::open(&server.state.config().storage.data_dir)
         .await
         .unwrap();
     let contents: Vec<String> =

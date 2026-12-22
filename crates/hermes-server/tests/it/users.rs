@@ -681,7 +681,7 @@ async fn two_factor_confirms_only_the_secret_it_checked() {
 async fn deleting_an_account_leaves_no_name_behind() {
     // Without a grace period, as before #87; tests/it/deletion.rs has the grace period.
     let server = common::start_with("users-delete", RegistrationMode::Open, |state| {
-        state.config.accounts.deletion_grace_days = 0;
+        state.config_mut().accounts.deletion_grace_days = 0;
     })
     .await;
     let (owner, _, space_id) = server.owner().await;

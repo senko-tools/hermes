@@ -47,10 +47,10 @@ async fn invite_code(server: &TestServer, token: &str, space_id: &str) -> String
 #[tokio::test]
 async fn landing_page() {
     let server = start_with("pages-landing", RegistrationMode::Open, |state| {
-        state.config.instance.name = "<b>Tom & Jerry's</b>".into();
-        state.config.instance.description = "Friends only".into();
-        state.config.instance.public_host = "chat.example.org".into();
-        state.config.instance.public_port = 7800;
+        state.config_mut().instance.name = "<b>Tom & Jerry's</b>".into();
+        state.config_mut().instance.description = "Friends only".into();
+        state.config_mut().instance.public_host = "chat.example.org".into();
+        state.config_mut().instance.public_port = 7800;
     })
     .await;
     let (status, html) = page(&server, "/").await;
@@ -110,7 +110,7 @@ async fn invite_page_for_a_space() {
 async fn invite_page_carries_the_fingerprint_when_self_signed() {
     let server = start_with("pages-fingerprint", RegistrationMode::Open, |state| {
         state.fingerprint = Some(Fingerprint([0xab; 32]));
-        state.config.instance.public_host = "hermes.example.org".into();
+        state.config_mut().instance.public_host = "hermes.example.org".into();
     })
     .await;
     let (owner, _, space_id) = server.owner().await;

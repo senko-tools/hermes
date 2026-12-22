@@ -21,6 +21,7 @@ mod invites;
 mod key_recovery;
 mod lifecycle;
 mod limits;
+mod live_settings;
 mod members;
 mod mentions_inbox;
 mod messages;

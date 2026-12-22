@@ -22,7 +22,7 @@ async fn healthz_needs_no_auth() {
 #[tokio::test]
 async fn rest_requests_are_limited_per_session_and_ip() {
     let server = start_with("lifecycle-rest-limit", RegistrationMode::Open, |state| {
-        state.config.limits.requests_per_second = 3;
+        state.config_mut().limits.requests_per_second = 3;
     })
     .await;
     let (alice, _, _) = server.owner().await;
@@ -75,7 +75,7 @@ async fn rest_requests_are_limited_per_session_and_ip() {
 async fn profile_search_and_export_have_their_own_limits() {
     // 4 per minute: profiles get half (2), search a quarter (1), export at least 1.
     let server = start_with("lifecycle-action-limits", RegistrationMode::Open, |state| {
-        state.config.limits.actions_per_minute = 4;
+        state.config_mut().limits.actions_per_minute = 4;
     })
     .await;
     let (owner, owner_id, _) = server.owner().await;
@@ -127,7 +127,7 @@ async fn gateway_sign_ins_are_limited_per_person() {
         "lifecycle-identify-limit",
         RegistrationMode::Open,
         |state| {
-            state.config.limits.gateway_identifies_per_minute = 2;
+            state.config_mut().limits.gateway_identifies_per_minute = 2;
         },
     )
     .await;
@@ -170,7 +170,7 @@ async fn revoked_sessions_stop_working_at_once() {
 #[tokio::test]
 async fn login_attempts_are_limited_per_ip() {
     let server = start_with("lifecycle-login-limit", RegistrationMode::Open, |state| {
-        state.config.limits.login_attempts_per_minute = 2;
+        state.config_mut().limits.login_attempts_per_minute = 2;
     })
     .await;
     server.owner().await;
@@ -189,7 +189,7 @@ async fn login_attempts_are_limited_per_ip() {
 #[tokio::test]
 async fn messages_are_limited_per_user_per_channel() {
     let server = start_with("lifecycle-message-limit", RegistrationMode::Open, |state| {
-        state.config.limits.messages_per_5s = 2;
+        state.config_mut().limits.messages_per_5s = 2;
     })
     .await;
     let (owner, _, space_id) = server.owner().await;
@@ -317,7 +317,7 @@ async fn maintenance_ends_what_has_gone_unused() {
 async fn invites_and_new_dms_have_their_own_limits() {
     // 12 per minute: invites and new DMs get a sixth each (2).
     let server = start_with("lifecycle-create-limits", RegistrationMode::Open, |state| {
-        state.config.limits.actions_per_minute = 12;
+        state.config_mut().limits.actions_per_minute = 12;
     })
     .await;
     let (owner, _, space_id) = server.owner().await;

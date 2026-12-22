@@ -43,7 +43,7 @@ pub async fn create(
     {
         let cache = state.cache();
         let admin = cache.is_instance_admin(auth.user_id);
-        let max = state.config.limits.max_spaces_per_user as usize;
+        let max = state.config().limits.max_spaces_per_user as usize;
         let owned = cache
             .spaces
             .values()

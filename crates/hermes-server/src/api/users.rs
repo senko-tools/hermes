@@ -62,7 +62,7 @@ pub async fn change_password(
         validate::password_or_secret(
             &req.new_password,
             req.kdf.as_ref(),
-            state.config.registration.min_password_length,
+            state.config().registration.min_password_length,
         ),
     );
     if req.current_password.chars().count() > validate::MAX_PASSWORD_CHARS {

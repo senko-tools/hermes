@@ -255,7 +255,7 @@ async fn owners_are_protected_from_the_api() {
 #[tokio::test]
 async fn owners_delete_accounts() {
     let server = start_with("deletion-by-owner", RegistrationMode::Open, |state| {
-        state.config.accounts.delete_messages_on_removal = true;
+        state.config_mut().accounts.delete_messages_on_removal = true;
     })
     .await;
     let (owner, _, space_id) = server.owner().await;

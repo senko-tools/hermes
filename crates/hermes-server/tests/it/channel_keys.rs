@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 async fn server(name: &str) -> TestServer {
     start_with(name, RegistrationMode::Open, |state| {
-        state.config.privacy.require_channel_encryption = true;
+        state.config_mut().privacy.require_channel_encryption = true;
     })
     .await
 }

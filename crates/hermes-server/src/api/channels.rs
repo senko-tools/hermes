@@ -89,7 +89,7 @@ pub async fn create(
             format!("A server can have at most {MAX_CHANNELS} channels"),
         ));
     }
-    let config = &state.config;
+    let config = state.config();
     let mut fields = Fields::new();
     if !matches!(
         req.kind,
@@ -112,10 +112,10 @@ pub async fn create(
     };
     let (bitrate, user_limit) = if req.kind == ChannelKind::Voice {
         let bitrate = req.bitrate.unwrap_or(config.voice.default_bitrate);
-        check_bitrate(&mut fields, config, bitrate);
+        check_bitrate(&mut fields, &config, bitrate);
         (
             Some(bitrate),
-            check_user_limit(&mut fields, config, req.user_limit),
+            check_user_limit(&mut fields, &config, req.user_limit),
         )
     } else {
         if req.bitrate.is_some() {
@@ -247,7 +247,7 @@ pub async fn update(
     if is_private(&state, channel_id) {
         return dms::update(state, auth, channel_id, req).await;
     }
-    let config = &state.config;
+    let config = state.config();
     let _writes = state.writes.lock().await;
     let (channel, space_id, details) = {
         let cache = state.cache();
@@ -282,7 +282,7 @@ pub async fn update(
         let is_voice = old.kind == ChannelKind::Voice;
         if let Some(bitrate) = req.bitrate {
             if is_voice {
-                check_bitrate(&mut fields, config, bitrate);
+                check_bitrate(&mut fields, &config, bitrate);
                 channel.bitrate = Some(bitrate);
             } else {
                 fields.add("bitrate", "only voice channels have a bitrate");
@@ -290,7 +290,7 @@ pub async fn update(
         }
         if let Some(limit) = req.user_limit {
             if is_voice {
-                channel.user_limit = check_user_limit(&mut fields, config, limit);
+                channel.user_limit = check_user_limit(&mut fields, &config, limit);
             } else {
                 fields.add("user_limit", "only voice channels have a user limit");
             }
@@ -298,12 +298,12 @@ pub async fn update(
         if let Some(slowmode) = req.slowmode_secs {
             if old.kind == ChannelKind::Category {
                 fields.add("slowmode_secs", "categories have no messages");
-            } else if slowmode > state.config.instance_limits().max_slowmode_secs {
+            } else if slowmode > state.config().instance_limits().max_slowmode_secs {
                 fields.add(
                     "slowmode_secs",
                     format!(
                         "must be at most {}",
-                        state.config.instance_limits().max_slowmode_secs
+                        state.config().instance_limits().max_slowmode_secs
                     ),
                 );
             }
@@ -359,7 +359,7 @@ pub async fn update(
     if let Some(bitrate) = channel.bitrate {
         state
             .voice
-            .bitrate_changed(channel_id, bitrate.min(state.config.voice.max_bitrate));
+            .bitrate_changed(channel_id, bitrate.min(state.config().voice.max_bitrate));
     }
     Ok(Json(channel))
 }

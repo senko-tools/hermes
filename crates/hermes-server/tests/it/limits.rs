@@ -15,7 +15,7 @@ fn id(v: &Value) -> String {
 #[tokio::test]
 async fn lowered_limits_are_told_and_held() {
     let server = start_with("limits", RegistrationMode::Open, |state| {
-        let limits = &mut state.config.limits;
+        let limits = &mut state.config_mut().limits;
         limits.invite_default_days = 1;
         limits.invite_max_days = 2;
         limits.max_files_per_message = 1;

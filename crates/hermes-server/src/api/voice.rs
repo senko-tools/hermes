@@ -26,7 +26,8 @@ fn disabled() -> Error {
 
 /// The host clients should connect to: `instance.public_host`, else the host of the request.
 fn quic_host(state: &AppState, headers: &HeaderMap) -> String {
-    let public = state.config.instance.public_host.trim();
+    let config = state.config();
+    let public = config.instance.public_host.trim();
     let host = if public.is_empty() {
         headers
             .get(header::HOST)
@@ -76,7 +77,7 @@ pub async fn join(
     };
     let others = state.voice.room_size(req.channel_id, auth.user_id);
     let full_by_limit = user_limit > 0 && !bypass_limit && others >= user_limit as usize;
-    if full_by_limit || others >= state.config.voice.max_users_per_room as usize {
+    if full_by_limit || others >= state.config().voice.max_users_per_room as usize {
         return Err(Error::new(
             ErrorCode::VoiceFull,
             "This voice channel is full",

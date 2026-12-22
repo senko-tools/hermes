@@ -255,7 +255,7 @@ pub async fn delete(
         auth.user_id,
         "Give away or delete the servers you own first",
     )?;
-    if state.config.accounts.deletion_grace_days == 0 {
+    if state.config().accounts.deletion_grace_days == 0 {
         accounts::purge(&state, auth.user_id, req.delete_messages).await?;
     } else {
         accounts::deactivate(&state, auth.user_id, req.delete_messages, now_ms()).await?;
