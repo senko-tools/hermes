@@ -644,6 +644,23 @@ pub struct CreateSpaceRequest {
     pub name: String,
 }
 
+/// The largest picture of a server's own emoji: all of a chat's are loaded as they are drawn.
+pub const EMOJI_MAX_BYTES: u64 = 512 * 1024;
+
+/// `POST /spaces/{id}/emojis`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateEmojiRequest {
+    pub name: String,
+    /// An image the caller uploaded.
+    pub picture_id: Id,
+}
+
+/// `PATCH /spaces/{id}/emojis/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateEmojiRequest {
+    pub name: String,
+}
+
 /// `PATCH /spaces/{id}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateSpaceRequest {

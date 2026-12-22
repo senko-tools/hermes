@@ -252,9 +252,25 @@ impl Attachment {
     pub const DURATION_MAX_MS: u64 = 7 * 24 * 3600 * 1000;
 }
 
+/// A server's own emoji.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomEmoji {
+    /// Also the ID of its picture.
+    pub id: Id,
+    /// See [`crate::markup::is_emoji_name`]; unique in its server.
+    pub name: String,
+}
+
+impl CustomEmoji {
+    /// How it is written in a message and as a reaction.
+    pub fn token(&self) -> String {
+        format!("<:{}:{}>", self.name, self.id)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReactionSummary {
-    /// Unicode emoji sequence.
+    /// Unicode emoji sequence, or `<:name:id>` for a server's own.
     pub emoji: String,
     pub count: u32,
     /// Whether the receiving user reacted with it.
@@ -451,13 +467,16 @@ pub enum AuditAction {
     MessageDeleteBulk,
     /// A moderator took one file off someone else's message (`details.attachment_id`).
     AttachmentRemove,
+    EmojiCreate,
+    EmojiUpdate,
+    EmojiDelete,
     /// An action from a newer server. Never written by a server; not in [`AuditAction::ALL`].
     #[serde(other)]
     Unknown,
 }
 
 impl AuditAction {
-    pub const ALL: [AuditAction; 28] = [
+    pub const ALL: [AuditAction; 31] = [
         AuditAction::SpaceUpdate,
         AuditAction::SpaceTransfer,
         AuditAction::MemberUpdate,
@@ -486,6 +505,9 @@ impl AuditAction {
         AuditAction::KeyPolicyUpdate,
         AuditAction::MessageDeleteBulk,
         AuditAction::AttachmentRemove,
+        AuditAction::EmojiCreate,
+        AuditAction::EmojiUpdate,
+        AuditAction::EmojiDelete,
     ];
 
     /// The snake_case name, as on the wire and in `audit_log.action`.
@@ -499,6 +521,9 @@ impl AuditAction {
             AuditAction::KeyPolicyUpdate => "key_policy_update",
             AuditAction::MessageDeleteBulk => "message_delete_bulk",
             AuditAction::AttachmentRemove => "attachment_remove",
+            AuditAction::EmojiCreate => "emoji_create",
+            AuditAction::EmojiUpdate => "emoji_update",
+            AuditAction::EmojiDelete => "emoji_delete",
             AuditAction::SpaceUpdate => "space_update",
             AuditAction::SpaceTransfer => "space_transfer",
             AuditAction::MemberUpdate => "member_update",

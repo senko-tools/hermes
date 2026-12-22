@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::Id;
 use crate::models::{
-    Channel, CurrentUser, Member, Message, NotificationSetting, Presence, PresenceStatus,
-    PrivacySettings, ReadState, Relationship, Role, Space, User, VoiceState,
+    Channel, CurrentUser, CustomEmoji, Member, Message, NotificationSetting, Presence,
+    PresenceStatus, PrivacySettings, ReadState, Relationship, Role, Space, User, VoiceState,
 };
 
 pub use crate::PROTOCOL_VERSION;
@@ -125,6 +125,9 @@ pub struct SpaceSnapshot {
     pub members: Vec<Member>,
     #[serde(deserialize_with = "crate::compat::lenient_vec")]
     pub voice_states: Vec<VoiceState>,
+    /// The server's own emoji, by name. Older servers send none.
+    #[serde(default, deserialize_with = "crate::compat::lenient_vec")]
+    pub emojis: Vec<CustomEmoji>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +345,11 @@ pub enum ServerEvent {
     RoleDelete {
         id: Id,
         space_id: Id,
+    },
+    /// The server's own emoji changed: all of them, by name.
+    SpaceEmojisUpdate {
+        space_id: Id,
+        emojis: Vec<CustomEmoji>,
     },
     MemberAdd(Member),
     MemberUpdate(Member),
@@ -732,6 +740,7 @@ mod tests {
                 channels: vec![],
                 members: vec![],
                 voice_states: vec![],
+                emojis: vec![],
             }],
             dms: vec![],
             read_states: vec![],

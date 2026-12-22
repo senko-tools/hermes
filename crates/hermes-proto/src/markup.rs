@@ -4,6 +4,7 @@
 //! Supported: `**bold**`, `*italic*` / `_italic_`, `__underline__`, `~~strike~~`, `` `code` ``,
 //! fenced code blocks with an optional language, `> quote` lines, `||spoiler||`, bare `http(s)://`
 //! links, `<https://…>`, `[text](https://…)`, mentions `<@USER_ID>`, `<@&ROLE_ID>`, `<#CHANNEL_ID>`,
+//! a server's own emoji `<:name:EMOJI_ID>`,
 //! `@everyone`, `@here`, and backslash escapes of ASCII punctuation (`\*`).
 //! Everything else (headings, lists, tables, images, HTML) stays plain text.
 //!
@@ -43,6 +44,11 @@ pub enum Span {
     UserMention(Id),
     RoleMention(Id),
     ChannelMention(Id),
+    /// A server's own emoji. The name is for when its picture is gone.
+    Emoji {
+        name: String,
+        id: Id,
+    },
     Everyone,
     Here,
 }
@@ -643,6 +649,12 @@ fn angle(rest: &str, close: usize, in_link: bool) -> Option<(usize, Span)> {
         Span::UserMention(parse_id(id)?)
     } else if let Some(id) = inner.strip_prefix('#') {
         Span::ChannelMention(parse_id(id)?)
+    } else if inner.starts_with(':') {
+        let (name, id) = custom_emoji(&rest[..len])?;
+        Span::Emoji {
+            name: name.to_owned(),
+            id,
+        }
     } else if !in_link && is_http_url(inner) && !inner.contains(char::is_whitespace) {
         Span::Link {
             url: inner.to_owned(),
@@ -652,6 +664,26 @@ fn angle(rest: &str, close: usize, in_link: bool) -> Option<(usize, Span)> {
         return None;
     };
     Some((len, span))
+}
+
+/// The longest name of a server's own emoji: with its ID it still fits a sealed reaction.
+pub const EMOJI_NAME_MAX: usize = 24;
+
+/// Whether a server's own emoji may be called this.
+pub fn is_emoji_name(name: &str) -> bool {
+    (2..=EMOJI_NAME_MAX).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// The name and ID in `<:name:id>`: a server's own emoji, in a message or as a reaction.
+pub fn custom_emoji(token: &str) -> Option<(&str, Id)> {
+    let (name, id) = token
+        .strip_prefix("<:")?
+        .strip_suffix('>')?
+        .split_once(':')?;
+    is_emoji_name(name).then_some((name, parse_id(id)?))
 }
 
 fn parse_id(digits: &str) -> Option<Id> {
@@ -723,6 +755,31 @@ fn bracket_pairs(s: &str) -> HashMap<usize, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_emoji_are_read_and_nothing_like_them() {
+        let party = Span::Emoji {
+            name: "party_1".into(),
+            id: Id(42),
+        };
+        let bold = parse("hi **<:party_1:42>**");
+        assert_eq!(bold, [Span::Text("hi ".into()), Span::Bold(vec![party])]);
+        for text in [
+            "<:Party:42>",
+            "<:p:42>",
+            "<:party:>",
+            "<:party:x>",
+            "<:party>",
+            "<::42>",
+            "<:a_name_that_is_far_too_long:42>",
+        ] {
+            assert_eq!(parse(text), [Span::Text(text.into())], "{text}");
+        }
+        assert_eq!(
+            parse("`<:party_1:42>`"),
+            [Span::Code("<:party_1:42>".into())]
+        );
+    }
     use Span::*;
 
     fn t(s: &str) -> Span {
