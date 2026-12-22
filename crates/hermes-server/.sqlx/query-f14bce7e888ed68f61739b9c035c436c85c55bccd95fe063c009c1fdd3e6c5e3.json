@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO custom_emojis (id, space_id, name, created_by) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "f14bce7e888ed68f61739b9c035c436c85c55bccd95fe063c009c1fdd3e6c5e3"
+}

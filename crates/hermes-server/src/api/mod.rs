@@ -11,6 +11,7 @@ mod channels;
 pub mod conn_limit;
 pub mod devices;
 mod dms;
+mod emojis;
 mod friends;
 pub(crate) mod instance;
 mod invites;
@@ -212,6 +213,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             put(members::ban).delete(members::unban),
         )
         .route("/spaces/{id}/audit-log", get(audit::list))
+        .route("/spaces/{id}/emojis", post(emojis::create))
+        .route(
+            "/spaces/{id}/emojis/{eid}",
+            patch(emojis::update).delete(emojis::delete),
+        )
         .route("/spaces/{id}/roles", post(roles::create))
         .route("/spaces/{id}/roles/order", put(roles::reorder))
         .route(

@@ -12,6 +12,7 @@ mod deletion;
 mod devices_query;
 mod dms;
 mod e2ee;
+mod emojis;
 mod endpoints;
 mod events;
 mod friends;

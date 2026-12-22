@@ -369,7 +369,8 @@ pub async fn download(
     request: Request,
 ) -> ApiResult<Response> {
     let row = readable(&state, id, auth.user_id).await?;
-    if row.filename != name {
+    // A message with a server's own emoji says only its ID.
+    if row.filename != name && state.cache().emoji(id).is_none() {
         return Err(Error::not_found("attachment"));
     }
     let path = state.files.path(&row.sha256, row.id);

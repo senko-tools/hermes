@@ -183,9 +183,12 @@ fn is_sealed_reaction(emoji: &str) -> bool {
         })
 }
 
-/// A reaction has to be an emoji, or one sealed by a client.
+/// A reaction has to be an emoji, a server's own one, or one sealed by a client.
 fn check_emoji(emoji: &str) -> ApiResult<()> {
-    if emojis::get(emoji).is_none() && !is_sealed_reaction(emoji) {
+    if emojis::get(emoji).is_none()
+        && !is_sealed_reaction(emoji)
+        && hermes_proto::markup::custom_emoji(emoji).is_none()
+    {
         return Err(validate::field_error("emoji", "must be a Unicode emoji"));
     }
     Ok(())
@@ -788,6 +791,20 @@ pub async fn add_reaction(
     let existing = db::messages::reaction_emoji(&mut *tx, message_id).await?;
     if !existing.contains(&emoji) {
         t.require(Permissions::ADD_REACTIONS)?;
+        if let Some((name, id)) = hermes_proto::markup::custom_emoji(&emoji) {
+            // One of a server they are in, by the name it has now.
+            let cache = state.cache();
+            let known = cache.emoji(id).is_some_and(|(space, e)| {
+                e.name == name
+                    && cache
+                        .spaces
+                        .get(&space)
+                        .is_some_and(|s| s.members.contains_key(&auth.user_id))
+            });
+            if !known {
+                return Err(validate::field_error("emoji", "is not one you can use"));
+            }
+        }
         let max = state.config.limits.max_reactions_per_message;
         if existing.len() >= max as usize {
             return Err(Error::bad_request(format!(

@@ -18,6 +18,7 @@ pub mod channel_keys;
 pub mod channels;
 pub mod devices;
 pub mod dms;
+pub mod emojis;
 pub mod friends;
 pub mod gateway;
 pub mod invites;

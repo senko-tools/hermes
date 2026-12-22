@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM users WHERE avatar_id = ?1 OR banner_id = ?1)\n               OR EXISTS (SELECT 1 FROM spaces WHERE icon_id = ?1)\n               OR EXISTS (SELECT 1 FROM custom_emojis WHERE id = ?1) AS \"used!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "used!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c17dd67de05adace0357fee4fbe44fc959481d5a45516149db6ad5a92da2c145"
+}

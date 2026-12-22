@@ -12,8 +12,8 @@ use axum::http::HeaderMap;
 use hermes_proto::gateway::{ServerEvent, SpaceSnapshot};
 use hermes_proto::id::Id;
 use hermes_proto::models::{
-    Channel, CurrentUser, Member, Presence, PresenceStatus, PrivacySettings, Relationship,
-    RelationshipKind, Role, Space, SpacePreview, Status, User, VoiceState,
+    Channel, CurrentUser, CustomEmoji, Member, Presence, PresenceStatus, PrivacySettings,
+    Relationship, RelationshipKind, Role, Space, SpacePreview, Status, User, VoiceState,
 };
 use hermes_proto::permissions::{self, Permissions};
 
@@ -235,6 +235,8 @@ pub struct SpaceState {
     /// Sorted by position, then ID; includes `@everyone`.
     pub roles: Vec<Role>,
     pub members: HashMap<Id, MemberState>,
+    /// Its own emoji, by name.
+    pub emojis: Vec<CustomEmoji>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -304,6 +306,7 @@ impl SpaceState {
             space,
             roles,
             members: HashMap::new(),
+            emojis: Vec::new(),
         }
     }
 
@@ -374,11 +377,17 @@ impl Cache {
                 space,
                 roles: Vec::new(),
                 members: HashMap::new(),
+                emojis: Vec::new(),
             };
             cache.spaces.insert(state.space.id, state);
         }
         for (user, blocked) in s.blocks {
             cache.blocks.entry(user).or_default().insert(blocked);
+        }
+        for (space, emoji) in s.emojis {
+            if let Some(space) = cache.spaces.get_mut(&space) {
+                space.emojis.push(emoji);
+            }
         }
         for role in s.roles {
             if let Some(space) = cache.spaces.get_mut(&role.space_id) {
@@ -565,6 +574,15 @@ impl Cache {
             channels,
             members,
             voice_states,
+            emojis: state.emojis.clone(),
+        })
+    }
+
+    /// A server's own emoji and the server it is from.
+    pub fn emoji(&self, id: Id) -> Option<(Id, &CustomEmoji)> {
+        self.spaces.iter().find_map(|(space, state)| {
+            let emoji = state.emojis.iter().find(|e| e.id == id)?;
+            Some((*space, emoji))
         })
     }
 
