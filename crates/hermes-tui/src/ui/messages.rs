@@ -111,6 +111,7 @@ fn render_span(ctx: &Ctx, span: &M, style: Style, lines: &mut Vec<Pieces>) {
                 push(lines, &format!(" ({url})"), dim());
             }
         }
+        M::Emoji { name, .. } => push(lines, &format!(":{name}:"), style.fg(Color::Magenta)),
         M::UserMention(id) => {
             let name = ctx.store.display_name(ctx.space, *id);
             push(lines, &format!("@{name}"), style.fg(Color::Magenta));
@@ -272,7 +273,10 @@ impl Layout<'_> {
                 } else {
                     Style::default().fg(Color::Gray)
                 };
-                tail.push((format!(" [{} {}]", r.emoji, r.count), style));
+                // A server's own emoji by its name: a terminal can't draw its picture.
+                let own = hermes_client_core::proto::markup::custom_emoji(&r.emoji);
+                let emoji = own.map_or_else(|| r.emoji.clone(), |(name, _)| format!(":{name}:"));
+                tail.push((format!(" [{emoji} {}]", r.count), style));
             }
             if m.pinned {
                 tail.push((" 📌".into(), Style::default()));
