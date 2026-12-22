@@ -107,6 +107,10 @@ without a restart. What they set goes over `hermes.toml` and stays after a resta
 the file. Settings that delete things (how long messages are kept, for one) are for instance owners. The network, TLS,
 data folder, connection limits and whether messages must be encrypted are only in the file.
 
+### Updates for the app
+
+Your server can also host the desktop app's updates: see [update-hosting.md](update-hosting.md).
+
 ### Instance owners
 
 An instance owner is an admin who can also delete accounts (Settings, Administration). Nobody can disable,

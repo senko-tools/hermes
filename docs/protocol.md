@@ -377,6 +377,17 @@ the posts in clear, so a channel is made a feed or not and never changes. `POST 
 messages have `webhook: true`, and `author` is the webhook, with its ID and the name it posted under. A wrong token
 answers 404. The server keeps only a hash of the token, and leaves tokens out of its request log.
 
+## App updates
+
+Outside `/api/v1`, on servers with `[updates] enabled`, without an account. See [update-hosting.md](update-hosting.md).
+
+| Endpoint | Answer | |
+|---|---|---|
+| `GET /updates/latest.json` | `{signed, signature}` | `signed` is JSON text: `{version, url, manifests, notes}` |
+| `GET /updates/objects/{sha256}` | the file | ranges work |
+| `POST /updates/publish` `{signed, signature}` | `{live, missing: [{hash, size}]}` | needs `accept_uploads`; 403 without a trusted signature, 409 if it is not newer |
+| `PUT /updates/objects/{sha256}` | 204 | only what the release being published names |
+
 ## Channel keys
 
 Encrypted server channels, see `docs/e2ee.md`. The types are in `hermes_proto::e2ee`.

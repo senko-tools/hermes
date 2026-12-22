@@ -234,6 +234,10 @@ One-time setup:
 3. The next tagged release builds the key into the app and publishes the update files. Builds
    without the variable only link to the release page, as before.
 
+Servers can host the update files too, and the app then asks those and GitHub: see
+[update-hosting.md](update-hosting.md). `HERMES_UPDATE_SOURCES` in the environment replaces the built-in
+list of stores in test builds.
+
 Testing on one PC: debug builds, and release builds made with `HERMES_UPDATE_TESTING=1` in the
 environment at build time (`updater::TESTING`; official releases never set it), read
 `HERMES_UPDATE_URL` (a folder served over HTTP) and `HERMES_UPDATE_KEY` (a test key's public half).
