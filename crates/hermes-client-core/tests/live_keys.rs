@@ -63,16 +63,18 @@ async fn another_channel(core: &Core, inst: &str, space: Id, name: &str) -> Id {
 /// Until `core` has sent a backup later than `before` (what `backed_up_at` said then). Asks the
 /// device, not the server, which limits how often a backup is read.
 async fn wait_backup_after(core: &Core, inst: &str, before: Option<i64>) {
-    let deadline = tokio::time::Instant::now() + WAIT * 2;
+    // Long enough for a second try: a refused backup is sent again after 30 seconds.
+    let deadline = tokio::time::Instant::now() + WAIT * 4;
     while core.backed_up_at(inst) <= before {
         assert!(tokio::time::Instant::now() < deadline, "no newer backup");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
-/// Lets the server's limit on key backups per account recover.
+/// Lets the server's limit on key backups per account recover, and a backup that is about to
+/// follow (5 seconds after a change) go out.
 async fn breathe() {
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    tokio::time::sleep(Duration::from_secs(7)).await;
 }
 
 /// The request of `user` that waits for `core`'s approval in `channel`.
