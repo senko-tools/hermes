@@ -1,6 +1,7 @@
 //! What submitting each form does.
 
 use super::*;
+use hermes_client_core::proto::api::UpdateAdminSettings;
 
 /// The roles whose "Allow …" checkbox is ticked: checkbox `n` (field `3 + n`) is `roles[n]`.
 pub(super) fn ticked_roles(form: &Form, roles: &[Id]) -> Vec<Id> {
@@ -133,6 +134,7 @@ impl Shell {
             | Purpose::CreateSpace(_)
             | Purpose::CreateInvite { .. }
             | Purpose::Nickname { .. }
+            | Purpose::ServerSetting { .. }
             | Purpose::NewWebhook { .. }
             | Purpose::DeleteWebhook { .. }
             | Purpose::RenameEmoji { .. }
@@ -230,6 +232,29 @@ impl Shell {
                     let space = core.rest(&inst)?.create_space(&name).await?;
                     Ok(format!("Created {}", space.space.name))
                 });
+            }
+            Purpose::ServerSetting { inst, key } => {
+                let text = form.value(0, cx);
+                let value = crate::settings::server_settings::parse_setting(key, &text)?;
+                let change = UpdateAdminSettings {
+                    values: [(key.to_owned(), value)].into(),
+                    ..Default::default()
+                };
+                let from = inst.clone();
+                self.run(
+                    cx,
+                    async move {
+                        let saved = core.rest(&from)?.set_admin_settings(&change).await?;
+                        Ok::<_, CoreError>(saved)
+                    },
+                    move |this, result, _, cx| match result {
+                        Ok(settings) => {
+                            this.server_settings_saved(&inst, settings, cx);
+                            this.form_done(Ok("Saved".into()), cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
             }
             Purpose::NewWebhook { inst, channel } => {
                 let name = form.required(0, "a name", cx)?;

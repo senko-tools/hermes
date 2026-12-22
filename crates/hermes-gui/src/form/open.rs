@@ -347,6 +347,25 @@ impl Shell {
             .unwrap_or_default()
     }
 
+    /// One setting of the server, as text ([`crate::settings::server_settings`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_form_setting(
+        &mut self,
+        inst: InstanceId,
+        key: &'static str,
+        name: &str,
+        text: String,
+        now: &str,
+        danger: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(Purpose::ServerSetting { inst, key }, name, "Save").text(text);
+        let form = if danger { form.danger() } else { form };
+        let fields = Self::fields(form, window, cx).text(name, "", now);
+        self.finish(fields);
+    }
+
     pub fn open_form_new_webhook(
         &mut self,
         inst: InstanceId,

@@ -107,6 +107,8 @@ Spaces and channels you cannot see answer `NOT_FOUND`; missing permissions on vi
 | `POST /channels/{id}/messages/{mid}/thread` | `{channel, messages}` | the message's thread, started if there is none (starting one needs `SEND_MESSAGES`); only in a server's text channels (feature `threads`) |
 | `GET /channels/{id}/threads` | `[{thread, root}]` | the channel's threads with the messages they start from, those written in last first, 100 at most |
 | `GET /threads/{id}` | `{channel, messages}` | one thread, by its ID |
+| `GET /admin/settings` | `{registration_mode, values, file_values, owner_only}` | instance admins (feature `live_settings`); `values` by config key, `file_values` what the config file says where it differs |
+| `PATCH /admin/settings` `{registration_mode?, values?}` | as `GET` | only what is named changes, all or nothing; null goes back to the config file; `owner_only` keys need an instance owner. Sends `instance_update` to everyone |
 | `GET /channels/{id}/webhooks` | `[{id, channel_id, name, created_by, created_at, last_used_at?}]` | a feed channel's webhooks (`MANAGE_CHANNELS`, feature `webhooks`) |
 | `POST /channels/{id}/webhooks` `{name}` | `{webhook, token}` | the only time the token shows; 20 per channel at most |
 | `DELETE /channels/{id}/webhooks/{wid}` | 204 | what it posted stays |
@@ -188,6 +190,7 @@ and group DM calls you are a recipient of.
 `call_ring {channel_id, caller_id}`, `call_ring_stop {channel_id}`, `dm_create`, `dm_update`,
 `dm_delete {id}`, `notification_settings_update`, `notification_settings_delete {target_id}`,
 `privacy_update {dm_from, message_requests}` (own sessions).
+`instance_update {name, limits, features, deletion_grace_days}`: as `ready.instance`, after an admin changed a setting.
 
 A DM in `ready.dms`, `GET /dms`, `dm_create` and `dm_update` carries `request: true` when it is
 a message request for you (the field is left out otherwise). A request is never rung and shares

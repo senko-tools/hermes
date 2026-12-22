@@ -254,11 +254,11 @@ impl Shell {
     }
 
     pub(super) fn tab_admin(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
-        use hermes_client_core::proto::api::{AdminSettings, RegistrationMode as Mode};
+        use hermes_client_core::proto::api::{RegistrationMode as Mode, UpdateAdminSettings};
         let Some(inst) = self.account_instance() else {
             return muted("Add an account first.");
         };
-        let current = page.admin_settings.map(|s| s.registration_mode);
+        let current = page.admin_settings.as_ref().map(|s| s.registration_mode);
         const MODES: [(Mode, &str); 3] = [
             (Mode::Open, "Open"),
             (Mode::InviteOnly, "Invite only"),
@@ -273,25 +273,11 @@ impl Shell {
                 current.and_then(|c| MODES.iter().position(|(m, _)| *m == c)),
                 true,
                 move |this, n, _, cx| {
-                    let mode = MODES[n].0;
-                    let core = this.core.clone();
-                    let inst = inst.clone();
-                    this.run(
-                        cx,
-                        async move {
-                            core.rest(&inst)?
-                                .set_admin_settings(&AdminSettings {
-                                    registration_mode: mode,
-                                    delete_messages_on_removal: false,
-                                })
-                                .await
-                                .map_err(|e| e.to_string())
-                        },
-                        |this, result, _, cx| match result {
-                            Ok(_) => this.load_admin(cx),
-                            Err(err) => this.error(err, cx),
-                        },
-                    );
+                    let change = UpdateAdminSettings {
+                        registration_mode: Some(MODES[n].0),
+                        ..Default::default()
+                    };
+                    this.save_server_settings(inst.clone(), change, cx);
                 },
                 cx,
             )
@@ -337,6 +323,7 @@ impl Shell {
                     let delete_handle = handle.clone();
                     let messages_go = page
                         .admin_settings
+                        .as_ref()
                         .is_some_and(|s| s.delete_messages_on_removal);
                     users.push(setting_fit(
                         &handle,
@@ -431,40 +418,38 @@ impl Shell {
         page_body(
             "Administration",
             None,
-            vec![
-                group(
-                    "Who can make an account",
-                    vec![
-                        setting_fit(
-                            "Registration",
-                            "Takes effect at once, and over the config file.",
-                            registration,
+            vec![group(
+                "Who can make an account",
+                vec![
+                    setting_fit(
+                        "Registration",
+                        "Takes effect at once, and over the config file.",
+                        registration,
+                    ),
+                    setting_fit(
+                        "Channels must be encrypted",
+                        "Set in the server's config file.",
+                        muted(
+                            if self
+                                .core
+                                .store()
+                                .instance(&inst)
+                                .and_then(|s| {
+                                    s.instance.as_ref().map(|i| i.limits.channels_encrypted)
+                                })
+                                .unwrap_or(false)
+                            {
+                                "Yes"
+                            } else {
+                                "No"
+                            },
                         ),
-                        setting_fit(
-                            "Channels must be encrypted",
-                            "Set in the server's config file.",
-                            muted(
-                                if self
-                                    .core
-                                    .store()
-                                    .instance(&inst)
-                                    .and_then(|s| {
-                                        s.instance.as_ref().map(|i| i.limits.channels_encrypted)
-                                    })
-                                    .unwrap_or(false)
-                                {
-                                    "Yes"
-                                } else {
-                                    "No"
-                                },
-                            ),
-                        ),
-                    ],
-                ),
-                group("Accounts", users),
-                group("Log", log),
-            ]
+                    ),
+                ],
+            )]
             .into_iter()
+            .chain(self.server_setting_groups(page, &inst, cx))
+            .chain([group("Accounts", users), group("Log", log)])
             .chain(
                 self.reports_health(&inst)
                     .then(|| self.health_group(page, cx)),

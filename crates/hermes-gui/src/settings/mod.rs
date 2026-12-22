@@ -212,6 +212,7 @@ pub(crate) use privacy_tab::DM_FROM;
 mod render;
 mod search;
 mod security_tab;
+pub(crate) mod server_settings;
 mod voice_tab;
 mod window_tab;
 

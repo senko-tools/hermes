@@ -100,6 +100,13 @@ Account problems are fixed on the server (with the install script, prefix these 
 
 These commands are safe while the server runs; it notices the changes within 10 seconds.
 
+### Settings in the app
+
+Instance admins change most limits, the server's name, storage and clean-up in *Settings, Administration*, at once and
+without a restart. What they set goes over `hermes.toml` and stays after a restart; leaving a field empty goes back to
+the file. Settings that delete things (how long messages are kept, for one) are for instance owners. The network, TLS,
+data folder, connection limits and whether messages must be encrypted are only in the file.
+
 ### Instance owners
 
 An instance owner is an admin who can also delete accounts (Settings, Administration). Nobody can disable,

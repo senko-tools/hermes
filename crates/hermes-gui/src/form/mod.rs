@@ -134,6 +134,10 @@ pub enum Purpose {
         channel: Id,
         webhook: Id,
     },
+    ServerSetting {
+        inst: InstanceId,
+        key: &'static str,
+    },
     RenameEmoji {
         inst: InstanceId,
         space: Id,
