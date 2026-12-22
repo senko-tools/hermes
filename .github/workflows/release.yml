@@ -43,6 +43,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   SQLX_OFFLINE: "true"
+  # Also built into the servers: the key of the updates they may host.
+  HERMES_UPDATE_PUBLIC_KEY: ${{ vars.HERMES_UPDATE_PUBLIC_KEY }}
   # Official builds use the default profile (settings folder "Hermes", credential service
   # "hermes"); local builds are "Hermes Dev" and "Hermes Dev Debug" (#68).
   HERMES_OFFICIAL: "1"
@@ -170,6 +172,8 @@ jobs:
       # The key updates are checked with, built into the app (public; a repository variable).
       # Without it the app only says that a new version exists.
       HERMES_UPDATE_PUBLIC_KEY: ${{ vars.HERMES_UPDATE_PUBLIC_KEY }}
+      # The update stores the app asks, besides GitHub (docs/update-hosting.md).
+      HERMES_UPDATE_SOURCES: ${{ vars.HERMES_UPDATE_SOURCES }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -363,6 +367,8 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       # Built in, as on Windows: with it, installs made by install.sh update themselves.
       HERMES_UPDATE_PUBLIC_KEY: ${{ vars.HERMES_UPDATE_PUBLIC_KEY }}
+      # The update stores the app asks, besides GitHub (docs/update-hosting.md).
+      HERMES_UPDATE_SOURCES: ${{ vars.HERMES_UPDATE_SOURCES }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -442,6 +448,11 @@ jobs:
         with:
           name: linux
           path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: make-update
+          path: target/release/make-update
           if-no-files-found: error
 
   docker:
@@ -554,3 +565,37 @@ jobs:
           # On a dispatch run this also creates the tag, on the commit that was built.
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Hermes $TAG" --notes-file notes.md $flags
+
+  update-store:
+    name: update stores
+    # Puts the update files into the servers of HERMES_UPDATE_ORIGINS (docs/update-hosting.md). After
+    # the release: its page is what the app links to, and without a store the app uses its files.
+    needs: [version, windows, linux, release]
+    if: needs.version.outputs.publish == 'true' && vars.HERMES_UPDATE_ORIGINS != '' && !contains(needs.version.outputs.version, '-')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows
+          path: update
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux
+          path: update
+      - uses: actions/download-artifact@v7
+        with:
+          name: make-update
+          path: bin
+      - name: Publish
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
+          ORIGINS: ${{ vars.HERMES_UPDATE_ORIGINS }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y libasound2
+          chmod +x bin/make-update
+          to=()
+          for origin in ${ORIGINS//,/ }; do to+=(--to "$origin"); done
+          bin/make-update publish --dir update --version "$VERSION" "${to[@]}" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
