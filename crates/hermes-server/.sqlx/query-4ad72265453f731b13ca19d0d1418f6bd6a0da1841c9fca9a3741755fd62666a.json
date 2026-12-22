@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT device_id, sign_key, dh_key, signature, revoked_at FROM devices\n         WHERE user_id = ? ORDER BY created_at, device_id",
+  "query": "SELECT device_id, sign_key, dh_key, signature, revoked_at, vouch_by, vouch_sig FROM devices\n         WHERE user_id = ? ORDER BY created_at, device_id",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,28 @@
             "name": "revoked_at"
           }
         }
+      },
+      {
+        "name": "vouch_by",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "vouch_by"
+          }
+        }
+      },
+      {
+        "name": "vouch_sig",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "vouch_sig"
+          }
+        }
       }
     ],
     "parameters": {
@@ -67,8 +89,10 @@
       false,
       false,
       false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "48407bb2b81b5bcd64463553098a00bfaf5a71b7fd6021e7f809fb5d812ab2b5"
+  "hash": "4ad72265453f731b13ca19d0d1418f6bd6a0da1841c9fca9a3741755fd62666a"
 }

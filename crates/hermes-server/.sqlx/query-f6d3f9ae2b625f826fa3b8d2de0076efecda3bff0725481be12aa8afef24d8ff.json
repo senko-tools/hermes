@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO devices\n           (user_id, device_id, sign_key, dh_key, signature, session_id, created_at, account,\n            vouch_by, vouch_sig)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n         ON CONFLICT (user_id, device_id) DO UPDATE\n         SET session_id = excluded.session_id, account = excluded.account, revoked_at = NULL,\n             vouch_by = excluded.vouch_by, vouch_sig = excluded.vouch_sig\n         WHERE sign_key = excluded.sign_key AND dh_key = excluded.dh_key",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "f6d3f9ae2b625f826fa3b8d2de0076efecda3bff0725481be12aa8afef24d8ff"
+}

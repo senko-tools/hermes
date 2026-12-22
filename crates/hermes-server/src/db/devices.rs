@@ -2,17 +2,24 @@
 
 use std::collections::HashMap;
 
-use hermes_proto::e2ee::{DeviceKeys, RegisterDeviceRequest};
+use hermes_proto::e2ee::{DeviceKeys, RegisterDeviceRequest, Vouch};
 use hermes_proto::id::Id;
 use sqlx::{SqliteConnection, SqlitePool};
 
 use super::id_list;
 
+fn vouch(by: Option<String>, signature: Option<String>) -> Option<Vouch> {
+    Some(Vouch {
+        by: by?,
+        signature: signature?,
+    })
+}
+
 /// Every device of `user_id`, revoked ones included, oldest first.
 pub async fn of_user(pool: &SqlitePool, user_id: Id) -> Result<Vec<DeviceKeys>, sqlx::Error> {
     let id = user_id.to_i64();
     let rows = sqlx::query!(
-        "SELECT device_id, sign_key, dh_key, signature, revoked_at FROM devices
+        "SELECT device_id, sign_key, dh_key, signature, revoked_at, vouch_by, vouch_sig FROM devices
          WHERE user_id = ? ORDER BY created_at, device_id",
         id
     )
@@ -26,6 +33,7 @@ pub async fn of_user(pool: &SqlitePool, user_id: Id) -> Result<Vec<DeviceKeys>, 
             dh_key: r.dh_key,
             signature: r.signature,
             revoked: r.revoked_at.is_some(),
+            vouch: vouch(r.vouch_by, r.vouch_sig),
         })
         .collect())
 }
@@ -37,7 +45,8 @@ pub async fn of_users(
 ) -> Result<HashMap<Id, Vec<DeviceKeys>>, sqlx::Error> {
     let ids = id_list(user_ids);
     let rows = sqlx::query!(
-        "SELECT user_id, device_id, sign_key, dh_key, signature, revoked_at FROM devices
+        "SELECT user_id, device_id, sign_key, dh_key, signature, revoked_at, vouch_by, vouch_sig
+         FROM devices
          WHERE user_id IN (SELECT value FROM json_each(?))
          ORDER BY user_id, created_at, device_id",
         ids
@@ -54,6 +63,7 @@ pub async fn of_users(
                 dh_key: r.dh_key,
                 signature: r.signature,
                 revoked: r.revoked_at.is_some(),
+                vouch: vouch(r.vouch_by, r.vouch_sig),
             });
     }
     Ok(out)
@@ -83,12 +93,16 @@ pub async fn register(
 ) -> Result<bool, sqlx::Error> {
     let user = user_id.to_i64();
     let session = (!req.account).then(|| session_id.to_i64());
+    let by = req.vouch.as_ref().map(|v| &v.by);
+    let signature = req.vouch.as_ref().map(|v| &v.signature);
     let done = sqlx::query!(
         "INSERT INTO devices
-           (user_id, device_id, sign_key, dh_key, signature, session_id, created_at, account)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           (user_id, device_id, sign_key, dh_key, signature, session_id, created_at, account,
+            vouch_by, vouch_sig)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id, device_id) DO UPDATE
-         SET session_id = excluded.session_id, account = excluded.account, revoked_at = NULL
+         SET session_id = excluded.session_id, account = excluded.account, revoked_at = NULL,
+             vouch_by = excluded.vouch_by, vouch_sig = excluded.vouch_sig
          WHERE sign_key = excluded.sign_key AND dh_key = excluded.dh_key",
         user,
         req.device_id,
@@ -97,7 +111,9 @@ pub async fn register(
         req.signature,
         session,
         now,
-        req.account
+        req.account,
+        by,
+        signature
     )
     .execute(conn)
     .await?;
@@ -142,7 +158,8 @@ pub async fn is_account_device(
     Ok(found.is_some())
 }
 
-/// Whether this exact device is live under this session already.
+/// Whether this exact device is live under this session already. One vouched for by a device that
+/// is gone since is not: another has to stand for it now.
 pub async fn is_live(
     pool: &SqlitePool,
     user_id: Id,
@@ -151,16 +168,21 @@ pub async fn is_live(
 ) -> Result<bool, sqlx::Error> {
     let user = user_id.to_i64();
     let session = (!req.account).then(|| session_id.to_i64());
+    let by = req.vouch.as_ref().map(|v| &v.by);
     let found = sqlx::query_scalar!(
         "SELECT user_id FROM devices
          WHERE user_id = ? AND device_id = ? AND sign_key = ? AND dh_key = ?
-               AND session_id IS ? AND account = ? AND revoked_at IS NULL",
+               AND session_id IS ? AND account = ? AND revoked_at IS NULL
+               AND (? IS NULL OR vouch_by IN
+                    (SELECT v.device_id FROM devices v
+                     WHERE v.user_id = devices.user_id AND v.revoked_at IS NULL))",
         user,
         req.device_id,
         req.sign_key,
         req.dh_key,
         session,
-        req.account
+        req.account,
+        by
     )
     .fetch_optional(pool)
     .await?;

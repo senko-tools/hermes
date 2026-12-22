@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT user_id, device_id, sign_key, dh_key, signature, revoked_at FROM devices\n         WHERE user_id IN (SELECT value FROM json_each(?))\n         ORDER BY user_id, created_at, device_id",
+  "query": "SELECT user_id, device_id, sign_key, dh_key, signature, revoked_at, vouch_by, vouch_sig\n         FROM devices\n         WHERE user_id IN (SELECT value FROM json_each(?))\n         ORDER BY user_id, created_at, device_id",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,28 @@
             "name": "revoked_at"
           }
         }
+      },
+      {
+        "name": "vouch_by",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "vouch_by"
+          }
+        }
+      },
+      {
+        "name": "vouch_sig",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "vouch_sig"
+          }
+        }
       }
     ],
     "parameters": {
@@ -79,8 +101,10 @@
       false,
       false,
       false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "702446969988d460ea3d8dea97c5385be7d36cb9887d74c8636930cbea5e5659"
+  "hash": "4d147e5aa96ad9edce663223809b9bcd39d7e8a02a116b5cb905eaa047bebbe5"
 }

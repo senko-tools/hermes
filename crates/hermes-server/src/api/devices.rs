@@ -45,6 +45,8 @@ pub async fn register(
         || !valid_key(&req.sign_key)
         || !valid_key(&req.dh_key)
         || !valid_key(&req.signature)
+        || (req.vouch.as_ref())
+            .is_some_and(|v| !req.account || !valid_device_id(&v.by) || !valid_key(&v.signature))
     {
         return Err(Error::bad_request("Malformed device keys"));
     }
