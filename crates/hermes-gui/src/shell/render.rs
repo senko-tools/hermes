@@ -14,6 +14,7 @@ impl Render for Shell {
         self.sync_overlay(cx);
         self.sync_call_window(cx);
         self.sync_chat_windows(cx);
+        self.sync_thread(cx);
         self.reopen_chat_windows(window, cx);
         // This frame paints them again.
         self.begin_window_frame(window);
@@ -89,11 +90,13 @@ impl Render for Shell {
         } else {
             0.
         };
-        let member_room = f32::from(self.config.sidebar.member_list_width);
+        let page_room = room - theme::RAIL_WIDTH - sidebar_room;
+        let thread_width = self.thread_width(page_room);
+        let thread = thread_width.and_then(|width| self.render_thread(width, cx));
+        let member_room =
+            f32::from(self.config.sidebar.member_list_width) + thread_width.unwrap_or(0.);
         let members = match &self.page {
-            Page::Chat(inst, channel)
-                if room - theme::RAIL_WIDTH - sidebar_room - member_room >= 480. =>
-            {
+            Page::Chat(inst, channel) if page_room - member_room >= 480. => {
                 self.render_members(inst, *channel, cx)
             }
             _ => None,
@@ -147,6 +150,7 @@ impl Render for Shell {
                             )
                             .child(footer),
                     )
+                    .children(thread)
                     .children(members),
             );
         let body = match full_page {

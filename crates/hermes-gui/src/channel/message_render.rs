@@ -239,6 +239,7 @@ impl Shell {
         body.extend(self.message_poll(&d, cx));
         self.message_files(&d, &mut body, cx);
         body.extend(self.message_reactions(&d, cx));
+        body.extend(self.message_thread(&d, cx));
 
         let gutter = self.message_gutter(&d, compact_time, cx);
 

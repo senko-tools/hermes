@@ -104,6 +104,9 @@ Spaces and channels you cannot see answer `NOT_FOUND`; missing permissions on vi
 | `PATCH /channels/{id}/messages/{mid}` `{content}` | `Message` | `content` may be empty only while the message has files; a poll can't be edited |
 | `PUT /channels/{id}/messages/{mid}/poll/votes` `{choices}` | 204 | all my choices, from 0; `[]` takes my vote back. Anyone who can read the channel; one choice unless `multiple`; refused once it ended (feature `polls`) |
 | `POST /channels/{id}/messages/{mid}/poll/close` | 204 | ends the poll: its author, or `MANAGE_MESSAGES` |
+| `POST /channels/{id}/messages/{mid}/thread` | `{channel, messages}` | the message's thread, started if there is none (starting one needs `SEND_MESSAGES`); only in a server's text channels (feature `threads`) |
+| `GET /channels/{id}/threads` | `[{thread, root}]` | the channel's threads with the messages they start from, those written in last first, 100 at most |
+| `GET /threads/{id}` | `{channel, messages}` | one thread, by its ID |
 
 ### DM endpoints
 
@@ -174,7 +177,7 @@ and group DM calls you are a recipient of.
 `message_delete_bulk {ids, channel_id}`, `reaction_add` / `reaction_remove`
 `{message_id, channel_id, emoji, user_id}`,
 `poll_update {message_id, channel_id, votes, voters, closes_at, mine}` (`mine` only to the one who voted), `typing_start {channel_id, user_id, timestamp}`,
-`read_state_update`, `channel_create` / `channel_update`, `channel_delete {id, space_id}`,
+`thread_update {channel, messages}`, `read_state_update`, `channel_create` / `channel_update`, `channel_delete {id, space_id}`,
 `space_create` (full snapshot), `space_update`, `space_delete {id}`, `role_create` /
 `role_update`, `role_delete {id, space_id}`, `space_emojis_update {space_id, emojis}`, `member_add` / `member_update`,
 `member_remove {space_id, user_id}`, `user_update`, `presence_update`, `voice_state_update`,
@@ -348,6 +351,16 @@ A message sent with `poll: {count, options, multiple, duration_secs}` is a poll:
 no files. There are 2 to 10 options of at most 100 characters; `duration_secs` is a year at most, and absent for no
 end. In an encrypted message `options` is empty and the texts are inside the envelope (`poll_options`), so the server
 knows only how many there are. `message.poll` has `votes` (how many chose each option), `voters`, and `mine`.
+
+## Threads
+
+The replies to one message, in a channel of their own: `kind` is `thread`, `id` is the first message's ID, `parent_id`
+its channel, and there is no name. Messages, read marks and typing work as in any channel. Permissions, slow mode and
+channel keys are those of `parent_id`; a thread can't be changed or deleted by itself. Threads are not among a space's
+`channels`: the most recent ones come as `threads` in the space snapshot, new and changed ones as `thread_update`, so
+older clients never see them. `message.thread` is `{messages, last_message_id}` on a message with replies. Having a read
+mark in a thread means following it: its first author, who started it, who wrote or was mentioned in it, and who read
+it.
 
 ## Channel keys
 

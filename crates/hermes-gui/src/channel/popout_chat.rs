@@ -119,7 +119,7 @@ impl Shell {
             .iter()
             .find(|(_, c)| c.window.handle().is_some_and(|h| h.window_id() == surface))
             .map(|(key, _)| key.clone())
-            .or_else(|| self.open_channel())
+            .or_else(|| self.main_chat())
     }
 
     /// The chats on screen: the main window's (unless it has its own window) and those in
@@ -131,6 +131,7 @@ impl Shell {
         {
             shown.push(open);
         }
+        shown.extend(self.thread_pane());
         shown
     }
 
@@ -138,7 +139,11 @@ impl Shell {
     pub fn chat_watched(&self, key: &ChannelKey) -> bool {
         match self.chat_windows.get(key) {
             Some(state) => state.active,
-            None => self.focused && self.open_channel().as_ref() == Some(key),
+            None => {
+                self.focused
+                    && (self.open_channel().as_ref() == Some(key)
+                        || self.thread_pane().as_ref() == Some(key))
+            }
         }
     }
 

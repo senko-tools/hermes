@@ -470,6 +470,7 @@ mod tests {
             reactions: vec![],
             mentions: Default::default(),
             poll: None,
+            thread: None,
             nonce: None,
             e2ee: None,
             lock: Default::default(),

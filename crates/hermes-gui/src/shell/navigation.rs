@@ -54,6 +54,10 @@ impl Shell {
                 s.and_then(|s| s.space_of(channel)),
             )
         };
+        if kind == Some(ChannelKind::Thread) {
+            self.show_thread(inst, channel, window, cx);
+            return;
+        }
         self.selected = match space {
             Some(space) => {
                 let recent = self
@@ -109,6 +113,7 @@ impl Shell {
                 Page::Results(Key::Mentions) => "Mentions".to_owned(),
                 Page::Results(Key::Saved) => "Saved messages".to_owned(),
                 Page::Results(Key::Pins(..)) => "Pinned messages".to_owned(),
+                Page::Results(Key::Threads(..)) => "Threads".to_owned(),
                 Page::Chat(inst, channel) | Page::Voice(inst, channel) => store
                     .instance(inst)
                     .and_then(|s| {

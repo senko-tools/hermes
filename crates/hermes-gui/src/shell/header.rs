@@ -105,6 +105,26 @@ impl Shell {
                     .into_any_element(),
                 );
             }
+            if let Some(new) = self.threads_here(&inst, channel) {
+                let threads_inst = inst.clone();
+                controls.push(
+                    crate::ui::tip_button(self, "header-threads", assets::CHAT, "Threads", cx)
+                        .children(new.then(|| {
+                            div()
+                                .absolute()
+                                .top(px(3.))
+                                .right(px(3.))
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(theme::accent())
+                        }))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let key = Key::Threads(threads_inst.clone(), channel);
+                            this.open_results(key, window, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
             let (pins_inst, search_inst) = (inst.clone(), inst);
             let date_inst = search_inst.clone();
             controls.push(

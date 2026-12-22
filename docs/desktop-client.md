@@ -322,6 +322,9 @@ Every extra window shows only its content, as the share pop-out does (`screen/po
   one window only, and the shares stay watched while it is open), and it closes when the call ends
   or the setting goes off (`Shell::sync_call_window`). It frees the share pictures it drew from
   its own GPU memory.
+- **Threads** (`channel/thread.rs`): a thread is a chat with a `ChatView` of its own, drawn a second time in one
+  window. `Shell.thread` holds the one beside the chat; `thread_has_box` says whose message box had the keyboard last
+  (`main_chat`), and `hover_scope` keeps the hover of the two sets of buttons apart.
 - **Chat windows** (`channel/popout_chat.rs`, same setting): `Shell.chat_windows` lists them by
   channel; the main window's page for one says so, so there is one `ChatView` and one draft. A
   chat window that has the focus counts as watched (`chat_watched`: read marks, and with

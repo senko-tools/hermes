@@ -195,6 +195,8 @@ impl Shell {
             self.set_composer_text(key, "", window, cx);
         } else if view.reply_to.is_some() {
             view.reply_to = None;
+        } else if self.thread_pane().as_ref() == Some(key) {
+            self.close_thread(cx);
         } else {
             self.run_action(
                 Target::Channel(key.0.clone(), key.1),

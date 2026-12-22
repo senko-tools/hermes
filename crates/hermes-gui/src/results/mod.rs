@@ -33,6 +33,8 @@ pub enum Key {
     SearchAll,
     Mentions,
     Pins(InstanceId, Id),
+    /// A channel's threads, by the messages they start from.
+    Threads(InstanceId, Id),
     /// My saved messages on every instance (kept on this device).
     Saved,
 }
@@ -200,6 +202,7 @@ mod tests {
             reactions: vec![],
             mentions: Default::default(),
             poll: None,
+            thread: None,
             nonce: None,
             e2ee: None,
             lock: Default::default(),

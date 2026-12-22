@@ -407,6 +407,42 @@ fn the_wheel_and_menus_over_a_chat_do_not_crash(cx: &mut gpui_kit::TestAppContex
         std::thread::sleep(Duration::from_millis(25));
     }
 
+    // A thread shows beside the chat, both message boxes drawn, and closes again.
+    let root = {
+        let store = shell.read_with(&visual, |this, _| this.core.clone());
+        let store = store.store();
+        let window = store.instance(&inst).unwrap().window(channel).unwrap();
+        window.messages[0].id
+    };
+    visual.update(|_, cx| {
+        shell.update(cx, |this, cx| {
+            this.open_thread(inst.clone(), channel, root, cx);
+        });
+    });
+    let thread = (inst.clone(), root);
+    for _ in 0..200 {
+        visual.run_until_parked();
+        if shell.read_with(&visual, |this, _| this.thread_pane().is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        shell.update(cx, |this, cx| {
+            assert_eq!(this.thread_pane(), Some(thread.clone()));
+            assert_eq!(this.active_chat(), Some(thread.clone()));
+            assert_eq!(this.open_channel(), Some(key.clone()));
+            assert!(this.shown_chats().contains(&thread));
+            this.close_thread(cx);
+            assert_eq!(this.active_chat(), Some(key.clone()));
+        });
+    });
+    visual.executor().advance_clock(Duration::from_secs(1));
+    visual.run_until_parked();
+    assert!(shell.read_with(&visual, |this, _| this.thread_pane().is_none()));
+
     // Read marking only looks at the list while the window has the focus.
     visual.update(|window, cx| {
         shell.update(cx, |this, _| this.focused = true);

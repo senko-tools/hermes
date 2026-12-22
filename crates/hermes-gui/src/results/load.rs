@@ -254,6 +254,23 @@ impl Shell {
                     move |this, result, _, cx| this.results_loaded(&done, append, result, cx),
                 );
             }
+            Key::Threads(inst, channel) => {
+                // In the server's order: those written in last first.
+                state.ranked = true;
+                let core = self.core.clone();
+                let done = key.clone();
+                self.run(
+                    cx,
+                    async move {
+                        let list = core.threads(&inst, channel).await?;
+                        Ok::<ResultPage, String>((
+                            list.into_iter().map(|l| (inst.clone(), l.root)).collect(),
+                            None,
+                        ))
+                    },
+                    move |this, result, _, cx| this.results_loaded(&done, append, result, cx),
+                );
+            }
             // Read from this device when drawn.
             Key::Saved => {
                 state.items = Remote::Ready(Vec::new());

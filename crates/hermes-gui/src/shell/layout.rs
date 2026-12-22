@@ -49,8 +49,8 @@ impl Shell {
         if let Some(open) = self.open_channel() {
             self.remember_draft(&open, cx);
         }
-        for key in self.chat_windows.keys() {
-            self.remember_draft(key, cx);
+        for key in self.chat_windows.keys().cloned().chain(self.thread_pane()) {
+            self.remember_draft(&key, cx);
         }
         self.core.save_outbox();
         let mut table = toml::Table::new();
@@ -120,6 +120,11 @@ impl Shell {
             cx.notify();
             return;
         }
+        if self.resizing_thread {
+            self.drag_thread_edge(width - moved);
+            cx.notify();
+            return;
+        }
         let on_right =
             self.config.sidebar.position == hermes_client_core::config::SidebarPosition::Right;
         let new = if on_right {
@@ -136,6 +141,9 @@ impl Shell {
             if std::mem::take(&mut self.resizing_members) {
                 let width = self.config.sidebar.member_list_width;
                 self.set_config(|c| c.sidebar.member_list_width = width, cx);
+            } else if std::mem::take(&mut self.resizing_thread) {
+                let width = self.config.sidebar.thread_width;
+                self.set_config(|c| c.sidebar.thread_width = width, cx);
             } else {
                 let width = self.config.sidebar.width;
                 self.set_config(|c| c.sidebar.width = width, cx);

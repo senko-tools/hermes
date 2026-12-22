@@ -29,6 +29,7 @@ impl Shell {
         let title = s
             .and_then(|s| s.channel(channel).map(|c| view::channel_title(s, c)))
             .unwrap_or_default();
+        let thread = s.is_some_and(|s| s.threads.contains_key(&channel));
         let typing = self.outgoing(
             &format!("typing-{channel}"),
             s.and_then(|s| self.typing_line(s, channel)),
@@ -130,16 +131,20 @@ impl Shell {
                 .flex_1()
                 .min_h_0()
                 .child(icon(assets::CHAT, 40., theme::accent()))
-                .child(
-                    div()
-                        .text_size(theme::heading_size())
-                        .child(format!("Welcome to {title}")),
-                )
+                .child(div().text_size(theme::heading_size()).child(if thread {
+                    "No replies yet".to_owned()
+                } else {
+                    format!("Welcome to {title}")
+                }))
                 .child(
                     div()
                         .text_size(theme::secondary_size())
                         .text_color(theme::text_secondary())
-                        .child("This is the start of the conversation. Say hello!"),
+                        .child(if thread {
+                            "Write the first one below."
+                        } else {
+                            "This is the start of the conversation. Say hello!"
+                        }),
                 )
                 .into_any_element()
         } else {
@@ -285,7 +290,12 @@ impl Shell {
             }))
             .child(content)
             .children(self.render_new_devices(&key.0, key.1, cx))
-            .children(self.render_recovery_suggestion(&key.0, key.1, cx))
+            // A thread shows beside its channel, which says it already.
+            .children(
+                (!thread)
+                    .then(|| self.render_recovery_suggestion(&key.0, key.1, cx))
+                    .flatten(),
+            )
             .children(self.render_unencrypted_bar(&key.0, key.1))
             .into_any_element()
     }

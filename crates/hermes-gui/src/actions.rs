@@ -206,9 +206,8 @@ impl Shell {
                         .and_then(|s| s.spaces.get(&space).map(|st| (s, st)))
                         .map(|(s, st)| {
                             st.channels
-                                .values()
-                                .filter(|c| s.unread(c.id) || s.mention_count(c.id) > 0)
-                                .filter_map(|c| Some((c.id, c.last_message_id?)))
+                                .keys()
+                                .flat_map(|c| hermes_client_core::view::unread_with_threads(s, *c))
                                 .collect()
                         })
                         .unwrap_or_default()
@@ -241,12 +240,12 @@ impl Shell {
                 self.open_chat_window((inst, channel), window, cx);
             }
             (Target::Channel(inst, channel), Action::MarkRead) => {
-                let last = core
+                let unread = core
                     .store()
                     .instance(&inst)
-                    .and_then(|s| s.channel(channel))
-                    .and_then(|c| c.last_message_id);
-                if let Some(last) = last {
+                    .map(|s| hermes_client_core::view::unread_with_threads(s, channel))
+                    .unwrap_or_default();
+                for (channel, last) in unread {
                     core.mark_read(&inst, channel, last);
                 }
             }

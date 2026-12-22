@@ -10,6 +10,8 @@ pub(super) struct ResultLine {
     pub(super) when: String,
     pub(super) place: String,
     pub(super) text: String,
+    /// It opens the thread of `message`, not its channel.
+    pub(super) thread: bool,
     /// Where the searched words are in `text`.
     pub(super) marks: Vec<std::ops::Range<usize>>,
 }
@@ -28,6 +30,7 @@ pub(super) fn result_row(
         when,
         place,
         text,
+        thread,
         marks,
     } = line;
     let marked = gpui_kit::HighlightStyle {
@@ -49,7 +52,11 @@ pub(super) fn result_row(
         .cursor_pointer()
         .hover_fill(shell, theme::hover(), cx)
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.jump_to(inst.clone(), channel, message, window, cx);
+            if thread {
+                this.show_thread(inst.clone(), message, window, cx);
+            } else {
+                this.jump_to(inst.clone(), channel, message, window, cx);
+            }
         }))
         .child(
             div()
@@ -187,6 +194,12 @@ impl Shell {
                     "Nothing pinned",
                     "Right-click a message and choose Pin.",
                 ),
+                Key::Threads(..) => theme::empty_state(
+                    "threads",
+                    crate::assets::CHAT,
+                    "No threads",
+                    "Right-click a message and choose Reply in thread.",
+                ),
                 Key::Saved => div().into_any_element(),
             }),
             Remote::Ready(items) => {
@@ -289,6 +302,7 @@ impl Shell {
                     when,
                     place,
                     text: item.text,
+                    thread: false,
                     marks: Vec::new(),
                 };
                 div()
@@ -339,12 +353,17 @@ impl Shell {
                 "Saved messages".into(),
                 "Kept on this device, sealed like your drafts".into(),
             ),
-            Key::Pins(inst, channel) => {
+            Key::Pins(inst, channel) | Key::Threads(inst, channel) => {
                 let name = store
                     .instance(inst)
                     .and_then(|s| Some(view::channel_title(s, s.channel(*channel)?)))
                     .unwrap_or_default();
-                ("Pinned messages".into(), name)
+                let title = if matches!(key, Key::Pins(..)) {
+                    "Pinned messages"
+                } else {
+                    "Threads"
+                };
+                (title.into(), name)
             }
         }
     }
@@ -508,6 +527,11 @@ impl Shell {
                     (Key::Mentions, None) if !self.several_accounts() => {
                         format!("{place} · {inst}")
                     }
+                    (Key::Threads(..), _) => {
+                        let count = s.threads.get(&m.id).map_or(0, |t| t.messages);
+                        let new = if s.unread(m.id) { " · new" } else { "" };
+                        format!("{}{new}", crate::channel::thread::replies(count))
+                    }
                     _ => place,
                 };
                 let text = view::plain_text(s, space, &m.content, 4000);
@@ -527,6 +551,7 @@ impl Shell {
                     when: time::format(m.created_at() as i64, "%Y-%m-%d %H:%M", self.utc_offset),
                     place,
                     text,
+                    thread: matches!(key, Key::Threads(..)),
                     marks,
                 })
             })

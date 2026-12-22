@@ -41,7 +41,10 @@ impl Shell {
 
     /// Whether the pointer is over what `key` names.
     pub fn is_hovered(&self, key: &str) -> bool {
-        self.hovered.contains(key)
+        match self.hover_scope.get() {
+            "" => self.hovered.contains(key),
+            scope => self.hovered.contains(format!("{scope}{key}").as_str()),
+        }
     }
 
     /// An `on_hover` listener that notes the pointer over `key`. Several can be true at once, so
@@ -51,7 +54,10 @@ impl Shell {
         key: impl Into<SharedString>,
         cx: &Context<Self>,
     ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
-        let key = key.into();
+        let key = match self.hover_scope.get() {
+            "" => key.into(),
+            scope => format!("{scope}{}", key.into()).into(),
+        };
         if let Some(window) = self.rendering.get() {
             self.hover_tracked
                 .borrow_mut()

@@ -159,12 +159,16 @@ impl Shell {
                     view.editing = None;
                     view.reply_to = Some(message);
                 }
+                self.thread_has_box = self.thread_pane().as_ref() == Some(&key);
                 self.focus_composer = true;
             }
             (Target::Message(inst, channel, message), Action::AddReaction) => {
                 if let Some(view) = self.chats.get_mut(&(inst, channel)) {
                     view.palette = Some(message);
                 }
+            }
+            (Target::Message(inst, channel, message), Action::Thread) => {
+                self.open_thread(inst, channel, message, cx);
             }
             (Target::Message(inst, channel, message), Action::EndPoll) => {
                 self.end_poll(inst, channel, message, cx);
@@ -200,7 +204,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.open_channel().as_ref() != Some(key) && !self.chat_in_window(key) {
+        if self.open_channel().as_ref() != Some(key)
+            && self.thread_pane().as_ref() != Some(key)
+            && !self.chat_in_window(key)
+        {
             self.select(key.0.clone(), key.1, window, cx);
         }
     }

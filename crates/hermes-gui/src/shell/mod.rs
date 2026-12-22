@@ -317,6 +317,15 @@ pub struct Shell {
     pub resizing: Option<(f32, f32)>,
     /// What is being resized is the member list, not the sidebar.
     pub resizing_members: bool,
+    pub resizing_thread: bool,
+    /// The thread beside its channel's chat.
+    pub thread: Option<crate::channel::thread::OpenThread>,
+    /// A thread just closed, whose draft is still to be kept.
+    pub closed_thread: Option<ChannelKey>,
+    /// The thread's message box had the keyboard last, not the channel's.
+    pub thread_has_box: bool,
+    /// Set while the thread's pane is built (`hover::track_hover`).
+    pub hover_scope: std::cell::Cell<&'static str>,
     /// The status went idle by itself, so it comes back by itself.
     pub auto_idle: bool,
     /// When a message sound last played: a burst of messages plays one.

@@ -73,6 +73,9 @@ impl Shell {
             window,
             move |this, _, event, window, cx| match event {
                 InputEvent::Change => this.composer_changed(&event_key, cx),
+                InputEvent::Focus => {
+                    this.thread_has_box = this.thread_pane().as_ref() == Some(&event_key);
+                }
                 InputEvent::PressEnter { shift, secondary } => {
                     this.composer_enter(&event_key, *shift, *secondary, window, cx);
                 }
@@ -137,6 +140,7 @@ impl Shell {
         let key = (inst.clone(), channel);
         if let Some(left) = self.open_channel().filter(|open| *open != key) {
             self.remember_draft(&left, cx);
+            self.leave_thread(cx);
         }
         // Still stand-ins are made up again for the channel that opens (#99).
         self.stand_in_frozen_at.set(None);
@@ -144,26 +148,46 @@ impl Shell {
         self.images
             .thumbs
             .retain(|_, picture| !matches!(picture, Img::Failed));
-        self.chat_view(&key, window, cx);
         // Coming back moves the "new messages" line to what arrived since the last visit.
         if self.open_channel().as_ref() != Some(&key) {
-            let marker = self
-                .core
-                .store()
-                .instance(&inst)
-                .and_then(|s| s.read_states.get(&channel).map(|r| r.last_read_id));
-            if let Some(view) = self.chats.get_mut(&key) {
-                view.read_marker = marker;
-                view.unread_jump_done = false;
-                view.divider_seen.set(false);
-            }
+            self.begin_visit(&key, window, cx);
+        } else {
+            self.chat_view(&key, window, cx);
         }
         self.page = Page::Chat(inst.clone(), channel);
         self.on_chat_opened(&inst, channel, cx);
+        self.thread_has_box = false;
+        self.focus_composer = true;
+        self.load_chat(key, cx);
+        cx.notify();
+    }
+
+    /// `key`'s chat is about to show: its "new messages" line goes to what is new now.
+    pub(super) fn begin_visit(
+        &mut self,
+        key: &ChannelKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.chat_view(key, window, cx);
+        let marker = self
+            .core
+            .store()
+            .instance(&key.0)
+            .and_then(|s| s.read_states.get(&key.1).map(|r| r.last_read_id));
+        if let Some(view) = self.chats.get_mut(key) {
+            view.read_marker = marker;
+            view.unread_jump_done = false;
+            view.divider_seen.set(false);
+        }
+    }
+
+    /// Loads the messages of a chat that shows now.
+    pub(super) fn load_chat(&mut self, key: ChannelKey, cx: &mut Context<Self>) {
         self.update_visible_channels();
         self.sync_rows(&key);
-        self.focus_composer = true;
         let core = self.core.clone();
+        let (inst, channel) = key.clone();
         self.run(
             cx,
             async move { core.open_channel(&inst, channel).await },
@@ -180,12 +204,11 @@ impl Shell {
                 cx.notify();
             },
         );
-        cx.notify();
     }
 
     pub fn focus_open_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self
-            .open_channel()
+            .main_chat()
             .filter(|key| !self.chat_in_window(key))
             .and_then(|key| self.chats.get(&key))
         {

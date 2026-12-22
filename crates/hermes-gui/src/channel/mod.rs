@@ -49,6 +49,7 @@ mod message_render;
 mod open;
 mod poll;
 mod scramble;
+pub mod thread;
 mod viewer;
 mod voice_message;
 
@@ -599,6 +600,7 @@ fn signature(row: &Row, s: &InstanceStore, channel: Id) -> u64 {
                 message.edited_at.hash(&mut hash);
                 message.attachments.len().hash(&mut hash);
                 message.poll.as_ref().map(|p| &p.options).hash(&mut hash);
+                message.thread.is_some().hash(&mut hash);
                 for r in &message.reactions {
                     (&r.emoji, r.count).hash(&mut hash);
                 }
@@ -794,6 +796,7 @@ mod tests {
             reactions: vec![],
             mentions: Default::default(),
             poll: None,
+            thread: None,
             nonce: None,
             e2ee: None,
             lock: Default::default(),

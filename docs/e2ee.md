@@ -56,6 +56,10 @@ A poll's question and options are inside its envelope. The server counts votes f
 which number, and that some people chose alike, but not what the options say. Other people get only the numbers.
 A dishonest server could count wrongly.
 
+A thread uses the keys of its channel, so whoever can read the channel can read it. The server knows which message a
+thread belongs to, who writes in it and when. It can't move a thread to another channel: clients refuse one whose
+channel changed, and envelopes name the thread they were written for.
+
 ## Server channels
 
 Sealing a message to every device of every member would not scale and would leave new members with nothing to

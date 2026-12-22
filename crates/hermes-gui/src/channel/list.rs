@@ -1,5 +1,7 @@
 //! The message list: rows from the store, loading older and newer, read marks and jumps.
 
+use hermes_client_core::proto::compat::features;
+
 use super::*;
 
 impl Shell {
@@ -337,9 +339,17 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let key = (inst.clone(), channel);
-        if self.open_channel().as_ref() != Some(&key) && !self.chat_in_window(&key) {
-            self.select(inst.clone(), channel, window, cx);
+        let known = {
+            let store = self.core.store();
+            store
+                .instance(&inst)
+                .is_none_or(|s| s.channel(channel).is_some() || !s.has_feature(features::THREADS))
+        };
+        if !known {
+            self.find_thread(inst, channel, message, cx);
+            return;
         }
+        self.select_if_hidden(&key, window, cx);
         self.chat_view(&key, window, cx);
         if let Some(view) = self.chats.get_mut(&key) {
             view.jump = Some(message);

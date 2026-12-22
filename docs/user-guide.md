@@ -97,6 +97,16 @@ The *Mentions* page (in the command bar) lists every message that mentions you.
 - Others see only the numbers. The server knows who chose which option; in encrypted chats it does not know what the
   options say.
 
+## Threads
+- *Reply in thread* in a message's menu opens a pane beside the chat, for talking about that message without filling the
+  channel. Only in servers' text channels.
+- The message then shows how many replies it has, with a dot when some are new to you; click it to open the thread. The
+  *Threads* button over the chat lists the channel's threads.
+- You follow a thread when you started it, wrote or were mentioned in it, opened it, or it is about your message.
+  The channel then lights up for new replies, and you are notified as set for the channel. Other threads stay quiet.
+- Drag the pane's edge to resize it. Escape or its cross closes it, and what you were writing is kept.
+- Threads are as encrypted as their channel, and the same people can read them.
+
 ## Your server's own emoji
 - *Server settings → Emoji* (needs *Manage Server*): add PNG, JPEG, WebP or GIF pictures. Each gets its
   file's name; rename it there. Still pictures are made small for you; animated ones may have 512 kB.
