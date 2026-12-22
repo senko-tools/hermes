@@ -133,10 +133,14 @@ async fn a_backup_keeps_the_keys_of_every_device() {
     tablet.logout(&t).await.unwrap();
     // The first device, which does not know the tablet's keys, backs up a new channel key.
     breathe().await;
-    let before = alice.backed_up_at(&a);
+    // Its backup follows 5 seconds after the key: one sent before then is from before the key.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let without = i64::try_from(now.as_millis()).unwrap() + 4_900;
     let second = another_channel(&alice, &a, space, "second").await;
     say(&alice, &a, second, "second").await;
-    wait_backup_after(&alice, &a, before).await;
+    wait_backup_after(&alice, &a, Some(without)).await;
 
     // Both devices' own keys and both channels' keys are in it.
     let (phone, _pe, p) = new_device(&server, "alice").await;
@@ -145,6 +149,26 @@ async fn a_backup_keeps_the_keys_of_every_device() {
         new, 5,
         "two devices, the account itself and two channel keys"
     );
+}
+
+/// The backup follows a few seconds after a new key. Signing out before that loses nothing: the
+/// key is also sealed for the account itself.
+#[tokio::test]
+async fn signing_out_before_the_backup_follows_loses_nothing() {
+    let server = start_with("keys-sign-out", true).await;
+    let (alice, _ae, a, space, channel, _) = approved(&server, true).await;
+    say(&alice, &a, channel, "first").await;
+    let text = Core::new_recovery_key();
+    alice.turn_on_recovery_key(&a, &text).await.unwrap();
+    breathe().await;
+    let second = another_channel(&alice, &a, space, "second").await;
+    say(&alice, &a, second, "just before leaving").await;
+    alice.logout(&a).await.unwrap();
+
+    let (phone, _pe, p) = new_device(&server, "alice").await;
+    phone.restore_with_recovery_key(&p, &text).await.unwrap();
+    phone.open_channel(&p, second).await.unwrap();
+    wait_for_window(&phone, &p, second, "just before leaving").await;
 }
 
 /// Problem 3.
