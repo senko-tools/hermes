@@ -19,6 +19,7 @@ How to write it:
 - Polls: the bars button beside the paperclip. The question and options are encrypted like any message
 - Threads: *Reply in thread* in a message's menu opens the replies beside the chat, encrypted like the channel. A *Threads* button lists them, and only threads you take part in notify you
 - Feed channels and webhooks: let other programs post into a channel of its own. Feeds are always marked as not encrypted, and your other channels stay as they are
+- Admins can change their server's name, limits, storage and clean-up in Settings, *Administration*, without the config file or a restart. Only the owner can change what gets deleted
 - Servers can have emoji of their own: add pictures in the server's settings under *Emoji*, then use them with `:name:` or the emoji picker, in messages and as reactions. They also work in your other chats on the same instance
 - Setup: on the first start Hermes walks you through picking a server, making an account, choosing how you open your messages on a new device, and a few first choices. Run it again from Settings, Account
 - Messages this device can't read now say why, with a button where something helps: bring your keys, get them from another device, or ask again
@@ -28,6 +29,7 @@ How to write it:
 - Servers can be picked by name when you add an account. Add your own with `[[servers]]` in `config.toml`
 
 ### Changed
+- Some colours in the dark, light and neko themes are a little stronger, so hints, channel names, errors and status dots are easier to read
 - The voice overlay is now just the list of people in a corner of a screen you pick (Settings, Voice), with no background: its opacity slider (0 to 100 %) fades the avatars and names, and 0 % turns it off
   - Names can be hidden to show avatars only, and a dark shadow (on by default) keeps names and icons readable over bright games
   - Whoever is speaking is drawn a little less faded than the rest, and in the bottom corners it stays above the taskbar

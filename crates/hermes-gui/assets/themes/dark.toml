@@ -12,7 +12,7 @@ scrollbar = "#3b3845"
 [text]
 primary = "#ece7e0"
 secondary = "#aca5a1"
-tertiary = "#77717c"
+tertiary = "#827c88"
 success = "#80c48c"
 error = "#e8737c"
 warning = "#e8b764"
@@ -53,7 +53,7 @@ muted = "#e8737c"
 online = "#80c48c"
 idle = "#e8b764"
 dnd = "#e8737c"
-offline = "#77717c"
+offline = "#827c88"
 
 [roles]
 default_color = "#ece7e0"
@@ -97,7 +97,7 @@ connected_border = "#80c48c"   # the voice channel or call you are in
 connected_bg = "#80c48c1f"
 connected_hover = "#80c48c33"
 text = "#aca5a1"
-category = "#77717c"
+category = "#827c88"
 
 # Corner radii and the width of the row state bar, in pixels.
 [shape]

@@ -448,15 +448,20 @@ mod tests {
         }
     }
 
+    /// A see-through `fg` laid over `bg`.
+    fn over(fg: Rgba, bg: Rgba) -> Rgba {
+        let mix = |f: f32, b: f32| f * fg.a + b * (1. - fg.a);
+        Rgba {
+            r: mix(fg.r, bg.r),
+            g: mix(fg.g, bg.g),
+            b: mix(fg.b, bg.b),
+            a: 1.,
+        }
+    }
+
     /// WCAG contrast of `fg` over `bg` (a see-through `fg` is laid over `bg` first).
     fn contrast(fg: Rgba, bg: Rgba) -> f32 {
-        let over = |f: f32, b: f32| f * fg.a + b * (1. - fg.a);
-        let fg = Rgba {
-            r: over(fg.r, bg.r),
-            g: over(fg.g, bg.g),
-            b: over(fg.b, bg.b),
-            a: 1.,
-        };
+        let fg = over(fg, bg);
         let luminance = |c: Rgba| {
             let lin = |v: f32| {
                 if v <= 0.039_28 {
@@ -511,6 +516,74 @@ mod tests {
             ] {
                 pairs.push((what, button.text.0, button.background.0, TEXT));
                 pairs.push((what, button.text.0, button.background_hover.0, TEXT));
+            }
+            // On everything that floats, is raised, or marks a row.
+            let (raised, overlay) = (t.surface.raised.0, t.surface.overlay.0);
+            let over_sidebar = |c: Rgba| over(c, sidebar);
+            let rows = [
+                t.channel.selected_bg.0,
+                t.channel.selected_hover.0,
+                t.channel.unread_hover.0,
+                t.channel.mention_bg.0,
+                t.channel.mention_hover.0,
+                t.channel.connected_bg.0,
+                t.channel.connected_hover.0,
+                t.sidebar.selected.0,
+                t.surface.hover.0,
+            ]
+            .map(over_sidebar);
+            for on in rows {
+                pairs.push(("primary text on a row", t.text.primary.0, on, TEXT));
+            }
+            for (what, on) in [
+                ("raised", raised),
+                ("overlay", overlay),
+                ("footer", t.surface.footer.0),
+                ("code", t.text.code_bg.0),
+                ("mention", over(t.text.mention_bg.0, bg)),
+                ("hover", t.surface.hover.0),
+            ] {
+                pairs.extend([
+                    (what, t.text.primary.0, on, TEXT),
+                    (what, t.text.secondary.0, on, TEXT),
+                    (what, t.text.tertiary.0, on, UI),
+                    (what, t.icons.default.0, on, UI),
+                    (what, t.text.error.0, on, UI),
+                ]);
+            }
+            for (what, color) in [
+                ("link on a card", &t.text.link),
+                ("error on a card", &t.text.error),
+                ("success on a card", &t.text.success),
+                ("warning on a card", &t.text.warning),
+            ] {
+                pairs.push((what, color.0, raised, TEXT));
+            }
+            let hover = t.surface.hover.0;
+            for (what, color, on, need) in [
+                ("channel name", &t.channel.text, sidebar, TEXT),
+                ("hovered channel name", &t.channel.text, hover, TEXT),
+                ("category", &t.channel.category, sidebar, UI),
+                ("role colour", &t.roles.default_color, bg, TEXT),
+                ("icon", &t.icons.default, sidebar, UI),
+                ("speaking ring", &t.voice.speaking_ring, sidebar, UI),
+                ("muted", &t.voice.muted, sidebar, UI),
+                ("focus", &t.accent.focus, raised, UI),
+                ("switch", &t.accent.base, raised, UI),
+                ("unread bar", &t.channel.unread_border, sidebar, UI),
+                ("mention bar", &t.channel.mention_border, sidebar, UI),
+                ("connected bar", &t.channel.connected_border, sidebar, UI),
+            ] {
+                pairs.push((what, color.0, on, need));
+            }
+            for (what, color) in [
+                ("online dot", &t.presence.online),
+                ("idle dot", &t.presence.idle),
+                ("do not disturb dot", &t.presence.dnd),
+                ("offline dot", &t.presence.offline),
+            ] {
+                pairs.push((what, color.0, sidebar, UI));
+                pairs.push((what, color.0, t.surface.footer.0, UI));
             }
             for (what, fg, on, need) in pairs {
                 let got = contrast(fg, on);

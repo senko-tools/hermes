@@ -12,9 +12,9 @@ scrollbar = "#3f3538"         # --neko-bg-highest
 [text]
 primary = "#f2ecee"           # --neko-text
 secondary = "#c5bcbf"         # --neko-text-subtle
-tertiary = "#817578"          # --neko-text-faint
+tertiary = "#8b7f82"          # --neko-text-faint
 success = "#6aa694"           # --neko-positive
-error = "#cf5d72"             # --neko-negative
+error = "#d57082"             # --neko-negative
 warning = "#e0b06b"           # --neko-warning
 info = "#e2b2be"              # --neko-link
 link = "#e2b2be"              # --neko-link
@@ -52,8 +52,8 @@ muted = "#ba465b"
 [presence]
 online = "#6aa694"
 idle = "#e0b06b"
-dnd = "#ba465b"
-offline = "#817578"
+dnd = "#c05669"
+offline = "#8b7f82"
 
 [roles]
 default_color = "#f2ecee"
@@ -94,8 +94,8 @@ mention_hover = "#eec1c840"
 connected_border = "#d4a5b2"
 connected_bg = "#3f3337"
 connected_hover = "#453a3d"
-text = "#817578"              # --neko-text-faint
-category = "#817578"
+text = "#9e9497"              # --neko-text-faint, lighter to be readable
+category = "#8b7f82"
 
 [shape]
 radius = 4                    # buttons, inputs, menus: a little rounding
