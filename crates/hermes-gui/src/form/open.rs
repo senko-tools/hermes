@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// How long a poll can be open, in seconds.
+pub(super) const POLL_LENGTHS: [(&str, Option<u32>); 4] = [
+    ("1 hour", Some(60 * 60)),
+    ("1 day", Some(24 * 60 * 60)),
+    ("1 week", Some(7 * 24 * 60 * 60)),
+    ("No end", None),
+];
+/// Where the options start among a poll form's fields.
+pub(super) const POLL_FIRST_OPTION: usize = 3;
+
 impl Shell {
     pub fn open_form_create_space(
         &mut self,
@@ -255,6 +265,52 @@ impl Shell {
         .text("A nickname is only used in this server. Leave it empty to remove it.");
         let fields = Self::fields(form, window, cx).text("Nickname", "", current);
         self.finish(fields);
+    }
+
+    pub fn open_form_poll(
+        &mut self,
+        key: crate::shell::ChannelKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let encrypted = {
+            let store = self.core.store();
+            store
+                .instance(&key.0)
+                .is_some_and(|s| s.channel_encrypted(key.1))
+        };
+        let form = Form::new(Purpose::Poll(key), "Make a poll", "Send").text(if encrypted {
+            "The question and options are encrypted. The server counts the votes, so it knows who \
+             chose which option, but not what the options say. Others see only the numbers."
+        } else {
+            "Others see only how many chose each option. The server also knows who chose what."
+        });
+        let ends = POLL_LENGTHS.map(|(name, _)| name);
+        let fields = Self::fields(form, window, cx)
+            .text("Question", "What do you want to ask?", "")
+            .choice_at("Open for", "You can end it earlier.", &ends, 1)
+            .check("Several answers", "People can choose more than one.", false)
+            .text("Option 1", "", "")
+            .text("Option 2", "", "");
+        self.finish(fields);
+    }
+
+    /// The options of a poll form: another empty one appears once the last is filled in.
+    pub(super) fn grow_poll_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = &self.form else { return };
+        let options = form.fields.len().saturating_sub(POLL_FIRST_OPTION);
+        if !matches!(form.purpose, Purpose::Poll(_))
+            || options >= hermes_client_core::proto::api::NewPoll::MAX_OPTIONS
+            || form.value(form.fields.len() - 1, cx).is_empty()
+        {
+            return;
+        }
+        if let Some(form) = self.form.take() {
+            let label = format!("Option {}", options + 1);
+            let fields = Self::fields(form, window, cx).text(&label, "", "");
+            self.form = Some(fields.form);
+            cx.notify();
+        }
     }
 
     fn emoji_name(&self, inst: &str, space: Id, emoji: Id) -> String {

@@ -153,6 +153,7 @@ impl Shell {
             content: String::new(),
             reply_to,
             attachments: vec![attachment],
+            poll: None,
         };
         if let Err(err) = self.core.send_message(&key.0, key.1, draft) {
             self.error(err.to_string(), cx);

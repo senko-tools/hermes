@@ -249,6 +249,8 @@ impl Shell {
         let voice_key = key.clone();
         // An edit can't take new files.
         let can_record = view.editing.is_none();
+        let can_poll = view.editing.is_none() && self.can_poll(key);
+        let poll_key = key.clone();
         div()
             .relative()
             .flex_shrink_0()
@@ -282,6 +284,13 @@ impl Shell {
                                         this.pick_files(pick_key.clone(), cx);
                                     })),
                             )
+                            .children(can_poll.then(|| {
+                                crate::ui::icon_button(self, "composer-poll", assets::POLL, cx)
+                                    .tooltip(crate::ui::tip("Make a poll"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_form_poll(poll_key.clone(), window, cx);
+                                    }))
+                            }))
                             .child(div().flex_1().min_w_0().child(input))
                             .children(counter)
                             .child(

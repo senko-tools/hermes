@@ -166,6 +166,9 @@ impl Shell {
                     view.palette = Some(message);
                 }
             }
+            (Target::Message(inst, channel, message), Action::EndPoll) => {
+                self.end_poll(inst, channel, message, cx);
+            }
             (Target::Message(inst, channel, message), Action::Edit) => {
                 self.start_edit(&(inst, channel), message, window, cx);
             }

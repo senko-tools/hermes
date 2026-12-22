@@ -53,6 +53,7 @@ impl Fields<'_, '_> {
                     if let Some(form) = &mut this.form {
                         form.error = None;
                     }
+                    this.grow_poll_form(window, cx);
                 }
                 _ => {}
             },

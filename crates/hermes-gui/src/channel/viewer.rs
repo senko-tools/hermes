@@ -314,6 +314,7 @@ impl Shell {
             content,
             reply_to: None,
             attachments: Vec::new(),
+            poll: None,
         };
         match self.core.send_message(&inst, to, draft) {
             Ok(_) => self.success("Forwarded", cx),

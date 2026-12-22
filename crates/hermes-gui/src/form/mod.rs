@@ -124,6 +124,7 @@ pub enum Purpose {
         space: Id,
         user: Id,
     },
+    Poll(crate::shell::ChannelKey),
     RenameEmoji {
         inst: InstanceId,
         space: Id,

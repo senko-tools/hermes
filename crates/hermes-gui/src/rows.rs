@@ -469,6 +469,7 @@ mod tests {
             attachments: vec![],
             reactions: vec![],
             mentions: Default::default(),
+            poll: None,
             nonce: None,
             e2ee: None,
             lock: Default::default(),
@@ -547,6 +548,7 @@ mod tests {
             content: "sending".into(),
             reply_to: None,
             attachments: vec![],
+            poll: None,
             state: PendingState::Sending,
             created_at: (t + 13 * 3_600_000 + 1000) as i64,
         });
@@ -658,6 +660,7 @@ mod tests {
             content: "later".into(),
             reply_to: None,
             attachments: vec![],
+            poll: None,
             state: PendingState::Sending,
             created_at: created_at as i64,
         };

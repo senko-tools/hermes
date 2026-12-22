@@ -199,6 +199,7 @@ mod tests {
             attachments: vec![],
             reactions: vec![],
             mentions: Default::default(),
+            poll: None,
             nonce: None,
             e2ee: None,
             lock: Default::default(),

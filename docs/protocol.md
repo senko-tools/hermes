@@ -101,7 +101,9 @@ Spaces and channels you cannot see answer `NOT_FOUND`; missing permissions on vi
 | Request | Response | Notes |
 |---|---|---|
 | `DELETE /channels/{id}/messages/{mid}/attachments/{aid}` | `{message}` | takes one file off a message: its author, or `MANAGE_MESSAGES` (audited as `attachment_remove`); the file is deleted. A message with text keeps it; one with no text and no files left is deleted (`message: null`, `message_delete`), else `message_update` and, unless encrypted, a new `edited_at`. An encrypted message's text is unknown to the server: its author's client deletes it when nothing would be left, and seals it again without the file (an addition to PLAN.md section 10) |
-| `PATCH /channels/{id}/messages/{mid}` `{content}` | `Message` | `content` may be empty only while the message has files |
+| `PATCH /channels/{id}/messages/{mid}` `{content}` | `Message` | `content` may be empty only while the message has files; a poll can't be edited |
+| `PUT /channels/{id}/messages/{mid}/poll/votes` `{choices}` | 204 | all my choices, from 0; `[]` takes my vote back. Anyone who can read the channel; one choice unless `multiple`; refused once it ended (feature `polls`) |
+| `POST /channels/{id}/messages/{mid}/poll/close` | 204 | ends the poll: its author, or `MANAGE_MESSAGES` |
 
 ### DM endpoints
 
@@ -170,7 +172,8 @@ and group DM calls you are a recipient of.
 
 `message_create`, `message_update`, `message_delete {id, channel_id}`,
 `message_delete_bulk {ids, channel_id}`, `reaction_add` / `reaction_remove`
-`{message_id, channel_id, emoji, user_id}`, `typing_start {channel_id, user_id, timestamp}`,
+`{message_id, channel_id, emoji, user_id}`,
+`poll_update {message_id, channel_id, votes, voters, closes_at, mine}` (`mine` only to the one who voted), `typing_start {channel_id, user_id, timestamp}`,
 `read_state_update`, `channel_create` / `channel_update`, `channel_delete {id, space_id}`,
 `space_create` (full snapshot), `space_update`, `space_delete {id}`, `role_create` /
 `role_update`, `role_delete {id, space_id}`, `space_emojis_update {space_id, emojis}`, `member_add` / `member_update`,
@@ -338,6 +341,13 @@ to no session and replaces the one before it.
 `PUT` and `DELETE /users/@me/friends/{id}`; `ready.relationships`, `relationship_update`, `relationship_remove`.
 Users have `discriminator` next to `username`, absent for accounts without a tag. `PATCH /admin/users/{id}` takes
 `tagless`.
+
+## Polls
+
+A message sent with `poll: {count, options, multiple, duration_secs}` is a poll: its text is the question, and it has
+no files. There are 2 to 10 options of at most 100 characters; `duration_secs` is a year at most, and absent for no
+end. In an encrypted message `options` is empty and the texts are inside the envelope (`poll_options`), so the server
+knows only how many there are. `message.poll` has `votes` (how many chose each option), `voters`, and `mine`.
 
 ## Channel keys
 

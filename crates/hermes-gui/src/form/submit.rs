@@ -78,6 +78,47 @@ impl Shell {
         cx.notify();
     }
 
+    fn submit_poll(
+        &mut self,
+        form: &Form,
+        key: crate::shell::ChannelKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        use hermes_client_core::proto::api::NewPoll;
+        let question = form.required(0, "a question", cx)?;
+        let options: Vec<String> = (open::POLL_FIRST_OPTION..form.fields.len())
+            .map(|i| form.value(i, cx))
+            .filter(|option| !option.is_empty())
+            .collect();
+        if options.len() < NewPoll::MIN_OPTIONS {
+            return Err(format!(
+                "Please enter at least {} options.",
+                NewPoll::MIN_OPTIONS
+            ));
+        }
+        if let Some(long) = options
+            .iter()
+            .find(|o| o.chars().count() > NewPoll::MAX_OPTION_CHARS)
+        {
+            let start: String = long.chars().take(20).collect();
+            let max = NewPoll::MAX_OPTION_CHARS;
+            return Err(format!("“{start}…” is too long: {max} characters at most."));
+        }
+        let length = form
+            .selected_index(1)
+            .and_then(|n| open::POLL_LENGTHS.get(n));
+        let poll = NewPoll {
+            count: u8::try_from(options.len()).unwrap_or(u8::MAX),
+            options,
+            multiple: form.checked(2),
+            duration_secs: length.and_then(|(_, secs)| *secs),
+        };
+        self.send_poll(key, question, poll, window, cx)?;
+        self.close_later("form", |s| s.form = None, cx);
+        Ok(())
+    }
+
     /// Starts the request of a submitted form, or says what to fix first. Each group of forms
     /// has its own function below.
     pub(super) fn start_submit(
@@ -87,6 +128,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         match form.purpose.clone() {
+            Purpose::Poll(key) => self.submit_poll(form, key, window, cx),
             purpose @ (Purpose::JoinServer
             | Purpose::CreateSpace(_)
             | Purpose::CreateInvite { .. }

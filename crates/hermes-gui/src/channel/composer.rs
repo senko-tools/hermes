@@ -143,8 +143,10 @@ impl Shell {
         let content = {
             let store = self.core.store();
             store.instance(&key.0).and_then(|s| {
-                let content = &s.window(key.1)?.get(message)?.content;
-                Some(view::readable_mentions(s, key.1, content))
+                let message = s.window(key.1)?.get(message)?;
+                // People voted on what a poll says.
+                (message.poll.is_none())
+                    .then(|| view::readable_mentions(s, key.1, &message.content))
             })
         };
         let Some(content) = content else { return };
@@ -167,7 +169,7 @@ impl Shell {
                 w.messages
                     .iter()
                     .rev()
-                    .find(|m| Some(m.author.id) == me && !m.deleted)
+                    .find(|m| Some(m.author.id) == me && !m.deleted && m.poll.is_none())
                     .map(|m| m.id)
             })
         };
@@ -296,6 +298,7 @@ impl Shell {
                 content,
                 reply_to,
                 attachments,
+                poll: None,
             };
             if let Err(err) = self.core.send_message(&inst, channel, draft) {
                 self.error(err.to_string(), cx);

@@ -88,6 +88,15 @@ go into the search text:
 
 The *Mentions* page (in the command bar) lists every message that mentions you.
 
+## Polls
+- The bars button beside the paperclip makes one: a question, two to ten options, how long it is open, and whether
+  people can choose several. A new empty option appears when you fill in the last one.
+- Click an option to vote, click it again to take the vote back, or another one to change it.
+- Whoever made it, and people with *Manage Messages*, can end it early from the message's menu. It can't be edited,
+  because people voted on what it says.
+- Others see only the numbers. The server knows who chose which option; in encrypted chats it does not know what the
+  options say.
+
 ## Your server's own emoji
 - *Server settings → Emoji* (needs *Manage Server*): add PNG, JPEG, WebP or GIF pictures. Each gets its
   file's name; rename it there. Still pictures are made small for you; animated ones may have 512 kB.

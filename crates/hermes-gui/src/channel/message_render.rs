@@ -236,6 +236,7 @@ impl Shell {
         } else {
             body.extend(texts);
         }
+        body.extend(self.message_poll(&d, cx));
         self.message_files(&d, &mut body, cx);
         body.extend(self.message_reactions(&d, cx));
 

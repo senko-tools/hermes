@@ -52,6 +52,10 @@ A picture also gets a small preview (at most 400 px), encrypted and stored besid
 chat does not mean downloading all of it. A reaction is sealed with a key derived from its message's key. The same
 emoji always seals the same way on the same message, so the server can count it without knowing which it is.
 
+A poll's question and options are inside its envelope. The server counts votes for "option 2", so it knows who chose
+which number, and that some people chose alike, but not what the options say. Other people get only the numbers.
+A dishonest server could count wrongly.
+
 ## Server channels
 
 Sealing a message to every device of every member would not scale and would leave new members with nothing to
