@@ -469,8 +469,11 @@ impl Core {
                 s.channel_encrypted(channel),
                 // One gone meanwhile counts too: what waited to be sent there must not go out
                 // in clear.
-                s.channel(channel)
-                    .is_none_or(|c| !c.kind.is_private() && c.kind.has_messages()),
+                s.channel(channel).is_none_or(|c| {
+                    !c.kind.is_private()
+                        && c.kind.has_messages()
+                        && c.kind != hermes_proto::models::ChannelKind::Feed
+                }),
             )
         });
         let Some(keys) = self.account_keys(inst) else {
@@ -849,6 +852,19 @@ impl Core {
                  from the channel's menu."
                     .to_owned(),
             ));
+        }
+        Ok(())
+    }
+
+    /// Nothing of mine goes into a feed channel, the only kind of a server's channels that is
+    /// never encrypted: not even what was written before the server called it one.
+    pub(crate) fn refuse_feed(&self, inst: &str, channel: Id) -> Result<()> {
+        if self
+            .store()
+            .instance(inst)
+            .is_some_and(|s| s.is_feed(channel))
+        {
+            return Err(CoreError::Refused("Only webhooks post here".into()));
         }
         Ok(())
     }

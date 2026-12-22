@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use hermes_client_core::address::Fingerprint;
 use hermes_client_core::gateway::ConnStatus;
-use hermes_client_core::proto::api::CreateInviteRequest;
+use hermes_client_core::proto::api::{CreateChannelRequest, CreateInviteRequest};
 use hermes_client_core::proto::e2ee::{KeyHandover, KeyPolicy, MessageLock};
 use hermes_client_core::proto::id::Id;
+use hermes_client_core::proto::models::ChannelKind;
 use hermes_client_core::store::{Changed, PendingState};
 use hermes_client_core::{CertStatus, Core, CoreError, CoreEvent, CoreEvents, Draft, InstanceId};
 
@@ -890,6 +891,51 @@ async fn a_thread_is_sealed_with_its_channels_key_and_has_its_own_read_mark() {
     let store = alice.store();
     let shown = store.instance(&a).unwrap().thread_root(root).unwrap();
     assert_eq!(shown.content, "Dinner plans");
+}
+
+#[tokio::test]
+async fn a_feed_shows_what_webhooks_post_and_takes_nothing_from_people() {
+    let server = start_with("feed", true).await;
+    let (alice, _events, a, space, channel, _) = channel_pair(&server).await;
+    let rest = alice.rest(&a).unwrap();
+    let request = CreateChannelRequest {
+        kind: ChannelKind::Feed,
+        name: "builds".into(),
+        parent_id: None,
+        topic: None,
+        bitrate: None,
+        user_limit: None,
+    };
+    let feed = rest.create_channel(space, &request).await.unwrap().id;
+    eventually(&alice, "the feed", |s| {
+        s.instance(&a).is_some_and(|s| s.is_feed(feed))
+    })
+    .await;
+    assert!(!alice.channel_is_encrypted(&a, feed));
+    assert!(alice.channel_is_encrypted(&a, channel));
+    alice.open_channel(&a, feed).await.unwrap();
+    assert!(alice.send_message(&a, feed, draft("hi")).is_err());
+
+    let made = rest.create_webhook(feed, "CI").await.unwrap();
+    let program = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let answer = program
+        .post(rest.webhook_address(made.webhook.id, &made.token))
+        .header("content-type", "application/json")
+        .body(r#"{"content":"Build passed"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status().as_u16(), 204);
+    wait_for_window(&alice, &a, feed, "Build passed").await;
+    let store = alice.store();
+    let s = store.instance(&a).unwrap();
+    let message = s.window(feed).unwrap().messages.last().unwrap();
+    assert_eq!(s.author_name(Some(space), message), "CI");
+    assert!(message.webhook && s.user(message.author.id).is_none());
+    assert_eq!(message.lock, MessageLock::Plain);
 }
 
 #[tokio::test]

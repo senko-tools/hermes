@@ -371,7 +371,9 @@ pub fn dm_name(store: &InstanceStore, dm: &Channel) -> String {
 pub fn channel_title(store: &InstanceStore, channel: &Channel) -> String {
     match channel.kind {
         ChannelKind::Dm | ChannelKind::GroupDm => dm_name(store, channel),
-        ChannelKind::Text => format!("#{}", channel.name.as_deref().unwrap_or("")),
+        ChannelKind::Text | ChannelKind::Feed => {
+            format!("#{}", channel.name.as_deref().unwrap_or(""))
+        }
         ChannelKind::Thread => {
             let parent = channel.parent_id.and_then(|p| store.channel(p));
             let name = parent.and_then(|p| p.name.as_deref()).unwrap_or("");
@@ -507,6 +509,8 @@ pub fn member_groups(store: &InstanceStore, space: Id, channel: Option<Id>) -> V
 /// starts its own group, so its mark shows and it never sits under a real name it can't prove).
 pub fn is_grouped(prev: &Message, message: &Message, minutes: u32) -> bool {
     prev.author.id == message.author.id
+        // A webhook can post under different names.
+        && (!message.webhook || prev.author.username == message.author.username)
         && prev.lock == message.lock
         && prev.kind == MessageKind::Default
         && message.kind == MessageKind::Default
@@ -519,7 +523,11 @@ pub fn is_grouped(prev: &Message, message: &Message, minutes: u32) -> bool {
 pub fn has_chat(kind: ChannelKind) -> bool {
     matches!(
         kind,
-        ChannelKind::Text | ChannelKind::Thread | ChannelKind::Dm | ChannelKind::GroupDm
+        ChannelKind::Text
+            | ChannelKind::Thread
+            | ChannelKind::Feed
+            | ChannelKind::Dm
+            | ChannelKind::GroupDm
     )
 }
 
@@ -783,7 +791,7 @@ fn mention_names(store: &InstanceStore, channel: Id) -> Vec<(String, String)> {
         for c in state
             .channels
             .values()
-            .filter(|c| c.kind == ChannelKind::Text)
+            .filter(|c| matches!(c.kind, ChannelKind::Text | ChannelKind::Feed))
         {
             if let Some(name) = &c.name {
                 out.push((format!("#{name}"), format!("<#{}>", c.id)));
@@ -989,7 +997,7 @@ pub fn complete(store: &InstanceStore, channel: Id, token: &str, max: usize) -> 
                 for c in state
                     .channels
                     .values()
-                    .filter(|c| c.kind == ChannelKind::Text)
+                    .filter(|c| matches!(c.kind, ChannelKind::Text | ChannelKind::Feed))
                 {
                     let name = c.name.clone().unwrap_or_default();
                     push(&name, format!("#{name}"), format!("#{name} "));

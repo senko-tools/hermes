@@ -83,6 +83,7 @@ impl Core {
     /// real one when the server accepts it. While disconnected, up to [`MAX_QUEUED`] messages
     /// queue up.
     pub fn send_message(&self, inst: &str, channel: Id, draft: Draft) -> Result<LocalId> {
+        self.refuse_feed(inst, channel)?;
         let handle = self.handle_or_err(inst)?;
         let local_id = self.inner.next_local.fetch_add(1, Ordering::Relaxed);
         let state = if handle.outbox.len() >= MAX_QUEUED {
@@ -244,7 +245,9 @@ impl Core {
                 continue; // discarded meanwhile
             };
             let sealed = self.channel_is_encrypted(&inst, channel);
-            let sent = if sealed {
+            let sent = if let Err(err) = self.refuse_feed(&inst, channel) {
+                Err(err)
+            } else if sealed {
                 match self
                     .seal_request(&inst, channel, &mut request, &attachments)
                     .await

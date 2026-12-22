@@ -255,6 +255,7 @@ impl InstanceStore {
         };
         c.kind.is_private()
             || (c.kind.has_messages()
+                && c.kind != ChannelKind::Feed
                 && self
                     .instance
                     .as_ref()
@@ -583,6 +584,28 @@ impl InstanceStore {
             .map_or_else(|| format!("user {user}"), |u| u.name().to_owned())
     }
 
+    /// Who wrote a message. A webhook has the name it posted under, and is nobody in `users`.
+    pub fn author_name(&self, space: Option<Id>, message: &Message) -> String {
+        if message.webhook {
+            message.author.name().to_owned()
+        } else {
+            self.display_name(space, message.author.id)
+        }
+    }
+
+    fn learn_author(&mut self, message: &Message) {
+        if !message.webhook {
+            let author = &message.author;
+            self.users.insert(author.id, author.clone());
+        }
+    }
+
+    /// Whether only webhooks write in the channel.
+    pub fn is_feed(&self, channel: Id) -> bool {
+        self.channel(channel)
+            .is_some_and(|c| c.kind == ChannelKind::Feed)
+    }
+
     /// My permissions in a space (`channel = None`) or a channel, as whoever the space is
     /// previewed as ([`ViewAs`]). Until the member list is loaded, only `@everyone` is counted
     /// (owners always have everything).
@@ -694,7 +717,13 @@ impl InstanceStore {
     /// My permissions in any channel, DMs included.
     pub fn channel_permissions(&self, channel: Id) -> Permissions {
         match self.space_of(channel) {
-            Some(space) => self.permissions(space, Some(channel)),
+            Some(space) => {
+                let mut perms = self.permissions(space, Some(channel));
+                if self.is_feed(channel) {
+                    perms.remove(Permissions::SEND_MESSAGES);
+                }
+                perms
+            }
             None if self.dms.contains_key(&channel) => Permissions::DM_RECIPIENT,
             None => Permissions::empty(),
         }
@@ -829,7 +858,7 @@ impl InstanceStore {
         limit: u32,
     ) {
         for m in &page {
-            self.users.insert(m.author.id, m.author.clone());
+            self.learn_author(m);
         }
         let full = page.len() >= limit as usize;
         let newest = self.channel(channel).and_then(|c| c.last_message_id);
@@ -908,7 +937,7 @@ impl InstanceStore {
     /// Adds a new message to its window (if the window is live) and updates the channel.
     fn insert_message(&mut self, message: Message) {
         let channel_id = message.channel_id;
-        self.users.insert(message.author.id, message.author.clone());
+        self.learn_author(&message);
         if let Some(channel) = self.channel_mut(channel_id)
             && channel.last_message_id.is_none_or(|l| l < message.id)
         {
@@ -947,7 +976,7 @@ impl InstanceStore {
     }
 
     fn update_message(&mut self, message: Message) -> bool {
-        self.users.insert(message.author.id, message.author.clone());
+        self.learn_author(&message);
         let Some(window) = self.windows.get_mut(&message.channel_id) else {
             return false;
         };
@@ -1195,13 +1224,17 @@ impl InstanceStore {
                 self.read_states.insert(channel, state);
                 vec![C::ReadState(channel)]
             }
-            ServerEvent::ChannelCreate(channel) | ServerEvent::ChannelUpdate(channel) => {
+            ServerEvent::ChannelCreate(mut channel) | ServerEvent::ChannelUpdate(mut channel) => {
                 let id = channel.id;
                 match channel.space_id {
                     Some(space) => {
                         let Some(state) = self.spaces.get_mut(&space) else {
                             return vec![];
                         };
+                        // A channel stays what it is: an encrypted one never becomes a feed.
+                        if let Some(old) = state.channels.get(&id) {
+                            channel.kind = old.kind;
+                        }
                         state.channels.insert(id, channel);
                         self.channel_space.insert(id, space);
                         vec![C::Channel(id), C::Space(space)]
@@ -1434,6 +1467,7 @@ pub(crate) mod tests {
             mentions: Mentions::default(),
             poll: None,
             thread: None,
+            webhook: false,
             nonce: None,
             e2ee: None,
             lock: Default::default(),

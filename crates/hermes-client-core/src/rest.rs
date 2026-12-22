@@ -16,6 +16,7 @@ use hermes_proto::api::{
     UpdateSpaceRequest, UserProfile, VoiceJoinRequest, VoiceJoinResponse, VoiceSelfStateRequest,
     VoiceStatePatchRequest,
 };
+use hermes_proto::api::{CreateWebhookRequest, CreatedWebhook};
 use hermes_proto::compat::Lenient;
 use hermes_proto::e2ee::{
     ChannelKeysResponse, DeclineKeyRequest, DeliverKeysRequest, DeviceQuery, EpochCheck, KeyBackup,
@@ -28,7 +29,7 @@ use hermes_proto::id::Id;
 use hermes_proto::models::Relationship;
 use hermes_proto::models::{
     Attachment, AuditEntry, Ban, Channel, CurrentUser, Invite, Member, Message, PrivacySettings,
-    Role, Space, Thread, ThreadListing,
+    Role, Space, Thread, ThreadListing, Webhook,
 };
 use hermes_proto::{ApiError, ErrorBody, ErrorCode};
 use reqwest::{Method, StatusCode};
@@ -1140,6 +1141,26 @@ impl Rest {
         self.get::<Lenient<ThreadListing>>(&format!("/channels/{channel}/threads"))
             .await
             .map(|l| l.0)
+    }
+
+    pub async fn webhooks(&self, channel: Id) -> Result<Vec<Webhook>> {
+        self.get(&format!("/channels/{channel}/webhooks")).await
+    }
+
+    pub async fn create_webhook(&self, channel: Id, name: &str) -> Result<CreatedWebhook> {
+        let path = format!("/channels/{channel}/webhooks");
+        let req = CreateWebhookRequest { name: name.into() };
+        self.call(Method::POST, &path, Some(&req)).await
+    }
+
+    pub async fn delete_webhook(&self, channel: Id, webhook: Id) -> Result<()> {
+        let path = format!("/channels/{channel}/webhooks/{webhook}");
+        self.empty::<()>(Method::DELETE, &path, None).await
+    }
+
+    /// Where another program posts to.
+    pub fn webhook_address(&self, webhook: Id, token: &str) -> String {
+        format!("{}/webhooks/{webhook}/{token}", self.base)
     }
 
     pub async fn vote(&self, channel: Id, message: Id, choices: Vec<u8>) -> Result<()> {

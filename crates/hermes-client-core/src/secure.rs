@@ -433,9 +433,17 @@ impl Core {
             // Opened before, when it is not plain any more.
             if message.lock == MessageLock::Plain {
                 self.check_plain(inst, message);
+                if message.webhook
+                    && message.lock == MessageLock::Plain
+                    && let Some(keys) = self.account_keys(inst)
+                {
+                    self.index_message(&keys, message);
+                }
             }
             return;
         };
+        // Someone's device sealed it: no webhook can.
+        message.webhook = false;
         let Some(keys) = self.account_keys(inst) else {
             // Signed in but no keys: the credential store could not be read.
             refuse(message, MessageLock::NotForThisDevice, KEYS_LOCKED);
@@ -547,6 +555,7 @@ impl Core {
         path: &Path,
         info: FileInfo,
     ) -> Result<Attachment> {
+        self.refuse_feed(inst, channel)?;
         // The server's limit, checked before anything is sent.
         let refusal = |size: u64| {
             self.store()

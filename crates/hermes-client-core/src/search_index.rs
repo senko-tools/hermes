@@ -515,7 +515,9 @@ impl Core {
             })
         };
         for channel in channels {
-            if self.channel_is_encrypted(inst, channel)
+            // Feeds too: a search over everything runs on this device.
+            let feed = (self.store().instance(inst)).is_some_and(|s| s.is_feed(channel));
+            if (feed || self.channel_is_encrypted(inst, channel))
                 && let Err(err) = self.sync_channel(inst, keys, channel).await
             {
                 tracing::debug!("could not index channel {channel}: {err}");

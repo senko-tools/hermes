@@ -1957,6 +1957,7 @@ impl Core {
         message: Id,
         content: &str,
     ) -> Result<()> {
+        self.refuse_feed(inst, channel)?;
         let request = if self.channel_is_encrypted(inst, channel) {
             let (attachments, reply_to) = {
                 let store = self.store();

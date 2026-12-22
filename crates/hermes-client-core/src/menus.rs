@@ -738,7 +738,7 @@ pub fn entries_with(
                         push(&mut out, [Action::CloseDm]);
                     }
                 }
-                ChannelKind::Text | ChannelKind::Voice => {
+                ChannelKind::Text | ChannelKind::Feed | ChannelKind::Voice => {
                     if c.kind == ChannelKind::Voice {
                         push(&mut out, [Action::JoinVoice]);
                     } else {

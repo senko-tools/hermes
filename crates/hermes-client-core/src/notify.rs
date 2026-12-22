@@ -138,7 +138,7 @@ pub fn check_with(
         channel_id: message.channel_id,
         space_id: space,
         message_id: message.id,
-        author: store.display_name(space, message.author.id),
+        author: store.author_name(space, message),
         title,
         preview,
         mention,
