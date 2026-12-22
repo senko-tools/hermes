@@ -33,6 +33,18 @@ pub struct DeviceKeys {
     /// No longer gets anything new, but its old messages can still be checked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revoked: bool,
+    /// On the account's own key pair: the device that made it, or got it from the backup, says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouch: Option<Vouch>,
+}
+
+/// One device's word that another key pair is the same person's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vouch {
+    /// The device that signed.
+    pub by: String,
+    /// Over the user ID and the other device's ID.
+    pub signature: String,
 }
 
 /// `PUT /users/@me/devices`.
@@ -46,6 +58,8 @@ pub struct RegisterDeviceRequest {
     /// session, and takes the place of the one before it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub account: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouch: Option<Vouch>,
 }
 
 /// `POST /users/devices`.
