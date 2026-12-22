@@ -431,6 +431,8 @@ pub enum ServerEvent {
         user_id: Id,
         devices: Vec<crate::e2ee::DeviceKeys>,
     },
+    /// An instance admin changed what this server allows.
+    InstanceUpdate(InstanceInfo),
     /// A link between two of my devices moved on, or ended (`gone`). Own sessions only.
     KeyLinkUpdate {
         link: crate::e2ee::KeyLink,

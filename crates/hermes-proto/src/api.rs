@@ -1,6 +1,10 @@
 //! REST request and response bodies (PLAN.md section 10) that are not plain models.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Deserializer, Serialize};
+/// A setting of the server: a number, a text, or yes and no.
+pub use serde_json::Value as SettingValue;
 
 use crate::gateway::InstanceLimits;
 use crate::id::Id;
@@ -266,14 +270,35 @@ pub struct AdminLogEntry {
     pub created_at: i64,
 }
 
-/// `GET`/`PATCH /admin/settings`: what an instance admin can change while the server runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// `GET /admin/settings`, and the answer to a `PATCH`: what an instance admin can change while
+/// the server runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminSettings {
     pub registration_mode: RegistrationMode,
-    /// Read only (`[accounts]` in the server's config): whether an account an instance owner
-    /// deletes loses its messages too. Ignored in a `PATCH`.
+    /// Whether an account an instance owner deletes loses its messages too. The same as
+    /// `accounts.delete_messages_on_removal` in `values`, which older servers do not send.
     #[serde(default)]
     pub delete_messages_on_removal: bool,
+    /// The settings, by their key in the config file (`limits.max_pins_per_channel`).
+    #[serde(default)]
+    pub values: BTreeMap<String, serde_json::Value>,
+    /// What the config file says, for those that were changed from it.
+    #[serde(default)]
+    pub file_values: BTreeMap<String, serde_json::Value>,
+    /// The keys only an instance owner may change: they delete things.
+    #[serde(default)]
+    pub owner_only: Vec<String>,
+}
+
+/// `PATCH /admin/settings`: only what is there changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateAdminSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_mode: Option<RegistrationMode>,
+    /// By key; null goes back to the config file's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, serde_json::Value>,
 }
 
 /// `GET /admin/health` (instance admins, #103): numbers about the running server, so choices

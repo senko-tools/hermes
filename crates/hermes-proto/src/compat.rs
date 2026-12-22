@@ -61,6 +61,9 @@ pub mod features {
     /// Feed channels and their webhooks (`/channels/{id}/webhooks`).
     pub const WEBHOOKS: &str = "webhooks";
 
+    /// `AdminSettings::values`: more settings in the app, and `instance_update`.
+    pub const LIVE_SETTINGS: &str = "live_settings";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
@@ -76,6 +79,7 @@ pub mod features {
         POLLS,
         THREADS,
         WEBHOOKS,
+        LIVE_SETTINGS,
     ];
 }
 
