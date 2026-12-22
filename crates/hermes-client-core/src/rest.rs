@@ -841,7 +841,7 @@ impl Rest {
 
     pub async fn set_admin_settings(
         &self,
-        settings: &hermes_proto::api::AdminSettings,
+        settings: &hermes_proto::api::UpdateAdminSettings,
     ) -> Result<hermes_proto::api::AdminSettings> {
         self.call(Method::PATCH, "/admin/settings", Some(settings))
             .await

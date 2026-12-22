@@ -1380,6 +1380,10 @@ impl InstanceStore {
                 self.notification_settings.remove(&target_id);
                 vec![C::NotificationSettings]
             }
+            ServerEvent::InstanceUpdate(instance) => {
+                self.instance = Some(instance);
+                vec![Changed::Spaces]
+            }
             ServerEvent::PrivacyUpdate(privacy) => {
                 self.privacy = privacy;
                 vec![C::Me]
