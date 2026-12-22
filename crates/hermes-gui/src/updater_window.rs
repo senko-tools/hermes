@@ -22,7 +22,7 @@ use crate::theme::{self, px};
 
 /// The window's size, before the UI scale.
 const WIDTH: f32 = 420.;
-const HEIGHT: f32 = 150.;
+const HEIGHT: f32 = 164.;
 
 pub struct UpdaterView {
     shell: WeakEntity<Shell>,
@@ -291,6 +291,7 @@ impl Render for UpdaterView {
             .child(
                 div()
                     .w_full()
+                    .flex_shrink_0()
                     .h(px(6.))
                     .rounded(px(3.))
                     .bg(theme::raised())
@@ -317,10 +318,7 @@ impl Render for UpdaterView {
                 div()
                     .text_size(theme::secondary_size())
                     .text_color(theme::text_tertiary())
-                    .child(
-                        "The small update isn't available right now, so this downloads all of \
-                         Hermes.",
-                    )
+                    .child("Downloading the whole app this time.")
             }))
             .children(buttons.map(|row| div().mt_auto().flex().justify_end().child(row)))
     }
@@ -333,7 +331,9 @@ fn restart_args() -> Vec<std::ffi::OsString> {
         .skip(1)
         .filter(|a| {
             let a = a.to_string_lossy();
-            a != updater::AFTER_FLAG && !a.to_ascii_lowercase().starts_with("hermes:")
+            a != updater::AFTER_FLAG
+                && a != updater::FAILED_FLAG
+                && !a.to_ascii_lowercase().starts_with("hermes:")
         })
         .collect()
 }

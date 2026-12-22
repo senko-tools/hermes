@@ -100,6 +100,9 @@ struct Cli {
     /// Started by the updater: the old version may still be closing.
     #[arg(long, hide = true)]
     after_update: bool,
+    /// Started by the updater: the new version did not start, and this one is back.
+    #[arg(long, hide = true)]
+    update_failed: bool,
 }
 
 impl Cli {
@@ -121,6 +124,7 @@ impl Cli {
                 config_dir: None,
                 link: Some(link.into_owned()),
                 after_update: false,
+                update_failed: false,
             },
             None => Cli::parse_from(args),
         }

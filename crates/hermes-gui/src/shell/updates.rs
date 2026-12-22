@@ -73,7 +73,14 @@ impl Shell {
 
     /// Looks for a new version now and every [`CHECK_EVERY`] (`general.check_for_updates`).
     pub(super) fn watch_for_updates(&mut self, cx: &mut Context<Self>) {
-        self.check_for_update(true, cx);
+        let undone = hermes_client_core::updater::undone();
+        if undone {
+            self.error(
+                "The new version of Hermes didn't start, so this one is back.",
+                cx,
+            );
+        }
+        self.check_for_update(!undone, cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(CHECK_EVERY).await;
