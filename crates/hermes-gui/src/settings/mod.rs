@@ -285,6 +285,8 @@ pub struct SettingsPage {
     pub capturing_key: Option<&'static str>,
     /// Whether this account has two-factor login, once known.
     two_factor: Option<bool>,
+    /// This account's email address, once known.
+    email: Option<Option<String>>,
     admin_users: Remote<Vec<hermes_client_core::proto::api::AdminUser>>,
     admin_log: Remote<Vec<hermes_client_core::proto::api::AdminLogEntry>>,
     admin_settings: Option<hermes_client_core::proto::api::AdminSettings>,

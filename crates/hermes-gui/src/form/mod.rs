@@ -193,6 +193,12 @@ pub enum Purpose {
     TwoFactorConfirm(InstanceId),
     TwoFactorDisable(InstanceId),
     DeleteAccount(InstanceId),
+    /// A new email address for my account; the code mailed to it; taking it off.
+    Email(InstanceId),
+    EmailCode(InstanceId),
+    RemoveEmail(InstanceId),
+    /// An admin tries out whether the server can send mail.
+    TestEmail(InstanceId),
     /// Shows a server as several roles together (#96): the roles of the checkboxes, in order.
     ViewAsRoles {
         inst: InstanceId,

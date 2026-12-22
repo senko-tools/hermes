@@ -156,7 +156,11 @@ impl Shell {
             | Purpose::LoginCode { .. }
             | Purpose::TwoFactorBegin(_)
             | Purpose::TwoFactorConfirm(_)
-            | Purpose::TwoFactorDisable(_)) => self.submit_sign_in_form(form, purpose, cx),
+            | Purpose::TwoFactorDisable(_)
+            | Purpose::Email(_)
+            | Purpose::EmailCode(_)
+            | Purpose::RemoveEmail(_)
+            | Purpose::TestEmail(_)) => self.submit_sign_in_form(form, purpose, cx),
             purpose @ (Purpose::DeleteAccount(_)
             | Purpose::RenameDevice { .. }
             | Purpose::ChangePassword(_)
@@ -732,9 +736,66 @@ impl Shell {
                     Ok("Two-factor login is off".to_owned())
                 });
             }
+            Purpose::Email(inst) => {
+                let address = form.required(0, "an email address", cx)?;
+                let password = form.raw(1, cx);
+                if password.is_empty() {
+                    return Err("Your password is needed.".into());
+                }
+                let (next, shown) = (inst.clone(), address.clone());
+                self.run(
+                    cx,
+                    async move { core.set_email(&inst, &address, &password).await },
+                    move |this, result: Result<_, CoreError>, window, cx| match result {
+                        Ok(()) => {
+                            this.close_later("form", |s| s.form = None, cx);
+                            this.open_form_email_code(next, &shown, window, cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
+            }
+            Purpose::EmailCode(inst) => {
+                let code = form.required(0, "the code", cx)?;
+                self.email_call(cx, "Your email address is confirmed", async move {
+                    Ok(core.rest(&inst)?.confirm_email(code).await?)
+                });
+            }
+            Purpose::RemoveEmail(inst) => {
+                let password = form.raw(0, cx);
+                self.email_call(cx, "Your email address is removed", async move {
+                    core.remove_email(&inst, &password).await
+                });
+            }
+            Purpose::TestEmail(inst) => {
+                let address = form.required(0, "an email address", cx)?;
+                self.form_call(cx, async move {
+                    core.rest(&inst)?.admin_test_email(address).await?;
+                    Ok("The test mail was sent".to_owned())
+                });
+            }
             _ => unreachable!("not a sign-in form"),
         }
         Ok(())
+    }
+
+    /// Changes my address, then shows what it is now.
+    fn email_call(
+        &mut self,
+        cx: &mut Context<Self>,
+        done: &'static str,
+        call: impl Future<Output = Result<(), CoreError>> + Send + 'static,
+    ) {
+        self.run(cx, call, move |this, result, _, cx| {
+            let ok = result.is_ok();
+            this.form_done(
+                result.map(|()| done.to_owned()).map_err(|e| e.to_string()),
+                cx,
+            );
+            if ok {
+                this.load_sessions(cx);
+            }
+        });
     }
 
     /// My account: deleting it, renaming a signed-in device, and changing the password or the

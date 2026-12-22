@@ -304,6 +304,7 @@ impl Shell {
             sessions_load: 0,
             capturing_key: None,
             two_factor: None,
+            email: None,
             admin_users: Remote::Idle,
             admin_log: Remote::Idle,
             admin_settings: None,
@@ -416,6 +417,7 @@ impl Shell {
         };
         page.sessions = Remote::Loading;
         page.two_factor = None;
+        page.email = None;
         page.sessions_load += 1;
         let load = page.sessions_load;
         let twofa_core = self.core.clone();
@@ -423,14 +425,22 @@ impl Shell {
         self.run(
             cx,
             async move {
-                let rest = twofa_core.rest(&twofa_inst).ok()?;
-                rest.two_factor().await.ok().map(|s| s.enabled)
+                let Ok(rest) = twofa_core.rest(&twofa_inst) else {
+                    return (None, None);
+                };
+                let enabled = rest.two_factor().await.ok().map(|s| s.enabled);
+                let email = match twofa_core.email_mode(&twofa_inst) {
+                    hermes_client_core::proto::api::EmailMode::Off => None,
+                    _ => rest.email().await.ok().map(|a| a.email),
+                };
+                (enabled, email)
             },
-            move |this, enabled, _, cx| {
+            move |this, (enabled, email), _, cx| {
                 if let Some(page) = &mut this.settings
                     && page.sessions_load == load
                 {
                     page.two_factor = enabled;
+                    page.email = email;
                 }
                 cx.notify();
             },

@@ -198,6 +198,15 @@ const GROUPS: &[(&str, &[Row])] = &[
         ],
     ),
     (
+        "Email",
+        &[row(
+            "email.mode",
+            "Email addresses",
+            "For forgotten passwords and news of sign-ins. The mail server is set in the config \
+             file; \"needed\" can be chosen once a test mail went out.",
+        )],
+    ),
+    (
         "What gets deleted",
         &[
             row(
@@ -237,6 +246,22 @@ fn row_of(key: &str) -> Option<&'static Row> {
     (GROUPS.iter().flat_map(|(_, rows)| rows.iter())).find(|r| r.key == key)
 }
 
+/// The settings with a few fixed values: each value and its name.
+fn choices(key: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    match key {
+        "privacy.dm_policy" => Some(&[
+            ("shared_space", "People in a shared server"),
+            ("anyone", "Anyone"),
+        ]),
+        "email.mode" => Some(&[
+            ("off", "Off"),
+            ("optional", "If they want"),
+            ("required", "Needed"),
+        ]),
+        _ => None,
+    }
+}
+
 /// What the form's text means, ready for the server; nothing goes back to the config file's.
 pub(crate) fn parse_setting(key: &str, text: &str) -> Result<SettingValue, String> {
     let words = key.starts_with("instance.");
@@ -266,13 +291,33 @@ impl Shell {
         GROUPS
             .iter()
             .filter_map(|(title, rows)| {
-                let rows: Vec<AnyElement> = rows
+                let mut rows: Vec<AnyElement> = rows
                     .iter()
                     .filter_map(|row| self.server_setting(row, settings, inst, cx))
                     .collect();
+                if *title == "Email" && !rows.is_empty() {
+                    rows.push(self.test_email_row(inst, cx));
+                }
                 (!rows.is_empty()).then(|| group(title, rows))
             })
             .collect()
+    }
+
+    fn test_email_row(&self, inst: &InstanceId, cx: &mut Context<Self>) -> AnyElement {
+        let inst = inst.clone();
+        setting_fit(
+            "Test mail",
+            "Shows whether this server can send mail.",
+            crate::ui::button(
+                self,
+                "server-test-email",
+                "Send…",
+                ButtonKind::Secondary,
+                true,
+                move |this, window, cx| this.open_form_test_email(inst.clone(), window, cx),
+                cx,
+            ),
+        )
     }
 
     /// `None` on a server that does not have the setting.
@@ -303,19 +348,18 @@ impl Shell {
                 this.change_server_setting(inst.clone(), row.key, (!on).into(), cx);
             };
             crate::ui::switch(self, id, on, !locked, change, cx).into_any_element()
-        } else if row.key == "privacy.dm_policy" {
-            const WHO: [(&str, &str); 2] = [
-                ("shared_space", "People in a shared server"),
-                ("anyone", "Anyone"),
-            ];
+        } else if let Some(choices) = choices(row.key) {
             crate::ui::segmented(
                 self,
                 id,
-                WHO.iter().map(|(_, name)| Segment::new(*name)).collect(),
-                WHO.iter().position(|(v, _)| value.as_str() == Some(v)),
+                choices
+                    .iter()
+                    .map(|(_, name)| Segment::new(*name))
+                    .collect(),
+                choices.iter().position(|(v, _)| value.as_str() == Some(v)),
                 !locked,
                 move |this, n, _, cx| {
-                    this.change_server_setting(inst.clone(), row.key, WHO[n].0.into(), cx);
+                    this.change_server_setting(inst.clone(), row.key, choices[n].0.into(), cx);
                 },
                 cx,
             )

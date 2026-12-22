@@ -5,6 +5,7 @@
 //! plain async functions ([`connect`]), so tests can call them directly.
 
 mod connect;
+mod email;
 mod render;
 
 pub use connect::{preview, probe, submit};
@@ -14,7 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Subscription, Window};
 use hermes_client_core::address::{AddTarget, HostPort, InviteLink};
 use hermes_client_core::password::{self, Strength};
-use hermes_client_core::proto::api::RegistrationMode;
+use hermes_client_core::proto::api::{EmailMode, RegistrationMode};
 use hermes_client_core::proto::compat::{features, has_feature};
 use hermes_client_core::proto::id::Id;
 use hermes_client_core::proto::models::Invite;
@@ -47,6 +48,11 @@ pub struct AddInstance {
     invite: Entity<InputState>,
     username: Entity<InputState>,
     password: Entity<InputState>,
+    email: Entity<InputState>,
+    /// The code of a mail.
+    code: Entity<InputState>,
+    /// The code of an authenticator, when a new password needs it too.
+    totp: Entity<InputState>,
     _inputs: Vec<Subscription>,
 }
 
@@ -60,6 +66,18 @@ pub enum Step {
     Account(Box<Account>),
     /// A new account: whether its password also opens its messages.
     Messages(Box<Account>),
+    /// A new account: its email address, where the server uses them. `sent`: to where the code
+    /// went.
+    Email {
+        account: Box<Account>,
+        sent: Option<String>,
+    },
+    /// The password is forgotten: a mailed code sets a new one.
+    Reset {
+        account: Box<Account>,
+        sent: bool,
+        needs_totp: bool,
+    },
     /// Signed in: what opens the messages of this account elsewhere, or here.
     Keys(InstanceId),
     /// A few first choices, all of them also in the settings.
@@ -81,6 +99,10 @@ pub struct Account {
     pub easy: bool,
     /// Whether the server offers that choice.
     pub easy_offered: bool,
+    /// Whether the server uses email.
+    pub email_mode: EmailMode,
+    /// The new account's address and the code mailed to it.
+    pub email: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +281,10 @@ impl Shell {
                 .placeholder("Password")
                 .masked(true)
         });
+        let email = cx.new(|cx| InputState::new(window, cx).placeholder("you@example.com"));
+        let code = cx.new(|cx| InputState::new(window, cx).placeholder("Code from the mail"));
+        let totp =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Code from your authenticator"));
         let inputs = vec![
             cx.subscribe_in(&address, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
@@ -272,12 +298,27 @@ impl Shell {
             }),
             cx.subscribe_in(&username, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit_account(cx);
+                    this.setup_enter(cx);
+                }
+            }),
+            cx.subscribe_in(&email, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.setup_enter(cx);
+                }
+            }),
+            cx.subscribe_in(&code, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.setup_enter(cx);
+                }
+            }),
+            cx.subscribe_in(&totp, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.setup_enter(cx);
                 }
             }),
             // How strong the password is shows as it is typed.
             cx.subscribe_in(&password, window, |this, _, event, _, cx| match event {
-                InputEvent::PressEnter { .. } => this.submit_account(cx),
+                InputEvent::PressEnter { .. } => this.setup_enter(cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
             }),
@@ -302,6 +343,9 @@ impl Shell {
             invite,
             username,
             password,
+            email,
+            code,
+            totp,
             _inputs: inputs,
         });
         cx.notify();
@@ -387,6 +431,8 @@ impl Shell {
             password: String::new(),
             easy: true,
             easy_offered: has_feature(&probe.info.features, features::EASY_SIGN_IN),
+            email_mode: probe.info.email,
+            email: None,
         };
         // Invite links start on "Create account" (section 15.4).
         if hint.is_none() && account.can_register() && (account.invite.is_some() || dialog.first) {
@@ -521,7 +567,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        self.send_account(cx);
+        self.after_messages(cx);
     }
 
     /// Signs in, or creates the account.
@@ -529,7 +575,9 @@ impl Shell {
         let Some(dialog) = &mut self.add_instance else {
             return;
         };
-        let (Step::Account(account) | Step::Messages(account)) = &dialog.step else {
+        let (Step::Account(account) | Step::Messages(account) | Step::Email { account, .. }) =
+            &dialog.step
+        else {
             return;
         };
         if dialog.busy {
@@ -590,8 +638,11 @@ impl Shell {
                         if let Some(dialog) = this.add_instance_for(token) {
                             dialog.busy = false;
                             dialog.error = Some(err);
-                            // A name that is taken or an invite that ran out is changed there.
-                            dialog.step = Step::Account(Box::new(retry));
+                            // A name that is taken or an invite that ran out is changed there; a
+                            // wrong code where it was typed.
+                            if !matches!(dialog.step, Step::Email { .. }) {
+                                dialog.step = Step::Account(Box::new(retry));
+                            }
                         }
                     }
                 }
@@ -666,8 +717,9 @@ impl Shell {
         };
         let input = match &dialog.step {
             Step::Address | Step::Keys(_) | Step::Extras(_) => return,
-            Step::Messages(account) => {
+            Step::Messages(account) | Step::Email { account, .. } | Step::Reset { account, .. } => {
                 dialog.step = Step::Account(account.clone());
+                dialog.busy = false;
                 dialog.error = None;
                 cx.notify();
                 return;

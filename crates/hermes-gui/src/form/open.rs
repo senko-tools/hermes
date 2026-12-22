@@ -788,6 +788,70 @@ impl Shell {
         self.finish(fields);
     }
 
+    /// A new address for my account.
+    pub fn open_form_email(
+        &mut self,
+        inst: InstanceId,
+        now: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(Purpose::Email(inst), "Email address", "Send code").text(
+            "Only for a new password when you forgot yours, and to tell you of new sign-ins. The \
+             people who run this server can see it, nobody else. It does not open your messages.",
+        );
+        let fields = Self::fields(form, window, cx)
+            .text("Email address", "you@example.com", now)
+            .password("Your password");
+        self.finish(fields);
+    }
+
+    pub(super) fn open_form_email_code(
+        &mut self,
+        inst: InstanceId,
+        address: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(Purpose::EmailCode(inst), "Check your mail", "Confirm").text(format!(
+            "A code is on its way to {address}. It can take a minute, and it may be in the spam \
+             folder."
+        ));
+        let fields = Self::fields(form, window, cx).text("Code", "ABCD-EFGH-JKLM", "");
+        self.finish(fields);
+    }
+
+    pub fn open_form_remove_email(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(
+            Purpose::RemoveEmail(inst),
+            "Remove your email address",
+            "Remove",
+        )
+        .danger()
+        .text("If you forget your password, only an administrator can then give you a new one.");
+        let fields = Self::fields(form, window, cx).password("Your password");
+        self.finish(fields);
+    }
+
+    pub fn open_form_test_email(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(Purpose::TestEmail(inst), "Send a test mail", "Send").text(
+            "To an address of yours. Look whether it arrives, and that it is not in the spam \
+             folder.",
+        );
+        let fields = Self::fields(form, window, cx).text("Email address", "you@example.com", "");
+        self.finish(fields);
+    }
+
     pub fn open_form_delete_account(
         &mut self,
         inst: InstanceId,

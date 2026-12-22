@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnimationExt as _, AnyElement, Context, Div, SharedString, div};
 use hermes_client_core::password::{self, Strength};
-use hermes_client_core::proto::api::{RegistrationMode, UpdatePrivacyRequest};
+use hermes_client_core::proto::api::{EmailMode, RegistrationMode, UpdatePrivacyRequest};
 use hermes_client_core::{CertStatus, InstanceId, Probe};
 
 use super::{Account, AddInstance, DIALOG, Step, Tab};
@@ -31,6 +31,13 @@ impl Shell {
                 self.setup_account(state, account, cx),
             ),
             Step::Messages(account) => ("messages", self.setup_messages(state, account, cx)),
+            Step::Email { account, sent } => (
+                "email",
+                self.setup_email(state, account, sent.as_deref(), cx),
+            ),
+            Step::Reset {
+                sent, needs_totp, ..
+            } => ("reset", self.setup_reset(state, *sent, *needs_totp, cx)),
             Step::Keys(inst) => ("keys", self.setup_keys(state, inst, cx)),
             Step::Extras(inst) => ("extras", self.setup_extras(state, inst, cx)),
         };
@@ -50,21 +57,25 @@ impl Shell {
         ))
     }
 
-    fn setup_cancel(&self, label: &'static str, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn setup_cancel(&self, label: &'static str, cx: &Context<Self>) -> AnyElement {
         Button::new("add-cancel", label)
             .on_click(|this, _, cx| this.close_setup(cx))
             .render(self, cx)
             .into_any_element()
     }
 
-    fn setup_back(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn setup_back(&self, cx: &Context<Self>) -> AnyElement {
         Button::new("add-back", "Back")
             .on_click(|this, window, cx| this.add_instance_back(window, cx))
             .render(self, cx)
             .into_any_element()
     }
 
-    fn setup_error(&self, state: &AddInstance, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn setup_error(
+        &self,
+        state: &AddInstance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let error = state.error.clone()?;
         Some(error_line(self, "add-instance-error", error, cx).into_any_element())
     }
@@ -308,6 +319,18 @@ impl Shell {
         if tab == Tab::Register {
             let name = state.username.read(cx).value().to_string();
             body.push(strength_line(&state.password.read(cx).value(), &name));
+        } else if account.email_mode != EmailMode::Off {
+            body.push(
+                div()
+                    .flex()
+                    .child(
+                        Button::new("add-forgot", "Forgot your password?")
+                            .disabled(busy)
+                            .on_click(|this, window, cx| this.open_reset(window, cx))
+                            .render(self, cx),
+                    )
+                    .into_any_element(),
+            );
         }
         // Several accounts on one address are fine (#100): say what signing in does.
         let typed = state.username.read(cx).value().trim().to_owned();
@@ -343,7 +366,11 @@ impl Shell {
             match (busy, tab) {
                 (true, _) => "Please wait…",
                 (false, Tab::SignIn) => "Sign in",
-                (false, Tab::Register) if account.easy_offered => "Continue",
+                (false, Tab::Register)
+                    if account.easy_offered || account.email_mode != EmailMode::Off =>
+                {
+                    "Continue"
+                }
                 (false, Tab::Register) => "Create account",
             },
         )
@@ -382,15 +409,15 @@ impl Shell {
         ];
         let go = Button::new(
             "add-create",
-            if state.busy {
-                "Please wait…"
-            } else {
-                "Create account"
+            match state.busy {
+                true => "Please wait…",
+                false if account.email_mode != EmailMode::Off => "Continue",
+                false => "Create account",
             },
         )
         .primary()
         .disabled(state.busy)
-        .on_click(|this, _, cx| this.send_account(cx))
+        .on_click(|this, _, cx| this.after_messages(cx))
         .render(self, cx);
         let mut body = vec![
             heading("Your messages").into_any_element(),
@@ -765,11 +792,11 @@ fn keys_page(
     }
 }
 
-fn spacer() -> AnyElement {
+pub(super) fn spacer() -> AnyElement {
     div().flex_1().into_any_element()
 }
 
-fn buttons(children: Vec<AnyElement>) -> AnyElement {
+pub(super) fn buttons(children: Vec<AnyElement>) -> AnyElement {
     let row: Div = div().flex().flex_wrap().items_center().gap(px(8.));
     row.children(children).into_any_element()
 }
@@ -783,7 +810,7 @@ fn caption(text: String) -> AnyElement {
 }
 
 /// How well a password holds, in words; nothing typed says what is wanted.
-fn strength_line(typed: &str, name: &str) -> AnyElement {
+pub(super) fn strength_line(typed: &str, name: &str) -> AnyElement {
     if typed.is_empty() {
         return caption("A few unrelated words make a good password.".to_owned());
     }

@@ -40,7 +40,9 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let on = page.two_factor == Some(true);
         let form_inst = inst.clone();
-        vec![
+        let mut rows = Vec::new();
+        rows.extend(self.email_row(page, inst, cx));
+        rows.extend([
             setting_fit(
                 "Two-factor login",
                 if on {
@@ -86,7 +88,63 @@ impl Shell {
                     cx,
                 )
             }),
-        ]
+        ]);
+        rows
+    }
+
+    /// The account's email address, on a server that uses them.
+    fn email_row(
+        &self,
+        page: &SettingsPage,
+        inst: &InstanceId,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use hermes_client_core::proto::api::EmailMode;
+        let mode = self.core.email_mode(inst);
+        if mode == EmailMode::Off {
+            return None;
+        }
+        let now = page.email.as_ref()?.clone();
+        let hint = match &now {
+            Some(address) => {
+                format!("{address}. For a forgotten password, and to tell you of new sign-ins.")
+            }
+            None => "Lets you set a new password if you forget yours.".to_owned(),
+        };
+        let (change, remove) = (inst.clone(), inst.clone());
+        let has_one = now.is_some();
+        Some(setting_fit(
+            "Email address",
+            &hint,
+            div()
+                .flex()
+                .gap(px(8.))
+                .when(has_one && mode == EmailMode::Optional, |row| {
+                    row.child(crate::ui::button(
+                        self,
+                        "account-email-remove",
+                        "Remove…",
+                        ButtonKind::Danger,
+                        true,
+                        move |this, window, cx| {
+                            this.open_form_remove_email(remove.clone(), window, cx);
+                        },
+                        cx,
+                    ))
+                })
+                .child(crate::ui::button(
+                    self,
+                    "account-email",
+                    if has_one { "Change…" } else { "Add…" },
+                    ButtonKind::Secondary,
+                    true,
+                    move |this, window, cx| {
+                        let now = now.clone().unwrap_or_default();
+                        this.open_form_email(change.clone(), &now, window, cx);
+                    },
+                    cx,
+                )),
+        ))
     }
 
     /// Taking your data with you, or deleting the account.

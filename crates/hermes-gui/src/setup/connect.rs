@@ -61,6 +61,10 @@ pub async fn submit(core: Core, account: Account) -> Result<InstanceId, String> 
                 &account.password,
                 account.invite.as_deref(),
                 account.easy,
+                account
+                    .email
+                    .as_ref()
+                    .map(|(a, c)| (a.as_str(), c.as_str())),
             )
             .await
         }

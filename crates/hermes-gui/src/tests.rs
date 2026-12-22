@@ -59,6 +59,8 @@ fn account(probed: &Probed, tab: Tab, username: &str) -> Account {
         password: "correct horse battery".to_owned(),
         easy: true,
         easy_offered: true,
+        email_mode: Default::default(),
+        email: None,
     }
 }
 
