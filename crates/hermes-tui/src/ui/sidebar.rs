@@ -83,7 +83,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             } => {
                 let indent = " ".repeat(*depth as usize + 1);
                 let (icon, label) = match kind {
-                    ChannelKind::Text => ("# ", name.clone()),
+                    ChannelKind::Text | ChannelKind::Feed => ("# ", name.clone()),
                     ChannelKind::Voice => ("◂) ", name.clone()),
                     ChannelKind::Category => ("", name.to_uppercase()),
                     ChannelKind::Dm | ChannelKind::GroupDm => ("", name.clone()),

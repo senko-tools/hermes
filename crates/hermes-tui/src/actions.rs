@@ -867,7 +867,7 @@ impl App {
         format!(
             "{} {} {place}: {}",
             hermes_client_core::time::format(m.created_at() as i64, "%m-%d %H:%M", self.utc_offset),
-            s.display_name(space, m.author.id),
+            s.author_name(space, m),
             view::plain_text(s, space, &m.content, 200)
         )
     }

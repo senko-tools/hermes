@@ -235,7 +235,7 @@ impl Layout<'_> {
 
     fn message(&self, m: &Message, grouped: bool, highlight: Option<Style>) -> Vec<Line<'static>> {
         let time = time::format(m.created_at() as i64, &self.time_format, self.offset);
-        let name = self.ctx.store.display_name(self.ctx.space, m.author.id);
+        let name = self.ctx.store.author_name(self.ctx.space, m);
         let mut body: Vec<Pieces> = Vec::new();
         if let Some(reply) = &m.reply_to {
             let who = self.ctx.store.display_name(self.ctx.space, reply.author_id);
@@ -447,7 +447,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     });
     let name_width = messages
         .iter()
-        .map(|m| width(&s.display_name(space, m.author.id)))
+        .map(|m| width(&s.author_name(space, m)))
         .chain(s.me_id().map(|me| width(&s.display_name(space, me))))
         .max()
         .unwrap_or(4)
