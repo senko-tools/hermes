@@ -1110,7 +1110,7 @@ impl App {
                     w.messages
                         .iter()
                         .rev()
-                        .find(|m| m.author.id == me && !m.deleted)
+                        .find(|m| m.author.id == me && !m.deleted && m.poll.is_none())
                         .map(|m| (m.id, m.author.id, m.content.clone()))
                 });
                 self.start_edit(last);
@@ -1204,6 +1204,7 @@ impl App {
                 content,
                 reply_to: self.reply_to.take(),
                 attachments: Vec::new(),
+                poll: None,
             };
             if let Err(e) = self.core.send_message(&inst, channel, draft) {
                 self.error(e.to_string());
@@ -1479,6 +1480,7 @@ impl App {
                         content: String::new(),
                         reply_to,
                         attachments: vec![attachment],
+                        poll: None,
                     };
                     if let Err(e) = core.send_message(&inst, channel, draft) {
                         let _ = tasks.send(TaskMsg::Error(e.to_string()));

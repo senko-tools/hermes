@@ -263,6 +263,9 @@ impl Layout<'_> {
             for (i, a) in m.attachments.iter().enumerate() {
                 body.push(attachment_line(i, a));
             }
+            for (option, votes) in m.poll.iter().flat_map(|p| p.options.iter().zip(&p.votes)) {
+                body.push(vec![(format!("  {votes:>3}  {option}"), dim())]);
+            }
             let mut tail: Pieces = Vec::new();
             if m.edited_at.is_some() {
                 tail.push((" (edited)".into(), dim()));
