@@ -9,7 +9,6 @@
 
 mod accounts;
 mod actions;
-mod add_instance;
 mod assets;
 mod channel;
 mod collapsed;
@@ -48,6 +47,7 @@ mod rows;
 mod screen;
 mod selection;
 mod settings;
+mod setup;
 mod share_picker;
 mod shell;
 mod sidebar;
@@ -232,8 +232,7 @@ fn main() -> ExitCode {
     let loaded_start_minimized = loaded.config.general.start_minimized;
     let (core, events) = Core::new(loaded.config, options);
     let link = cli.link;
-    let link_ready =
-        core.start_desktop_accounts(link.as_deref().and_then(add_instance::launch_instance));
+    let link_ready = core.start_desktop_accounts(link.as_deref().and_then(setup::launch_instance));
     let start_minimized = loaded_start_minimized;
     let smoke_test = std::env::var(SMOKE_TEST_ENV)
         .ok()

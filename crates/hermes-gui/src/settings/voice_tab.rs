@@ -269,7 +269,7 @@ impl Shell {
 
     /// The input level bar. It moves smoothly and is green while the microphone would go
     /// through, as the input mode decides: above the line, or while push-to-talk is held.
-    fn level_meter(&self, level: f32) -> AnyElement {
+    pub(crate) fn level_meter(&self, level: f32) -> AnyElement {
         let fill = (level - METER_MIN) / -METER_MIN;
         div()
             .w_full()

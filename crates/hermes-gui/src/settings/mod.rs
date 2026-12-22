@@ -208,6 +208,7 @@ pub use page::REVOKE_DIALOG;
 /// The `close_later` id of a settings page (user or server) going back to the chat.
 pub const LEAVING: &str = "settings-leaving";
 mod privacy_tab;
+pub(crate) use privacy_tab::DM_FROM;
 mod render;
 mod search;
 mod security_tab;

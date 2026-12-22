@@ -11,9 +11,9 @@ use hermes_client_core::proto::id::Id;
 use hermes_client_core::{CertStatus, Core, CoreEvents, CoreOptions, Draft};
 use hermes_server::config::RegistrationMode;
 
-use crate::add_instance::{self, Account, Probed, Tab};
 use crate::menu_entries::Target;
 use crate::rows::{self, Row};
+use crate::setup::{self, Account, Probed, Tab};
 
 /// A server from `hermes_server::testing`.
 struct Server {
@@ -57,6 +57,8 @@ fn account(probed: &Probed, tab: Tab, username: &str) -> Account {
         tab,
         username: username.to_owned(),
         password: "correct horse battery".to_owned(),
+        easy: true,
+        easy_offered: true,
     }
 }
 
@@ -77,12 +79,12 @@ async fn invite_link_creates_the_account_then_others_sign_in_and_join() {
     let (owner, _events) = client();
 
     // The link carries the fingerprint, so there is nothing to ask.
-    let probed = add_instance::probe(owner.clone(), server.link.clone())
+    let probed = setup::probe(owner.clone(), server.link.clone())
         .await
         .unwrap();
     assert_eq!(probed.probe.cert, CertStatus::Pinned);
     assert_eq!(probed.probe.info.name, "Friends");
-    let inst = add_instance::submit(owner.clone(), account(&probed, Tab::Register, "alice"))
+    let inst = setup::submit(owner.clone(), account(&probed, Tab::Register, "alice"))
         .await
         .unwrap();
     eventually(&owner, "the owner is signed in", |s| {
@@ -101,14 +103,14 @@ async fn invite_link_creates_the_account_then_others_sign_in_and_join() {
     // Someone else, on a server they do not know yet: the link's fingerprint is enough, and it
     // shows what they are invited to.
     let (guest, _guest_events) = client();
-    let probed = add_instance::probe(guest.clone(), link).await.unwrap();
+    let probed = setup::probe(guest.clone(), link).await.unwrap();
     assert_eq!(
         probed.probe.info.registration_mode,
         Registration::InviteOnly
     );
     let preview = probed.preview.clone().expect("an invite preview");
     assert_eq!(preview.space.expect("its space").name, "Hangout");
-    let guest_inst = add_instance::submit(guest.clone(), account(&probed, Tab::Register, "bob"))
+    let guest_inst = setup::submit(guest.clone(), account(&probed, Tab::Register, "bob"))
         .await
         .unwrap();
     eventually(&guest, "the guest sees the space", |s| {
@@ -119,7 +121,7 @@ async fn invite_link_creates_the_account_then_others_sign_in_and_join() {
 
     // A wrong password is an error for the dialog, not a panic.
     let (third, _third_events) = client();
-    let probed = add_instance::probe(third.clone(), server.host.display())
+    let probed = setup::probe(third.clone(), server.host.display())
         .await
         .unwrap();
     assert_eq!(probed.probe.cert, CertStatus::Unknown, "trust on first use");
@@ -128,7 +130,7 @@ async fn invite_link_creates_the_account_then_others_sign_in_and_join() {
         .unwrap();
     let mut wrong = account(&probed, Tab::SignIn, "bob");
     wrong.password = "not it".into();
-    assert!(add_instance::submit(third.clone(), wrong).await.is_err());
+    assert!(setup::submit(third.clone(), wrong).await.is_err());
 }
 
 #[tokio::test]
@@ -137,7 +139,7 @@ async fn changed_certificate_shows_the_warning() {
     let (core, _events) = client();
     let pinned = Fingerprint::parse(&format!("sha256:{}", "00".repeat(32))).unwrap();
     core.trust_fingerprint(&server.host, pinned).unwrap();
-    let probed = add_instance::probe(core.clone(), server.host.display())
+    let probed = setup::probe(core.clone(), server.host.display())
         .await
         .unwrap();
     assert_eq!(probed.probe.cert, CertStatus::Changed { pinned });
@@ -147,25 +149,21 @@ async fn changed_certificate_shows_the_warning() {
 async fn bad_address_is_an_error_in_the_dialog() {
     let (core, _events) = client();
     assert!(
-        add_instance::probe(core.clone(), "not an address at all".into())
+        setup::probe(core.clone(), "not an address at all".into())
             .await
             .is_err()
     );
-    assert!(
-        add_instance::probe(core, "127.0.0.1:1".into())
-            .await
-            .is_err()
-    );
+    assert!(setup::probe(core, "127.0.0.1:1".into()).await.is_err());
 }
 
 #[tokio::test]
 async fn rows_follow_history_sends_and_deletes() {
     let server = start("rows").await;
     let (core, _events) = client();
-    let probed = add_instance::probe(core.clone(), server.link.clone())
+    let probed = setup::probe(core.clone(), server.link.clone())
         .await
         .unwrap();
-    let inst = add_instance::submit(core.clone(), account(&probed, Tab::Register, "alice"))
+    let inst = setup::submit(core.clone(), account(&probed, Tab::Register, "alice"))
         .await
         .unwrap();
     eventually(&core, "signed in", |s| {
@@ -279,10 +277,10 @@ fn the_wheel_and_menus_over_a_chat_do_not_crash(cx: &mut gpui_kit::TestAppContex
     let (core, events) = Core::new(config, CoreOptions::in_memory("hermes-gui"));
     let (server, inst, space, channel) = runtime.block_on(async {
         let server = start("wheel").await;
-        let probed = add_instance::probe(core.clone(), server.link.clone())
+        let probed = setup::probe(core.clone(), server.link.clone())
             .await
             .unwrap();
-        let inst = add_instance::submit(core.clone(), account(&probed, Tab::Register, "alice"))
+        let inst = setup::submit(core.clone(), account(&probed, Tab::Register, "alice"))
             .await
             .unwrap();
         eventually(&core, "signed in", |s| {
@@ -1129,10 +1127,10 @@ fn timing_idle_window_draws_nothing(cx: &mut gpui_kit::TestAppContext) {
     let (core, events) = Core::new(config, CoreOptions::in_memory("hermes-gui"));
     let (server, inst, channel) = runtime.block_on(async {
         let server = start("idle").await;
-        let probed = add_instance::probe(core.clone(), server.link.clone())
+        let probed = setup::probe(core.clone(), server.link.clone())
             .await
             .unwrap();
-        let inst = add_instance::submit(core.clone(), account(&probed, Tab::Register, "alice"))
+        let inst = setup::submit(core.clone(), account(&probed, Tab::Register, "alice"))
             .await
             .unwrap();
         eventually(&core, "signed in", |s| {
@@ -1250,4 +1248,43 @@ fn timing_idle_window_draws_nothing(cx: &mut gpui_kit::TestAppContext) {
             }
         );
     }
+}
+
+#[tokio::test]
+async fn setup_makes_an_account_whose_password_opens_nothing_when_told_so() {
+    let server = start("setup-choice").await;
+    let (core, _events) = client();
+    let probed = setup::probe(core.clone(), server.link.clone())
+        .await
+        .unwrap();
+    let mut chosen = account(&probed, Tab::Register, "alice");
+    chosen.easy = false;
+    let inst = setup::submit(core.clone(), chosen).await.unwrap();
+    eventually(&core, "signed in", |s| {
+        s.instance(&inst).is_some_and(|s| s.me.is_some())
+    })
+    .await;
+    for _ in 0..200 {
+        if core.key_status(&inst).backup.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let status = core.key_status(&inst);
+    assert_eq!(status.backup, Some(false), "{status:?}");
+    assert!(!status.easy);
+}
+
+#[tokio::test]
+async fn setup_refuses_a_weak_password_before_anything_is_sent() {
+    let server = start("setup-weak").await;
+    let (core, _events) = client();
+    let probed = setup::probe(core, server.link.clone()).await.unwrap();
+    let mut new = account(&probed, Tab::Register, "alice");
+    assert_eq!(new.validate(), Ok(()));
+    new.password = "password1".into();
+    assert!(new.validate().is_err());
+    // An account that exists already signs in with whatever it has.
+    new.tab = Tab::SignIn;
+    assert_eq!(new.validate(), Ok(()));
 }

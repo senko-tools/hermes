@@ -13,6 +13,10 @@ How to write it:
 
 ## Unreleased
 
+### New
+- Setup: on the first start Hermes walks you through picking a server, making an account, choosing how you open your messages on a new device, and a few first choices. Run it again from Settings, Account
+- Servers can be picked by name when you add an account. Add your own with `[[servers]]` in `config.toml`
+
 ### Changed
 - The voice overlay is now just the list of people in a corner of a screen you pick (Settings, Voice), with no background: its opacity slider (0 to 100 %) fades the avatars and names, and 0 % turns it off
   - Names can be hidden to show avatars only, and a dark shadow (on by default) keeps names and icons readable over bright games

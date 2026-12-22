@@ -104,7 +104,7 @@ impl Shell {
             Overlay::TimeCodes => self.time_codes_open && !gone(crate::time_codes::POPUP),
             Overlay::Form => self.form.is_some() && !gone("form"),
             Overlay::NewDm => self.new_dm.is_some() && !gone("new-dm"),
-            Overlay::AddInstance => self.add_instance.is_some() && !gone("add-instance"),
+            Overlay::AddInstance => self.add_instance.is_some() && !gone(crate::setup::DIALOG),
         }
     }
 
@@ -157,9 +157,7 @@ impl Shell {
             }
             Overlay::Form => self.close_later("form", |s| s.form = None, cx),
             Overlay::NewDm => self.close_later("new-dm", |s| s.new_dm = None, cx),
-            Overlay::AddInstance => {
-                self.close_later("add-instance", |s| s.add_instance = None, cx);
-            }
+            Overlay::AddInstance => self.close_setup(cx),
         }
         cx.notify();
     }

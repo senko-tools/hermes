@@ -94,16 +94,32 @@ impl Shell {
         );
         group_with(
             "Accounts on this computer",
-            crate::ui::button(
-                self,
-                "accounts-add",
-                "Add an account",
-                ButtonKind::Secondary,
-                true,
-                |this, window, cx| this.open_add_instance(String::new(), window, cx),
-                cx,
-            )
-            .into_any_element(),
+            div()
+                .flex()
+                .gap(px(6.))
+                .children(self.account_instance().map(|inst| {
+                    crate::ui::button(
+                        self,
+                        "accounts-setup",
+                        "Run Setup again",
+                        ButtonKind::Secondary,
+                        true,
+                        move |this, window, cx| {
+                            this.open_setup_keys(inst.clone(), true, window, cx);
+                        },
+                        cx,
+                    )
+                }))
+                .child(crate::ui::button(
+                    self,
+                    "accounts-add",
+                    "Add an account",
+                    ButtonKind::Secondary,
+                    true,
+                    |this, window, cx| this.open_add_instance(String::new(), window, cx),
+                    cx,
+                ))
+                .into_any_element(),
             rows,
         )
     }

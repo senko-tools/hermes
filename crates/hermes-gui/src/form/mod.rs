@@ -199,6 +199,8 @@ pub struct SignIn {
     pub password: String,
     /// Joined once signed in.
     pub invite: Option<String>,
+    /// The first account on this computer: Setup goes on to its first choices.
+    pub first: bool,
 }
 
 pub enum Field {

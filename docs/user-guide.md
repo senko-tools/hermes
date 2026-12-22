@@ -15,8 +15,22 @@ easy to find. For hosting a server, see [self-hosting.md](self-hosting.md) and t
 
 ## Getting in
 
-- Open an invite link (`hermes://…` or the `https://…/invite/…` link a friend sends), or paste a
-  server address into **Add an account**.
+- The first start opens **Setup**: pick a server, make an account or sign in, choose what opens
+  your messages on a new device, then a few first choices (theme, notifications, who can message
+  you, a microphone test). *Settings → Account → Run Setup again* shows the last two pages again.
+- Later, open an invite link (`hermes://…` or the `https://…/invite/…` link a friend sends), or use
+  **Add an account**: pick a server by name, or choose *Another server, or an invite link*.
+- Your own servers can be in that list too. Add them to `config.toml` (a domain, an IPv4 or an IPv6
+  address, with a port if it isn't 7700):
+
+  ```toml
+  [[servers]]
+  name = "Home"
+  address = "192.168.1.5:7700"
+  ```
+
+  A portable copy leaves this list out, because its settings lie beside the program, where someone
+  else could have put them.
 - You can be signed in to several servers (instances) at once. Each one has its own spaces, DMs
   and friends.
 - **Portable copy:** the portable zip keeps settings, logs and keys in its own folder. See

@@ -220,10 +220,10 @@ impl Shell {
                 div()
                     .text_size(theme::body_size())
                     .text_color(theme::text_secondary())
-                    .child("Sign in with a Hermes address, or paste an invite link."),
+                    .child("Pick a server, make an account or sign in: it takes a minute."),
             )
             .child(
-                crate::ui::Button::new("welcome-add", "Add an account")
+                crate::ui::Button::new("welcome-add", "Set up Hermes")
                     .on_click(|this, window, cx| {
                         this.open_add_instance(String::new(), window, cx);
                     })

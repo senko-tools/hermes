@@ -490,6 +490,7 @@ impl Shell {
                     username,
                     password,
                     invite,
+                    first,
                 } = sign_in.clone();
                 self.run(
                     cx,
@@ -503,13 +504,14 @@ impl Shell {
                         Ok::<_, CoreError>(inst)
                     },
                     move |this, result, window, cx| match result {
-                        Ok(inst) => this.form_done(
-                            Ok(format!(
-                                "Account restored. Signed in to {}",
-                                this.core.server_address(&inst)
-                            )),
-                            cx,
-                        ),
+                        Ok(inst) => {
+                            let address = this.core.server_address(&inst);
+                            this.form_done(
+                                Ok(format!("Account restored. Signed in to {address}")),
+                                cx,
+                            );
+                            this.open_setup_keys(inst, first, window, cx);
+                        }
                         Err(CoreError::Rest(hermes_client_core::rest::Error::Api(api)))
                             if api.code
                                 == hermes_client_core::proto::ErrorCode::TwoFactorRequired =>
@@ -528,16 +530,28 @@ impl Shell {
                     username,
                     password,
                     invite,
+                    first,
                 } = sign_in;
-                self.form_call(cx, async move {
-                    let inst = core
-                        .sign_in(&host, &username, &password, Some(&code), restore)
-                        .await?;
-                    if let Some(invite) = invite {
-                        let _ = core.join_invite(&inst, &invite).await;
-                    }
-                    Ok(format!("Signed in to {}", core.server_address(&inst)))
-                });
+                self.run(
+                    cx,
+                    async move {
+                        let inst = core
+                            .sign_in(&host, &username, &password, Some(&code), restore)
+                            .await?;
+                        if let Some(invite) = invite {
+                            let _ = core.join_invite(&inst, &invite).await;
+                        }
+                        Ok::<_, CoreError>(inst)
+                    },
+                    move |this, result, window, cx| match result {
+                        Ok(inst) => {
+                            let address = this.core.server_address(&inst);
+                            this.form_done(Ok(format!("Signed in to {address}")), cx);
+                            this.open_setup_keys(inst, first, window, cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
             }
             Purpose::TwoFactorBegin(inst) => {
                 let password = form.raw(0, cx);

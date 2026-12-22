@@ -386,3 +386,14 @@ never run a command that can wait on stdin (a stray `python -` hung a session fo
 clicks itself from plain `WM_LBUTTONDOWN`s and ignores `WM_LBUTTONDBLCLK`, so post plain downs for a double
 click. Never screenshot a share
 of the real screen: judge it from the logs and from pixel statistics of the tile.
+
+## Setup and its server list
+
+`src/setup/` is Setup and "Add an account": `mod.rs` holds the pages' state and flow, `connect.rs`
+the steps that talk to a server, `render.rs` the drawing. Nothing is contacted before *Continue*.
+
+The servers offered by name are built in: set `HERMES_SERVERS` when building, for example
+`HERMES_SERVERS="Home=hermes.example.com;Work=10.0.0.2:7800"`. Without it the build offers
+hermes.senko.tools, and with an empty value none. `[[servers]]` in the user's config adds more. The
+list is never read from a file beside the program, so a file planted there can't send people to a
+false server; that is why a portable copy ignores `[[servers]]`.

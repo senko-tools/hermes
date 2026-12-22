@@ -3,7 +3,7 @@
 use super::*;
 use crate::ui::ButtonKind;
 
-const DM_FROM: [(DmFrom, &str, &str); 3] = [
+pub(crate) const DM_FROM: [(DmFrom, &str, &str); 3] = [
     (
         DmFrom::Everyone,
         "Everyone",

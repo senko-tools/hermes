@@ -24,7 +24,6 @@ use tokio::runtime::Handle;
 
 use crate::notice::{Notice, Severity};
 
-use crate::add_instance::AddInstance;
 use crate::assets::{self, icon};
 use crate::channel::{ChatView, Viewer};
 use crate::collapsed::Collapsed;
@@ -287,7 +286,7 @@ pub struct Shell {
     pub recovery: Option<crate::recovery::RecoveryDialog>,
     /// Other devices' requests for my keys I set aside.
     pub links_set_aside: HashSet<Id>,
-    pub add_instance: Option<AddInstance>,
+    pub add_instance: Option<crate::setup::AddInstance>,
     pub form: Option<Form>,
     /// The settings page, over the whole window.
     pub settings: Option<SettingsPage>,

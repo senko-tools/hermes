@@ -17,7 +17,8 @@ impl Shell {
                     let showing = this
                         .settings
                         .as_ref()
-                        .is_some_and(|page| page.tab == Tab::Voice);
+                        .is_some_and(|page| page.tab == Tab::Voice)
+                        || this.add_instance.as_ref().is_some_and(|d| d.mic_test);
                     let now = std::time::Instant::now();
                     let seconds = now.duration_since(this.meter_drawn).as_secs_f32();
                     this.meter_drawn = now;
@@ -777,7 +778,7 @@ impl Shell {
         Ok(copy)
     }
 
-    pub(super) fn set_theme(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(crate) fn set_theme(&mut self, name: String, cx: &mut Context<Self>) {
         self.set_config(|c| c.general.theme = name, cx);
         self.reload_theme(cx);
     }
@@ -939,13 +940,22 @@ impl Shell {
 
     pub(super) fn set_privacy(&mut self, req: UpdatePrivacyRequest, cx: &mut Context<Self>) {
         if let Some(inst) = self.account_instance() {
-            self.call_status(
-                &inst,
-                "Privacy saved",
-                move |r| async move { r.update_privacy(&req).await },
-                cx,
-            );
+            self.set_privacy_of(&inst, req, cx);
         }
+    }
+
+    pub(crate) fn set_privacy_of(
+        &mut self,
+        inst: &InstanceId,
+        req: UpdatePrivacyRequest,
+        cx: &mut Context<Self>,
+    ) {
+        self.call_status(
+            inst,
+            "Privacy saved",
+            move |r| async move { r.update_privacy(&req).await },
+            cx,
+        );
     }
 
     // ---- drawing ------------------------------------------------------------------------------

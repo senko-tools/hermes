@@ -257,6 +257,9 @@ impl Shell {
             this.run(cx, link_ready, move |this, _, window, cx| {
                 this.open_link(link, window, cx)
             });
+        } else if this.config.instances.is_empty() {
+            // The first start: Setup, which can be put off.
+            this.open_add_instance(String::new(), window, cx);
         }
         this
     }
