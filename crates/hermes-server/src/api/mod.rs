@@ -26,6 +26,7 @@ mod roles;
 mod search;
 mod spaces;
 mod threads;
+pub mod updates;
 mod users;
 mod validate;
 mod voice;
@@ -333,10 +334,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/healthz", get(healthz))
         .route("/", get(pages::landing))
         .route("/invite/{code}", get(pages::invite));
-    let public = ratelimit::limit_public(public, trusted);
+    let public = ratelimit::limit_public(public, trusted, ratelimit::PUBLIC_PER_SECOND);
+    let updates =
+        ratelimit::limit_public(updates::router(), trusted, ratelimit::UPDATES_PER_SECOND)
+            .layer(axum::middleware::map_request(limit_body_idle));
     Router::new()
         .nest("/api/v1", api)
         .merge(public)
+        .nest(hermes_proto::updates::PATH, updates)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             log_request,

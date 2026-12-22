@@ -4503,6 +4503,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "clap",
+ "ed25519-dalek",
  "emojis",
  "figment",
  "futures-util",

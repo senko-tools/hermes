@@ -44,6 +44,19 @@ pub struct Config {
     pub accounts: AccountsConfig,
     pub voice: VoiceConfig,
     pub log: LogConfig,
+    pub updates: UpdatesConfig,
+}
+
+/// App updates hosted here (`api::updates`). They are signed: a host can hold one back, but not
+/// change it, and nothing that is not signed is ever stored.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdatesConfig {
+    pub enabled: bool,
+    /// Take new releases (`make-update publish`).
+    pub accept_uploads: bool,
+    /// Base64 Ed25519 keys releases may be signed with; none = the ones built into the server.
+    pub public_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -750,6 +763,16 @@ impl Config {
         }
         if self.voice.default_bitrate > self.voice.max_bitrate {
             errors.push("voice.default_bitrate must not be greater than voice.max_bitrate".into());
+        }
+
+        if self.updates.enabled {
+            match crate::api::updates::keys(self) {
+                Err(bad) => errors.push(format!("updates.public_keys: {bad:?} is not a key")),
+                Ok(keys) if keys.is_empty() && self.updates.accept_uploads => errors.push(
+                    "updates.public_keys must be set when updates.accept_uploads = true".into(),
+                ),
+                Ok(_) => {}
+            }
         }
 
         if let Err(err) = tracing_subscriber::EnvFilter::try_new(&self.log.level) {

@@ -388,19 +388,22 @@ impl crate::state::AppState {
 /// Requests per second one address may make to the web pages and `/healthz`, which need no
 /// session.
 pub const PUBLIC_PER_SECOND: u32 = 10;
+/// The same for the update store: a release is many small files.
+pub const UPDATES_PER_SECOND: u32 = 50;
 
-/// Applies [`PUBLIC_PER_SECOND`] per IP to every route of `router`. Must run inside a tokio
+/// Applies `per_second` per IP to every route of `router`. Must run inside a tokio
 /// runtime.
 pub fn limit_public<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     trusted_proxies: &[ProxyRange],
+    per_second: u32,
 ) -> Router<S> {
     let extractor = ClientIp {
         trusted_proxies: trusted_proxies.into(),
     };
     router.layer(governor_layer!(
         extractor,
-        PUBLIC_PER_SECOND,
+        per_second,
         Duration::from_secs(1)
     ))
 }

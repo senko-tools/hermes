@@ -88,3 +88,8 @@ format = "pretty"                   # "pretty" | "json"
 # gateway (sessions), voice (joins and leaves), auth (sign-ins). Type "help" in the console to
 # switch them while the server runs.
 topics = ["gateway", "voice", "auth"]
+
+[updates]
+enabled = false                     # serve the desktop app's updates at /updates (each app checks their signature)
+accept_uploads = false              # take new releases, if signed with one of the keys
+public_keys = []                    # base64; none = the keys this server was built with

@@ -31,6 +31,7 @@ mod reactions;
 mod roles;
 mod spaces;
 mod threads;
+mod updates;
 mod users;
 mod voice;
 mod voice_lifecycle;

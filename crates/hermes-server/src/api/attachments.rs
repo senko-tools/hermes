@@ -193,7 +193,11 @@ pub async fn own_picture(
 }
 
 /// Streams `body` into `path`. `None` when it is larger than `max` bytes.
-async fn receive(path: &FsPath, mut body: Body, max: u64) -> ApiResult<Option<([u8; 32], u64)>> {
+pub(super) async fn receive(
+    path: &FsPath,
+    mut body: Body,
+    max: u64,
+) -> ApiResult<Option<([u8; 32], u64)>> {
     let mut file = tokio::fs::File::create(path)
         .await
         .map_err(|err| Error::internal(format!("create {}: {err}", path.display())))?;
