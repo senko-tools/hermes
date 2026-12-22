@@ -848,6 +848,16 @@ fn old_name(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The name `me` has when installed. The old program is `*.old` after an update: always for the
+/// watcher, and on Linux at once, because a running program's path follows its renaming there.
+fn installed_name(me: &Path) -> PathBuf {
+    if me.extension().is_some_and(|e| e == "old") {
+        me.with_extension("")
+    } else {
+        me.to_path_buf()
+    }
+}
+
 /// Every `*.old` the last update left in `dir`.
 fn old_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -922,29 +932,34 @@ pub fn roll_back() {
 pub const WATCH_FLAG: &str = "--update-watch";
 /// Given to the new version by the watcher: the old one may still be closing.
 pub const AFTER_FLAG: &str = "--after-update";
+/// Given to the old version when it is back because the new one did not start.
+pub const FAILED_FLAG: &str = "--update-failed";
+
+/// Whether this start follows an update that was undone. Updating by itself waits for the next
+/// start then: a release that can't start would be tried again and again.
+pub fn undone() -> bool {
+    std::env::args_os().any(|a| a == FAILED_FLAG)
+}
 
 /// How long a new version gets to come up.
 const START_WITHIN: Duration = Duration::from_secs(60);
 
 pub fn watch(args: &[std::ffi::OsString]) {
-    let Some(dir) = install_dir() else { return };
     let Ok(me) = std::env::current_exe() else {
         return;
     };
     // `hermes.exe.old` starts `hermes.exe`.
-    let new_exe = me.with_extension("");
-    let new_exe = if new_exe.extension().is_some() {
-        new_exe
-    } else {
-        dir.join(me.file_stem().unwrap_or_default())
-    };
+    let new_exe = installed_name(&me);
     let Ok(mut child) = std::process::Command::new(&new_exe)
         .arg(AFTER_FLAG)
         .args(args)
         .spawn()
     else {
         roll_back();
-        let _ = std::process::Command::new(&new_exe).args(args).spawn();
+        let _ = std::process::Command::new(&new_exe)
+            .arg(FAILED_FLAG)
+            .args(args)
+            .spawn();
         return;
     };
     let started = std::time::Instant::now();
@@ -958,7 +973,10 @@ pub fn watch(args: &[std::ffi::OsString]) {
             let _ = child.kill();
             let _ = child.wait();
             roll_back();
-            let _ = std::process::Command::new(&new_exe).args(args).spawn();
+            let _ = std::process::Command::new(&new_exe)
+                .arg(FAILED_FLAG)
+                .args(args)
+                .spawn();
             return;
         }
     }
@@ -967,7 +985,7 @@ pub fn watch(args: &[std::ffi::OsString]) {
 /// After [`install`]: starts the watcher, which starts the new version. The caller quits next.
 pub fn restart(args: &[std::ffi::OsString]) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let watcher = old_name(&me);
+    let watcher = old_name(&installed_name(&me));
     // The program itself did not change: a copy of it watches (and is cleared up the same way).
     if !watcher.exists() {
         std::fs::copy(&me, &watcher).map_err(|e| format!("could not restart: {e}"))?;
@@ -1112,6 +1130,18 @@ mod tests {
             assert_eq!(apply_patch(&old, &patch).unwrap(), new);
         }
         assert!(apply_patch(&old, b"BSDIFF40 and then nonsense, long enough").is_err());
+    }
+
+    #[test]
+    fn the_new_version_is_started_whatever_the_old_one_is_called_by_now() {
+        for (running, installed) in [
+            ("app/hermes", "app/hermes"),
+            ("app/hermes.old", "app/hermes"),
+            ("app/hermes.exe", "app/hermes.exe"),
+            ("app/hermes.exe.old", "app/hermes.exe"),
+        ] {
+            assert_eq!(installed_name(Path::new(running)), Path::new(installed));
+        }
     }
 
     #[test]
