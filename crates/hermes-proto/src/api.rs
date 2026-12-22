@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::gateway::InstanceLimits;
 use crate::id::Id;
-use crate::models::{ChannelKind, CurrentUser, DmFrom, Message, NotificationLevel, User};
+use crate::models::{ChannelKind, CurrentUser, DmFrom, Message, NotificationLevel, User, Webhook};
 use crate::permissions::Permissions;
 
 /// A field of a `PATCH` body that can be cleared: absent = unchanged (`None`), `null` = clear
@@ -910,6 +910,30 @@ impl NewPoll {
     pub const MAX_OPTIONS: usize = 10;
     pub const MAX_OPTION_CHARS: usize = 100;
     pub const MAX_DURATION_SECS: u32 = 366 * 24 * 60 * 60;
+}
+
+/// `POST /channels/{id}/webhooks`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateWebhookRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatedWebhook {
+    pub webhook: Webhook,
+    /// Whoever has it can post. Only shown now: the server keeps its hash.
+    pub token: String,
+}
+
+/// `POST /webhooks/{id}/{token}`, from another program.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostWebhookRequest {
+    /// `text`, as Slack's webhooks call it, works too.
+    #[serde(alias = "text")]
+    pub content: String,
+    /// Shown instead of the webhook's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
 }
 
 /// `PUT /channels/{id}/messages/{mid}/poll/votes`.

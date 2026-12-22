@@ -58,6 +58,9 @@ pub mod features {
     /// Threads (`POST /channels/{id}/messages/{mid}/thread`).
     pub const THREADS: &str = "threads";
 
+    /// Feed channels and their webhooks (`/channels/{id}/webhooks`).
+    pub const WEBHOOKS: &str = "webhooks";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
@@ -72,6 +75,7 @@ pub mod features {
         CUSTOM_EMOJI,
         POLLS,
         THREADS,
+        WEBHOOKS,
     ];
 }
 

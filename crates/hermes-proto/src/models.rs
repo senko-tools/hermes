@@ -146,6 +146,8 @@ pub enum ChannelKind {
     /// The replies to one message of the text channel `parent_id`, whose ID it has. Never among
     /// a server's channels: threads come as [`Thread`].
     Thread,
+    /// Only webhooks post here, and people read. Never encrypted: the posts come from outside.
+    Feed,
     /// A kind from a newer server. Clients show it as a channel they can't open; servers never
     /// make one and refuse it in requests.
     #[serde(other)]
@@ -362,6 +364,9 @@ pub struct Message {
     /// The replies in its thread, once there are any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadSummary>,
+    /// A webhook posted it: `author` is the webhook, not a person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webhook: bool,
     /// Only echoed to the author's sessions; omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
@@ -382,6 +387,19 @@ impl Message {
     pub const fn created_at(&self) -> u64 {
         self.id.timestamp_ms()
     }
+}
+
+/// An address another program posts to. Its token shows only when it is made
+/// ([`crate::api::CreatedWebhook`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Webhook {
+    pub id: Id,
+    pub channel_id: Id,
+    pub name: String,
+    pub created_by: Id,
+    pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -525,13 +543,15 @@ pub enum AuditAction {
     EmojiCreate,
     EmojiUpdate,
     EmojiDelete,
+    WebhookCreate,
+    WebhookDelete,
     /// An action from a newer server. Never written by a server; not in [`AuditAction::ALL`].
     #[serde(other)]
     Unknown,
 }
 
 impl AuditAction {
-    pub const ALL: [AuditAction; 31] = [
+    pub const ALL: [AuditAction; 33] = [
         AuditAction::SpaceUpdate,
         AuditAction::SpaceTransfer,
         AuditAction::MemberUpdate,
@@ -563,6 +583,8 @@ impl AuditAction {
         AuditAction::EmojiCreate,
         AuditAction::EmojiUpdate,
         AuditAction::EmojiDelete,
+        AuditAction::WebhookCreate,
+        AuditAction::WebhookDelete,
     ];
 
     /// The snake_case name, as on the wire and in `audit_log.action`.
@@ -579,6 +601,8 @@ impl AuditAction {
             AuditAction::EmojiCreate => "emoji_create",
             AuditAction::EmojiUpdate => "emoji_update",
             AuditAction::EmojiDelete => "emoji_delete",
+            AuditAction::WebhookCreate => "webhook_create",
+            AuditAction::WebhookDelete => "webhook_delete",
             AuditAction::SpaceUpdate => "space_update",
             AuditAction::SpaceTransfer => "space_transfer",
             AuditAction::MemberUpdate => "member_update",
@@ -786,6 +810,7 @@ pub(crate) mod tests {
             mentions: Mentions::default(),
             poll: None,
             thread: None,
+            webhook: false,
             nonce: None,
             e2ee: None,
             lock: Default::default(),
