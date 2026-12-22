@@ -223,6 +223,8 @@ pub struct InstanceInfo {
     /// For how many days a deleted account can be restored by signing in; 0 = deleted at once.
     #[serde(default)]
     pub deletion_grace_days: u32,
+    #[serde(default, deserialize_with = "crate::compat::or_default")]
+    pub email: crate::api::EmailMode,
 }
 
 /// The full snapshot sent after `identify` (PLAN.md section 11.3).
@@ -783,6 +785,7 @@ mod tests {
                 limits: InstanceLimits::default(),
                 features: Vec::new(),
                 deletion_grace_days: 0,
+                email: Default::default(),
             },
         };
         let value = round_trip(&ServerMessage::control(ServerEvent::Ready(Box::new(ready))));

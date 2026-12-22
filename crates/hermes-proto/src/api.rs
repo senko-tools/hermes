@@ -54,6 +54,78 @@ pub enum RegistrationMode {
     Closed,
 }
 
+/// Whether a server uses email addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmailMode {
+    #[default]
+    Off,
+    /// Whoever wants to can add one.
+    Optional,
+    /// New accounts need one.
+    Required,
+}
+
+/// `POST /auth/email-code`: mails a code to register with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailCodeRequest {
+    pub email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_code: Option<String>,
+}
+
+/// `GET /users/@me/email`: my confirmed address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailAddress {
+    pub email: Option<String>,
+}
+
+/// `POST /users/@me/email`: mails a code to the new address, for `/users/@me/email/confirm`
+/// ([`TwoFactorCode`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetEmailRequest {
+    pub email: String,
+    pub password: String,
+}
+
+/// `POST /users/@me/email/remove`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveEmailRequest {
+    pub password: String,
+}
+
+/// `POST /auth/reset`: mails a code for a new password, if there is such an account and it has
+/// an address. The answer does not say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResetRequest {
+    /// A name or an email address.
+    pub login: String,
+}
+
+/// `POST /auth/reset/finish`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResetPasswordRequest {
+    pub code: String,
+    /// As in [`RegisterRequest`]: with `kdf`, the sign-in secret.
+    pub new_password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kdf: Option<PasswordKdf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResetResponse {
+    /// Whose password it was, to sign in with.
+    pub username: String,
+}
+
+/// `POST /admin/email/test`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminTestEmailRequest {
+    pub email: String,
+}
+
 /// `GET /instance` (no auth): what a client shows when adding an instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceResponse {
@@ -75,6 +147,8 @@ pub struct InstanceResponse {
     /// (also what older servers mean).
     #[serde(default)]
     pub deletion_grace_days: u32,
+    #[serde(default, deserialize_with = "crate::compat::or_default")]
+    pub email: EmailMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +220,11 @@ pub struct RegisterRequest {
     /// The key of the account's backup, locked with the password: an empty backup starts with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_lock: Option<String>,
+    /// Where the server needs one, or the person wants one: with the code mailed to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_code: Option<String>,
 }
 
 /// What a client says about the device a session runs on, so the person can tell their
@@ -257,6 +336,8 @@ pub struct AdminUserDetail {
     pub sessions: u32,
     pub storage_bytes: u64,
     pub spaces: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// `GET /admin/log`.
