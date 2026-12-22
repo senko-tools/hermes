@@ -78,6 +78,9 @@ Two rules decide who gets keys. A server sets them (only its owner); a channel m
 
 - **Who shares keys.** *Automatic:* any member's client does it by itself. *Approved:* someone with Manage Server
   lets each new device in, in the server's Encryption settings.
+- **Turning a device down** (*Approved* only) is told to it, and takes its request out of everyone's list. What the
+  device asks by itself at each start does not bring it back; its person asking again does. The list shows the start of
+  the device's ID and when it asked, not the computer's name: that name is for the person's own server, if anyone.
 - **New members can read earlier messages.** When off, a new member's arrival starts a new key and they get only
   that one. This is enforced by the keys, not by the server hiding anything.
   There, a member asks for keys when they first open the channel, so what was written between joining and that moment
@@ -126,6 +129,9 @@ written. Two ways bring the keys of earlier devices to a new one, so it reads th
   device was quicker. A device whose recovery key no longer opens the backup drops that key and writes nothing. Setting it up asks for the key's last four characters
   back, so it is not turned on unsaved. Turning it off deletes the server's copy; a new key replaces it.
   The key itself is kept in the system's credential store on the device that made it, and nowhere else.
+- **Checking the recovery key.** A device where it was typed or made keeps its last four characters beside its public
+  half, in the credential store, and asks for them every half year. They give away 20 of its 256 bits. When the key is
+  replaced on another device the public half differs, and the question stops.
 
 The bundle holds this device's identity, the identities of earlier devices it inherited, and every channel
 key it holds. A message sealed for an earlier device opens with that device's key. A device brought keys this

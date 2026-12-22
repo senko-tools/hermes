@@ -3,6 +3,7 @@
 //! and pending messages at the end. Deleted messages are left out, except a just-deleted one
 //! closing its gap (`Options::gone`).
 
+use hermes_client_core::proto::e2ee::MessageLock;
 use hermes_client_core::proto::id::Id;
 use hermes_client_core::proto::models::{Message, MessageKind};
 use hermes_client_core::store::{InstanceStore, LocalId, MessageWindow};
@@ -19,6 +20,8 @@ pub enum RowKey {
     Message(Id),
     Pending(LocalId),
     Gone(Id),
+    /// By the last message above it.
+    Locked(Id),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +35,13 @@ pub enum Row {
     NewMessages,
     Message(MessageRow),
     Pending(PendingRow),
+    /// Under a run of messages this device cannot read for the same reason: what is happening
+    /// and what helps. At the end of the run, where someone opening the chat arrives.
+    Locked {
+        last: Id,
+        reason: String,
+        count: usize,
+    },
     /// A message just deleted: its gap closes instead of the rows below jumping up.
     Gone(Id),
 }
@@ -45,6 +55,7 @@ impl Row {
             Row::Message(m) => RowKey::Message(m.id),
             Row::Pending(p) => RowKey::Pending(p.local_id),
             Row::Gone(id) => RowKey::Gone(*id),
+            Row::Locked { last, .. } => RowKey::Locked(*last),
         }
     }
 }
@@ -103,6 +114,8 @@ pub fn build(store: &InstanceStore, window: &MessageWindow, options: &Options) -
     let mut divider_done = options.read_marker.is_none();
     let mut prev: Option<&Message> = None;
     let mut last_day: Option<i64> = None;
+    // The run of unreadable messages going on: why, how many, and the last one.
+    let mut locked: Option<(String, usize, Id)> = None;
     for m in window
         .messages
         .iter()
@@ -113,6 +126,15 @@ pub fn build(store: &InstanceStore, window: &MessageWindow, options: &Options) -
             rows.push(Row::Gone(m.id));
             continue;
         }
+        // The run above ends at the first message that is not locked for the same reason.
+        let reason = (m.lock == MessageLock::NotForThisDevice).then_some(&m.content);
+        let run_ended = match &locked {
+            Some(run) if reason != Some(&run.0) => {
+                rows.extend(locked.take().map(locked_row));
+                true
+            }
+            _ => false,
+        };
         let created = m.created_at() as i64;
         let day = time::day(created, options.utc_offset);
         let new_day = last_day != Some(day);
@@ -132,6 +154,7 @@ pub fn build(store: &InstanceStore, window: &MessageWindow, options: &Options) -
         }
         let grouped = !new_day
             && !divider
+            && !run_ended
             && prev.is_some_and(|p| view::is_grouped(p, m, options.group_minutes));
         let starts_with_file = grouped
             && m.reply_to.is_none()
@@ -153,8 +176,14 @@ pub fn build(store: &InstanceStore, window: &MessageWindow, options: &Options) -
                 excerpt: r.excerpt.clone(),
             }),
         }));
+        if let Some(reason) = reason {
+            let count = locked.map_or(0, |run| run.1);
+            locked = Some((reason.clone(), count + 1, m.id));
+        }
         prev = Some(m);
     }
+    let after_locked = locked.is_some();
+    rows.extend(locked.map(locked_row));
     for p in &window.pending {
         let day = time::day(p.created_at, options.utc_offset);
         let new_day = last_day != Some(day);
@@ -167,6 +196,7 @@ pub fn build(store: &InstanceStore, window: &MessageWindow, options: &Options) -
         }
         // Like a sent message, a pending one never continues a group across a day separator.
         let grouped = !new_day
+            && !after_locked
             && p.reply_to.is_none()
             && prev.is_some_and(|m| {
                 Some(m.author.id) == me
@@ -182,6 +212,14 @@ pub fn build(store: &InstanceStore, window: &MessageWindow, options: &Options) -
     }
     mark_group_ends(&mut rows);
     rows
+}
+
+fn locked_row((reason, count, last): (String, usize, Id)) -> Row {
+    Row::Locked {
+        last,
+        reason,
+        count,
+    }
 }
 
 /// A message ends its group unless the next row continues it.
@@ -445,6 +483,7 @@ mod tests {
                 Row::Day { label, .. } => format!("day {label}"),
                 Row::NewMessages => "new".into(),
                 Row::Gone(id) => format!("gone {}", id.0 & 0xff),
+                Row::Locked { reason, count, .. } => format!("locked {count} {reason}"),
                 Row::Message(m) => format!(
                     "{}{}{}{}",
                     if m.grouped { "  " } else { "" },
@@ -548,6 +587,34 @@ mod tests {
         assert!(
             rows.iter()
                 .all(|r| r.key() != RowKey::Message(id_at(t + 9 * 60_000 + 1, 4)))
+        );
+
+        // Locked for one reason: one line under the run, also across the end of a day.
+        let mut unreadable = window.clone();
+        for m in &mut unreadable.messages[1..] {
+            m.lock = MessageLock::NotForThisDevice;
+            m.content = "why".into();
+        }
+        let options = Options {
+            group_minutes: 7,
+            utc_offset: 0,
+            gone: Default::default(),
+            read_marker: None,
+        };
+        let locked = keys(&build(&store, &unreadable, &options));
+        assert_eq!(locked.iter().filter(|k| k.starts_with("locked")).count(), 1);
+        let at = locked.iter().position(|k| k.starts_with("locked")).unwrap();
+        assert_eq!(locked[at - 1], "8");
+        assert_eq!(locked[at + 1], "pending 1", "{locked:?}");
+        // Another reason is another line; so is a run after a message that can be read.
+        unreadable.messages[1].content = "something else".into();
+        let last = unreadable.messages.len() - 2;
+        unreadable.messages[last].lock = MessageLock::Sealed;
+        let locked = keys(&build(&store, &unreadable, &options));
+        assert_eq!(
+            locked.iter().filter(|k| k.starts_with("locked")).count(),
+            3,
+            "{locked:?}"
         );
 
         // Just deleted: its gap is a row of its own, and the rows around it are as before.

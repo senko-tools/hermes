@@ -857,19 +857,44 @@ impl Shell {
 
     pub fn render_confirm_revoke(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ids = self.confirm_revoke.as_ref()?;
-        let (title, text) = if ids.len() == 1 {
-            (
-                "Sign out this device?".to_owned(),
-                "It can sign in again, but direct messages sent to you meanwhile can't be read \
-                  there.",
-            )
+        let title = if ids.len() == 1 {
+            "Sign out this device?".to_owned()
         } else {
-            (
-                format!("Sign out {} other devices?", ids.len()),
-                "They can sign in again, but direct messages sent to you meanwhile can't be read \
-                  there.",
-            )
+            format!("Sign out {} other devices?", ids.len())
         };
+        let inst = self.account_instance();
+        let status = inst.as_ref().map(|i| self.core.key_status(i));
+        let text = if status.is_some_and(|s| s.easy) {
+            "They can sign in again and read everything with your password."
+        } else {
+            "They can sign in again, but direct messages sent to you meanwhile can't be read \
+             there."
+        };
+        // Without a backup, what only those devices hold can no longer come over from them.
+        let unsaved = inst.filter(|_| status.is_some_and(|s| s.backup == Some(false)));
+        let warning = unsaved.is_some().then(|| {
+            crate::modal::error_line(
+                self,
+                "revoke-warning",
+                "Your keys have no backup. Older messages that only those devices can read may \
+                 be lost.",
+                cx,
+            )
+        });
+        let save_first = unsaved.map(|inst| {
+            crate::ui::button(
+                self,
+                "revoke-save-first",
+                "Back up my keys first",
+                crate::ui::ButtonKind::Secondary,
+                true,
+                move |this, window, cx| {
+                    this.close_later(REVOKE_DIALOG, |s| s.confirm_revoke = None, cx);
+                    this.open_setup_keys(inst.clone(), false, window, cx);
+                },
+                cx,
+            )
+        });
         let close = |this: &mut Shell, cx: &mut Context<Shell>| {
             this.close_later(REVOKE_DIALOG, |s| s.confirm_revoke = None, cx);
             cx.notify();
@@ -906,12 +931,15 @@ impl Shell {
                 .gap(px(14.))
                 .child(crate::modal::heading(title))
                 .child(crate::modal::paragraph(text))
+                .children(warning)
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .justify_end()
                         .gap(px(8.))
                         .child(cancel)
+                        .children(save_first)
                         .child(ok),
                 ),
         ))

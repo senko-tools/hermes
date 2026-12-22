@@ -42,6 +42,15 @@ impl Shell {
             .map(|e| format!("@{} on {}", e.username, self.core.server_address(inst)))
             .unwrap_or_else(|| inst.to_string());
         let target = Target::Instance(inst.clone());
+        let status = self.core.key_status(inst);
+        // What is sent meanwhile is also sealed for the account itself, whose key is in the
+        // backup this device opens again.
+        let note = if status.backup == Some(true) && status.here && status.easy {
+            "You can sign in again any time and read what was sent to you meanwhile."
+        } else {
+            "You can sign in again any time. Direct messages sent to you meanwhile can't be read \
+             on this device."
+        };
         let cancel = crate::ui::Button::new("sign-out-cancel", "Cancel")
             .on_click(|this, _, cx| this.close_sign_out(cx))
             .render(self, cx);
@@ -72,10 +81,7 @@ impl Shell {
                             div()
                                 .text_size(theme::caption_size())
                                 .text_color(theme::text_tertiary())
-                                .child(
-                                    "You can sign in again any time. Direct messages sent to you \
-                                     meanwhile can't be read on this device.",
-                                ),
+                                .child(note),
                         ),
                 )
                 .child(

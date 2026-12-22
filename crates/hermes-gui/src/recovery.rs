@@ -48,6 +48,13 @@ pub enum RecoveryDialog {
         link: Option<Id>,
         error: Option<String>,
     },
+    /// Do I still have it? Typing how it ends shows that.
+    Check {
+        inst: InstanceId,
+        typed: Entity<InputState>,
+        error: Option<String>,
+        _events: Subscription,
+    },
     /// Turning the recovery key off, asked first.
     TurnOff { inst: InstanceId, busy: bool },
 }
@@ -145,6 +152,24 @@ impl Shell {
                 inst,
                 typed,
                 busy: false,
+                error: None,
+                _events: events,
+            },
+            cx,
+        );
+    }
+
+    fn open_recovery_check(
+        &mut self,
+        inst: InstanceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (typed, events) = self.recovery_input("Last 4 characters", window, cx);
+        self.show_recovery(
+            RecoveryDialog::Check {
+                inst,
+                typed,
                 error: None,
                 _events: events,
             },
@@ -300,6 +325,17 @@ impl Shell {
                     },
                 );
             }
+            Some(RecoveryDialog::Check {
+                inst, typed, error, ..
+            }) => {
+                let text = typed.read(cx).value().to_string();
+                if self.core.check_recovery_end(inst, Some(&text)) {
+                    self.close_later(DIALOG, |s| s.recovery = None, cx);
+                    self.success("Good: that is still your recovery key", cx);
+                } else {
+                    *error = Some("Your recovery key doesn't end like that".into());
+                }
+            }
             Some(RecoveryDialog::TurnOff { inst, busy }) => {
                 if *busy {
                     return;
@@ -316,7 +352,7 @@ impl Shell {
                     |this, result, _, cx| {
                         this.close_later(DIALOG, |s| s.recovery = None, cx);
                         match result {
-                            Ok(()) => this.success("Recovery key off: the backup is deleted", cx),
+                            Ok(()) => this.success("Recovery key off", cx),
                             Err(err) => this.error(format!("could not turn it off: {err}"), cx),
                         }
                     },
@@ -492,6 +528,35 @@ impl Shell {
                     .on_click(|this, _, cx| this.submit_recovery(cx))
                     .render(self, cx),
                 ])),
+            RecoveryDialog::Check {
+                inst, typed, error, ..
+            } => {
+                let lost = inst.clone();
+                body.child(heading("Do you still have your recovery key?"))
+                    .child(paragraph(
+                        "Find it and type its last 4 characters. Better to notice now that it is \
+                         gone, while this device can still make a new one.",
+                    ))
+                    .child(crate::ui::TextField::new(typed).large().render(self, cx))
+                    .children(
+                        error
+                            .clone()
+                            .map(|e| error_line(self, "recovery-error", e, cx)),
+                    )
+                    .child(buttons(vec![
+                        cancel("Cancel"),
+                        crate::ui::Button::new("recovery-lost", "I lost it, make a new one")
+                            .on_click(move |this, window, cx| {
+                                this.show_new_recovery_key(lost.clone(), false, window, cx);
+                            })
+                            .render(self, cx),
+                        crate::ui::Button::new("recovery-check", "Check")
+                            .primary()
+                            .enabled(typed.read(cx).value().trim().len() >= 4)
+                            .on_click(|this, _, cx| this.submit_recovery(cx))
+                            .render(self, cx),
+                    ]))
+            }
             RecoveryDialog::TurnOff { inst, busy } => body
                 .child(heading("Turn off your recovery key?"))
                 .child(paragraph(if self.core.key_status(inst).easy {
@@ -700,6 +765,9 @@ impl Shell {
             .store()
             .instance(inst)
             .is_some_and(|s| s.dms.contains_key(&channel));
+        if dm && self.core.recovery_check_due(inst) {
+            return Some(self.render_recovery_check_card(inst, cx));
+        }
         let show = dm
             && !self.config.privacy.recovery_suggested
             && self.core.channel_is_encrypted(inst, channel)
@@ -751,26 +819,7 @@ impl Shell {
             )
         };
         Some(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.))
-                .mx(px(16.))
-                .mb(px(6.))
-                .p(px(8.))
-                .rounded(theme::row_radius())
-                .bg(theme::raised())
-                .border_1()
-                .border_color(theme::border())
-                .text_size(theme::secondary_size())
-                .child(crate::assets::icon(
-                    crate::assets::LOCK,
-                    16.,
-                    theme::accent(),
-                ))
-                .child(div().flex_1().min_w(px(200.)).child(text))
+            suggestion_card(text)
                 .child(
                     crate::ui::Button::new("recovery-suggest-later", "Not now")
                         .on_click(move |this, _, cx| answered(this, cx))
@@ -794,6 +843,54 @@ impl Shell {
                 .into_any_element(),
         )
     }
+}
+
+impl Shell {
+    fn render_recovery_check_card(&self, inst: &InstanceId, cx: &mut Context<Self>) -> AnyElement {
+        let (later, go) = (inst.clone(), inst.clone());
+        suggestion_card("Do you still have your recovery key? A quick check takes a moment.")
+            .child(
+                crate::ui::Button::new("recovery-check-later", "Not now")
+                    .on_click(move |this, _, cx| {
+                        this.core.check_recovery_end(&later, None);
+                        cx.notify();
+                    })
+                    .render(self, cx),
+            )
+            .child(
+                crate::ui::Button::new("recovery-check-go", "Check")
+                    .primary()
+                    .on_click(move |this, window, cx| {
+                        this.open_recovery_check(go.clone(), window, cx);
+                    })
+                    .render(self, cx),
+            )
+            .into_any_element()
+    }
+}
+
+/// The card over the message box, to which the buttons are added.
+fn suggestion_card(text: &'static str) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .mx(px(16.))
+        .mb(px(6.))
+        .p(px(8.))
+        .rounded(theme::row_radius())
+        .bg(theme::raised())
+        .border_1()
+        .border_color(theme::border())
+        .text_size(theme::secondary_size())
+        .child(crate::assets::icon(
+            crate::assets::LOCK,
+            16.,
+            theme::accent(),
+        ))
+        .child(div().flex_1().min_w(px(200.)).child(text))
 }
 
 /// The number both devices of a link show.

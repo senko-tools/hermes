@@ -348,13 +348,14 @@ Encrypted server channels, see `docs/e2ee.md`. The types are in `hermes_proto::e
 | `GET /channels/{id}/keys/members` | who can read the channel, who holds its current key, and the `handovers` that let each device in |
 | `POST /channels/{id}/keys/epochs` | starts the next epoch; `409 CONFLICT` if someone else got there first |
 | `POST /channels/{id}/keys/requests` | this device lacks keys of the channel: `held` are the epochs it has, `rejected` those it was handed wrong keys for |
+| `POST /channels/{id}/keys/requests/decline` | turns a device's request down (*Manage server*): `{ user_id, device }`. The device gets `channel_key_declined` and `declined` in `GET …/keys`; its request is listed again only after it asks with `again: true` |
 | `POST /users/@me/key-requests` | asks for all keys this device lacks, in channels that share their past (feature `key_safety`) |
 | `GET /users/@me/key-requests` | devices waiting for keys of channels I can read, with what each has (`held`) |
 | `GET`/`PUT`/`DELETE /users/@me/key-backup` | my keys sealed with my recovery key; `PUT` names the version it was made from (`base_version`, 0 for none) and gets `409 CONFLICT` if that is not the current one |
 | `GET`/`PUT /spaces/{id}/key-policy` | a server's rules; only its owner can change them |
 | `GET`/`PUT /channels/{id}/key-policy` | what a channel changes of them; the owner or an administrator |
 
-Gateway events: `channel_key_request`, `channel_keys_delivered`, `channel_key_epoch`. A message in a channel carries
+Gateway events: `channel_key_request`, `channel_keys_delivered`, `channel_key_declined`, `channel_key_epoch`. A message in a channel carries
 `e2ee` with an `epoch`, which must be the current one (else `409 CONFLICT`), and `mentions`, since the server cannot
 read them from the text. A reaction on an encrypted message is sealed (`e2-` and hex). `GET /users/{id}` has
 `last_online_at`. `ready.instance.limits.channels_encrypted` says whether channels have to be encrypted.

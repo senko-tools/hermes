@@ -15,6 +15,10 @@ How to write it:
 
 ### New
 - Setup: on the first start Hermes walks you through picking a server, making an account, choosing how you open your messages on a new device, and a few first choices. Run it again from Settings, Account
+- Messages this device can't read now say why, with a button where something helps: bring your keys, get them from another device, or ask again
+- Now and then Hermes asks whether you still have your recovery key, by its last 4 characters, while a new one can still be made
+- Removing an account or signing out your devices warns you when that would lose messages for good, and offers a backup first
+- Requests to read encrypted channels are listed once per device, with its channels and when it asked. Turning one down now tells the person, who can ask again
 - Servers can be picked by name when you add an account. Add your own with `[[servers]]` in `config.toml`
 
 ### Changed

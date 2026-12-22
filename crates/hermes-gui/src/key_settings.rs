@@ -76,6 +76,33 @@ fn choices<T: Copy + PartialEq + 'static>(
     .into_any_element()
 }
 
+/// Requests by the device that made them, in the order the devices first asked.
+fn by_device(requests: Vec<KeyRequest>) -> Vec<Vec<KeyRequest>> {
+    let mut out: Vec<Vec<KeyRequest>> = Vec::new();
+    for request in requests {
+        let same = |group: &&mut Vec<KeyRequest>| {
+            group[0].user_id == request.user_id && group[0].device == request.device
+        };
+        match out.iter_mut().find(same) {
+            Some(group) => group.push(request),
+            None => out.push(vec![request]),
+        }
+    }
+    out
+}
+
+/// "#a, #b and 3 more".
+fn channel_list(names: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let shown: Vec<String> = names.iter().take(SHOWN).map(|n| format!("#{n}")).collect();
+    let more = names.len().saturating_sub(SHOWN);
+    if more > 0 {
+        format!("{} and {more} more", shown.join(", "))
+    } else {
+        shown.join(", ")
+    }
+}
+
 impl Shell {
     /// Fetches the rules of the server and of each of its channels.
     pub(crate) fn load_key_settings(&mut self, key: (InstanceId, Id), cx: &mut Context<Self>) {
@@ -156,23 +183,33 @@ impl Shell {
         cx.notify();
     }
 
-    fn approve_key_request(
+    /// Lets a device into all the channels it asked for, or turns it down there.
+    fn answer_key_requests(
         &mut self,
         inst: InstanceId,
-        request: KeyRequest,
+        requests: Vec<KeyRequest>,
+        approve: bool,
         cx: &mut Context<Self>,
     ) {
         let core = self.core.clone();
         self.run(
             cx,
             async move {
-                core.approve_key_request(&inst, &request)
-                    .await
-                    .map_err(|e| e.to_string())
+                for request in &requests {
+                    if approve {
+                        core.approve_key_request(&inst, request).await
+                    } else {
+                        core.decline_key_request(&inst, request).await
+                    }
+                    .map_err(|e| e.to_string())?;
+                }
+                Ok(())
             },
-            |this, result, _, cx| {
-                if let Err(err) = result {
-                    this.error(format!("could not hand over the keys: {err}"), cx);
+            move |this, result: Result<(), String>, _, cx| {
+                match result {
+                    Ok(()) if approve => this.success("Approved: they can read it now", cx),
+                    Ok(()) => this.info("Turned down: they are told", cx),
+                    Err(err) => this.error(format!("could not answer the request: {err}"), cx),
                 }
                 cx.notify();
             },
@@ -210,14 +247,16 @@ impl Shell {
                 .filter(|r| s.space_of(r.channel_id) == Some(space))
                 .collect();
             if !waiting.is_empty() {
-                let rows = waiting
+                let rows = by_device(waiting)
                     .into_iter()
                     .enumerate()
-                    .map(|(n, request)| self.waiting_row(n, &inst, space, s, request, cx))
+                    .map(|(n, requests)| self.waiting_row(n, &inst, space, s, requests, cx))
                     .collect();
                 groups.push(section(
                     "Waiting for keys",
-                    "New devices that asked to read a channel.",
+                    "New devices that asked to read channels. Approve only people you know, and \
+                     ask them if you did not expect it: whoever you approve can read everything \
+                     there.",
                     rows,
                 ));
             }
@@ -364,51 +403,55 @@ impl Shell {
         page_body("Encryption", Some(intro), groups)
     }
 
+    /// One device that waits, with every channel it asked for.
     fn waiting_row(
         &self,
         n: usize,
         inst: &InstanceId,
         space: Id,
         s: &InstanceStore,
-        request: KeyRequest,
+        requests: Vec<KeyRequest>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let name = s.display_name(Some(space), request.user_id);
-        let channel = s
-            .channel(request.channel_id)
-            .and_then(|c| c.name.clone())
-            .unwrap_or_default();
-        let (approve_inst, approve_request) = (inst.clone(), request.clone());
-        let dismiss_inst = inst.clone();
+        let Some(first) = requests.first() else {
+            return div().into_any_element();
+        };
+        let name = s.display_name(Some(space), first.user_id);
+        let channels: Vec<String> = requests
+            .iter()
+            .filter_map(|r| s.channel(r.channel_id)?.name.clone())
+            .collect();
+        let device: String = first.device.chars().take(8).collect();
+        let asked_at = requests.iter().map(|r| r.asked_at).min().unwrap_or(0);
+        let asked = if asked_at > 0 {
+            let now = hermes_client_core::now_ms();
+            let ago = hermes_client_core::time::ago(now, asked_at, self.utc_offset);
+            format!(" · asked {ago}")
+        } else {
+            String::new()
+        };
+        let answer = |id: &str, label: &'static str, kind: ButtonKind, approve: bool| {
+            let (inst, requests) = (inst.clone(), requests.clone());
+            crate::ui::button(
+                self,
+                format!("key-{id}-{n}"),
+                label,
+                kind,
+                true,
+                move |this, _, cx| {
+                    this.answer_key_requests(inst.clone(), requests.clone(), approve, cx);
+                },
+                cx,
+            )
+        };
         setting_fit(
             &name,
-            &format!("Wants to read #{channel} on a new device"),
+            &format!("{}{asked} · device {device}", channel_list(&channels)),
             div()
                 .flex()
                 .gap(px(8.))
-                .child(crate::ui::button(
-                    self,
-                    format!("key-dismiss-{n}"),
-                    "Not now",
-                    ButtonKind::Secondary,
-                    true,
-                    move |this, _, cx| {
-                        this.core.dismiss_key_request(&dismiss_inst, &request);
-                        cx.notify();
-                    },
-                    cx,
-                ))
-                .child(crate::ui::button(
-                    self,
-                    format!("key-approve-{n}"),
-                    "Approve",
-                    ButtonKind::Primary,
-                    true,
-                    move |this, _, cx| {
-                        this.approve_key_request(approve_inst.clone(), approve_request.clone(), cx);
-                    },
-                    cx,
-                )),
+                .child(answer("decline", "Turn down", ButtonKind::Secondary, false))
+                .child(answer("approve", "Approve", ButtonKind::Primary, true)),
         )
     }
 
@@ -511,4 +554,31 @@ fn channel_rules_header() -> AnyElement {
         caption("Who shares keys"),
         caption("Earlier messages"),
     )
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+
+    #[test]
+    fn a_device_waits_once_however_many_channels_it_asked_for() {
+        let request = |channel, user, device: &str| KeyRequest {
+            channel_id: Id(channel),
+            user_id: Id(user),
+            device: device.into(),
+            held: vec![],
+            asked_at: 0,
+        };
+        let groups = by_device(vec![
+            request(1, 7, "a"),
+            request(1, 7, "b"),
+            request(2, 7, "a"),
+            request(1, 8, "a"),
+        ]);
+        let sizes: Vec<usize> = groups.iter().map(Vec::len).collect();
+        assert_eq!(sizes, [2, 1, 1]);
+        let names: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).to_vec();
+        assert_eq!(channel_list(&names[..2]), "#a, #b");
+        assert_eq!(channel_list(&names), "#a, #b, #c and 2 more");
+    }
 }

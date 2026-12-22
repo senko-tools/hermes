@@ -461,6 +461,33 @@ impl Shell {
             }
             _ => None,
         };
+        // The last place these messages can be read: said in red, with the way out beside it.
+        let last_copy = match (target, action) {
+            (Target::Instance(inst), Action::RemoveInstance)
+                if self.core.only_copy_here(inst) == Some(true) =>
+            {
+                Some(inst.clone())
+            }
+            _ => None,
+        };
+        let warning = last_copy.is_some().then(|| {
+            error_line(
+                self,
+                "confirm-last-copy",
+                "This is the only place your older messages can be read. Without a backup they \
+                 are lost for good.",
+                cx,
+            )
+        });
+        let save_first = last_copy.map(|inst| {
+            crate::ui::Button::new("confirm-save-first", "Back up my keys first")
+                .primary()
+                .on_click(move |this, window, cx| {
+                    this.close_later("confirm", |s| s.confirm = None, cx);
+                    this.open_setup_keys(inst.clone(), false, window, cx);
+                })
+                .render(self, cx)
+        });
         let title = match (target, action) {
             (Target::Instance(inst), Action::RemoveInstance) => {
                 format!("Remove {}?", self.core.account_label(inst))
@@ -482,6 +509,7 @@ impl Shell {
                 .gap(px(14.))
                 .child(heading(title))
                 .child(paragraph(text))
+                .children(warning)
                 .child(
                     div()
                         .flex()
@@ -489,6 +517,7 @@ impl Shell {
                         .justify_end()
                         .gap(px(8.))
                         .child(cancel)
+                        .children(save_first)
                         .children(sign_out_instead)
                         .child(ok),
                 ),

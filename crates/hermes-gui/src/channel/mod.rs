@@ -41,6 +41,7 @@ mod popout_chat;
 pub use popout_chat::ChatWindowState;
 mod files;
 mod list;
+mod locked;
 mod markup_render;
 mod message_actions;
 mod message_parts;

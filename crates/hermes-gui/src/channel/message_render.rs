@@ -74,6 +74,9 @@ impl Shell {
         let key = (inst.clone(), channel);
         let message = match self.chats.get(&key).and_then(|v| v.rows.get(ix)) {
             Some(Row::Message(m)) => Some(m.id),
+            Some(Row::Locked { reason, count, .. }) => {
+                return self.render_locked(inst, channel, reason, *count, cx);
+            }
             Some(_) => None,
             None => return div().into_any_element(),
         };
@@ -156,6 +159,8 @@ impl Shell {
                 None => div().into_any_element(),
             },
             Row::Pending(p) => self.render_pending(s, inst, channel, p, cx),
+            // Drawn above, before the store was locked.
+            Row::Locked { .. } => div().into_any_element(),
             Row::Gone(id) => {
                 let height = self
                     .chats
