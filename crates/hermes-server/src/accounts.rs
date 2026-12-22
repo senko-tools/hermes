@@ -232,12 +232,13 @@ pub async fn purge(
         "DELETE FROM user_blocks WHERE user_id = ?1 OR blocked_id = ?1",
         "DELETE FROM notification_settings WHERE user_id = ?",
         "DELETE FROM key_backups WHERE user_id = ?",
+        "DELETE FROM email_codes WHERE user_id = ?",
     ] {
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
     }
     sqlx::query(
         "UPDATE users SET username = ?, display_name = NULL, status_text = NULL, avatar_id = NULL,
-           banner_id = NULL, password_hash = '!', password_kdf = NULL, disabled = 1, totp_secret = NULL,
+           banner_id = NULL, email = NULL, password_hash = '!', password_kdf = NULL, disabled = 1, totp_secret = NULL,
            totp_pending = NULL, last_online_at = NULL, deletion_requested_at = NULL,
            delete_messages_on_purge = 0
          WHERE id = ?",

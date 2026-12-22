@@ -59,6 +59,7 @@ const SETTINGS: &[Setting] = &[
     setting("limits.max_slowmode_minutes", 10_080),
     setting("limits.max_pins_per_channel", 10_000),
     setting("privacy.dm_policy", 32),
+    setting("email.mode", 32),
     owner("privacy.message_retention_days", 36_500),
     owner("privacy.deleted_message_retention_days", 36_500),
     owner("privacy.audit_retention_days", 36_500),
@@ -101,6 +102,7 @@ fn get(config: &Config, key: &str) -> Option<Value> {
         "privacy" => of(&config.privacy, name),
         "accounts" => of(&config.accounts, name),
         "voice" => of(&config.voice, name),
+        "email" => of(&config.email, name),
         _ => None,
     }
 }
@@ -134,6 +136,7 @@ fn set(config: &mut Config, key: &str, value: Value) -> Result<(), String> {
         "privacy" => of(&mut config.privacy, name, value),
         "accounts" => of(&mut config.accounts, name, value),
         "voice" => of(&mut config.voice, name, value),
+        "email" => of(&mut config.email, name, value),
         _ => Err(unknown()),
     }
 }

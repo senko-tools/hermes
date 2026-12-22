@@ -1,6 +1,8 @@
 //! Test harness: a real server on a random port with a temp data dir, TLS off, plus a small JSON
 //! client on top of `reqwest` and a gateway client on top of `tokio-tungstenite`.
 
+#[path = "../../../src/testing/mail.rs"]
+pub mod mail;
 pub mod voice;
 
 use std::path::{Path, PathBuf};

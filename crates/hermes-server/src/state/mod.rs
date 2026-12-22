@@ -48,6 +48,10 @@ pub struct AppState {
     pub message_limiter: KeyedLimiter<(Id, Id)>,
     /// Posts by webhook.
     pub webhook_limiter: KeyedLimiter<Id>,
+    /// Mails by address.
+    pub mail_limiter: KeyedLimiter<String>,
+    /// What the last test mail that went out was sent with ([`crate::email::is_tested`]).
+    pub email_tested: std::sync::Mutex<Option<String>>,
     /// `limits.actions_per_minute`.
     pub action_limiter: KeyedLimiter<(Id, crate::ratelimit::Action)>,
     /// `limits.gateway_identifies_per_minute`, per person and per address.
@@ -89,6 +93,7 @@ impl AppState {
         let files = Files::open(&config.storage.data_dir, used)?;
         let voice = crate::voice::Voice::new(config.voice.enabled);
         let config_limits = config.limits.clone();
+        let email_tested = crate::email::load_tested(&db.read).await?;
         let stored = crate::db::state::config_overrides(&db.read).await?;
         let live = crate::live_config::at_start(&config, stored);
         Ok(Self {
@@ -101,6 +106,8 @@ impl AppState {
             slowmode: Slowmode::default(),
             message_limiter: KeyedLimiter::default(),
             webhook_limiter: KeyedLimiter::default(),
+            mail_limiter: KeyedLimiter::default(),
+            email_tested: std::sync::Mutex::new(email_tested),
             action_limiter: KeyedLimiter::default(),
             sign_in_limiter: KeyedLimiter::default(),
             sessions: Default::default(),

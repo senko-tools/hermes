@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use figment::Figment;
 use figment::providers::{Env, Format, Serialized, Toml};
-pub use hermes_proto::api::RegistrationMode;
+pub use hermes_proto::api::{EmailMode, RegistrationMode};
 use serde::{Deserialize, Serialize};
 
 /// The commented default `hermes.toml` written by `hermes-server init`.
@@ -45,6 +45,58 @@ pub struct Config {
     pub voice: VoiceConfig,
     pub log: LogConfig,
     pub updates: UpdatesConfig,
+    pub email: EmailConfig,
+}
+
+/// Email ([`crate::email`]): off, unless a mail provider's details are filled in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EmailConfig {
+    pub mode: EmailMode,
+    /// The provider's SMTP server.
+    #[serde(deserialize_with = "lossy::string")]
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_security: SmtpSecurity,
+    /// Empty: no sign-in.
+    #[serde(deserialize_with = "lossy::string")]
+    pub smtp_user: String,
+    /// The password alone in a file, so it is in no config or log.
+    #[serde(deserialize_with = "lossy::path")]
+    pub smtp_password_file: PathBuf,
+    /// `Name <address>`, or just the address.
+    #[serde(deserialize_with = "lossy::string")]
+    pub from: String,
+    /// PEM certificates of the authorities to trust; empty: the system's.
+    #[serde(deserialize_with = "lossy::path")]
+    pub ca_file: PathBuf,
+}
+
+impl Default for EmailConfig {
+    fn default() -> Self {
+        EmailConfig {
+            mode: EmailMode::Off,
+            smtp_host: String::new(),
+            smtp_port: 587,
+            smtp_security: SmtpSecurity::Starttls,
+            smtp_user: String::new(),
+            smtp_password_file: PathBuf::new(),
+            from: String::new(),
+            ca_file: PathBuf::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtpSecurity {
+    /// Encrypted from after the greeting on (port 587).
+    #[default]
+    Starttls,
+    /// Encrypted from the start (port 465).
+    Tls,
+    /// Not at all: only for a mail server on the same machine.
+    None,
 }
 
 /// App updates hosted here (`api::updates`). They are signed: a host can hold one back, but not
@@ -763,6 +815,26 @@ impl Config {
         }
         if self.voice.default_bitrate > self.voice.max_bitrate {
             errors.push("voice.default_bitrate must not be greater than voice.max_bitrate".into());
+        }
+
+        let email = &self.email;
+        if email.mode != EmailMode::Off {
+            if email.smtp_host.trim().is_empty() {
+                errors.push("email.smtp_host must be set to use email".into());
+            }
+            if let Err(problem) = crate::email::sender(&email.from) {
+                errors.push(format!("email.from {problem}"));
+            }
+            let here = matches!(email.smtp_host.trim(), "localhost" | "127.0.0.1" | "::1");
+            if email.smtp_security == SmtpSecurity::None && !here {
+                errors.push(
+                    "email.smtp_security = \"none\" is only for a mail server on this machine"
+                        .into(),
+                );
+            }
+            if !email.smtp_user.is_empty() && email.smtp_password_file.as_os_str().is_empty() {
+                errors.push("email.smtp_password_file must be set with email.smtp_user".into());
+            }
         }
 
         if self.updates.enabled {

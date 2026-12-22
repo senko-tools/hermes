@@ -5,8 +5,8 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use hermes_proto::api::{
-    AuthResponse, DeviceDetails, LoginRequest, PreloginRequest, PreloginResponse, RegisterRequest,
-    SessionInfo, SessionPatch,
+    AuthResponse, DeviceDetails, EmailMode, LoginRequest, PreloginRequest, PreloginResponse,
+    RegisterRequest, SessionInfo, SessionPatch,
 };
 use hermes_proto::e2ee::KeyLocks;
 use hermes_proto::gateway::ServerEvent;
@@ -65,6 +65,25 @@ fn check_mode(mode: RegistrationMode, first_user: bool, has_invite: bool) -> Api
     }
 }
 
+/// Whether someone with this invite, or none, can make an account now, before the costly part.
+/// `true` if it is the server's first.
+pub(super) async fn may_register(state: &AppState, invite: Option<&str>) -> ApiResult<bool> {
+    let invite = invite.map(str::trim).filter(|c| !c.is_empty());
+    let first_user = state.cache().users.is_empty();
+    check_mode(state.registration_mode(), first_user, invite.is_some())?;
+    if let Some(code) = invite {
+        // Hashing is what costs, so a made-up code must not get that far.
+        let usable = invites::is_valid_code(code)
+            && db::invites::get(&state.db.read, code)
+                .await?
+                .is_some_and(|invite| invite.is_usable(now_ms()));
+        if !usable {
+            return Err(invite_invalid());
+        }
+    }
+    Ok(first_user)
+}
+
 pub async fn register(
     State(state): State<Arc<AppState>>,
     ClientAddr(ip): ClientAddr,
@@ -97,18 +116,19 @@ pub async fn register(
     };
 
     // Cheap checks before hashing; repeated authoritatively inside the transaction.
-    let first_user = state.cache().users.is_empty();
-    check_mode(state.registration_mode(), first_user, invite_code.is_some())?;
-    if let Some(code) = invite_code {
-        // Hashing is what costs, so a made-up code must not get that far.
-        let usable = invites::is_valid_code(code)
-            && db::invites::get(&state.db.read, code)
-                .await?
-                .is_some_and(|invite| invite.is_usable(now_ms()));
-        if !usable {
-            return Err(invite_invalid());
+    let first_user = may_register(&state, invite_code).await?;
+    let email = match (&req.email, &req.email_code) {
+        _ if crate::email::mode(&state) == EmailMode::Off => None,
+        (Some(email), Some(code)) => Some((email, code)),
+        // Whoever sets the server up does so before its email.
+        _ if crate::email::mode(&state) == EmailMode::Required && !first_user => {
+            return Err(validate::field_error(
+                "email",
+                "is needed on this server. Update Hermes if it does not ask for one.",
+            ));
         }
-    }
+        _ => None,
+    };
     let password_hash = auth::hash_password(req.password).await?;
 
     let now = now_ms();
@@ -165,6 +185,10 @@ pub async fn register(
     }
     if discriminator.is_none() && !first_user {
         return Err(username_taken());
+    }
+    if let Some((email, code)) = email {
+        let address = super::email::take_register_code(&mut tx, email, code).await?;
+        db::email::set_address(&mut *tx, user_id, Some(&address)).await?;
     }
     if req.kdf.is_some() {
         db::auth::set_password_hash(&mut tx, user_id, &password_hash, req.kdf.as_ref()).await?;
@@ -304,7 +328,7 @@ pub async fn prelogin(
 }
 
 /// A name as typed at sign-in.
-fn login_name(typed: &str) -> String {
+pub(super) fn login_name(typed: &str) -> String {
     typed.trim().trim_start_matches('@').to_lowercase()
 }
 
@@ -314,6 +338,7 @@ pub async fn login(
     Json(req): Json<LoginRequest>,
 ) -> ApiResult<Json<AuthResponse>> {
     let name = req.username.trim().to_owned();
+    let device = device_words(&req);
     let result = login_checked(&state, req, ip).await;
     match &result {
         Ok(Json(res)) => tracing::info!(
@@ -329,7 +354,40 @@ pub async fn login(
             err.message
         ),
     }
+    if let Ok(Json(res)) = &result {
+        super::email::tell_of_sign_in(&state, res.user.user.id, &device).await;
+    }
     result
+}
+
+/// The device as it introduced itself, on one line.
+fn device_words(req: &LoginRequest) -> String {
+    let device = validate::device_details(req.device.clone());
+    let parts = [
+        Some(req.device_name.clone()),
+        device.client_version,
+        device.os,
+    ];
+    let words: Vec<String> = parts
+        .into_iter()
+        .flatten()
+        .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|part| !part.is_empty())
+        .collect();
+    words.join(", ").chars().take(200).collect()
+}
+
+/// Guesses from many addresses still count against the one account.
+pub(super) fn count_guess(state: &AppState, login: &str) -> ApiResult<()> {
+    let limits = &state.config().limits;
+    state
+        .account_limiter
+        .check(
+            &login.to_owned(),
+            limits.login_attempts_per_minute.saturating_mul(2),
+            ACCOUNT_GUESS_PERIOD,
+        )
+        .map_err(|wait| Error(ApiError::rate_limited(ratelimit::retry_ms(wait))))
 }
 
 async fn login_checked(
@@ -346,19 +404,7 @@ async fn login_checked(
     let device_name = device_name.unwrap_or_default();
 
     let login = login_name(&req.username);
-    // Guesses from many addresses still count against the one account.
-    state
-        .account_limiter
-        .check(
-            &login,
-            state
-                .config()
-                .limits
-                .login_attempts_per_minute
-                .saturating_mul(2),
-            ACCOUNT_GUESS_PERIOD,
-        )
-        .map_err(|wait| Error(ApiError::rate_limited(ratelimit::retry_ms(wait))))?;
+    count_guess(state, &login)?;
     // Whether a name is taken, or by how many, is not told to whoever asks.
     let handle = db::auth::resolve_handle(&state.db.read, &login)
         .await?

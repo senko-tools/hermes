@@ -3,6 +3,8 @@
 //!
 //! The server's own tests use `tests/common`, which runs without TLS and adds a JSON client.
 
+pub mod mail;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};

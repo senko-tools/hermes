@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use hermes_proto::ErrorCode;
 use hermes_proto::api::{
     AdminDeleteUserRequest, AdminLogEntry, AdminSettings, AdminUser, AdminUserDetail,
-    AdminUserPatch, Pagination, ServerHealth, UpdateAdminSettings,
+    AdminUserPatch, EmailMode, Pagination, ServerHealth, UpdateAdminSettings,
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
@@ -24,7 +24,7 @@ use crate::live_config;
 use crate::state::AppState;
 use crate::time::now_ms;
 
-fn require_admin(state: &AppState, user_id: Id) -> ApiResult<()> {
+pub(super) fn require_admin(state: &AppState, user_id: Id) -> ApiResult<()> {
     if state.cache().is_instance_admin(user_id) {
         Ok(())
     } else {
@@ -89,6 +89,7 @@ pub async fn user_detail(
         sessions: db::auth::list_sessions(db, user).await?.len() as u32,
         storage_bytes: db::attachments::total_size_of(db, user).await?,
         spaces,
+        email: db::email::address(db, user).await?,
     }))
 }
 
@@ -145,6 +146,9 @@ pub async fn update_settings(
             }
             before.as_ref().clone()
         });
+    if changed.email.mode == EmailMode::Required && !crate::email::is_tested(&state, &changed) {
+        fields.add("email.mode", "needs a test mail first: send one below");
+    }
     fields.finish()?;
     let old = live_config::values(&before);
     let new = live_config::values(&changed);

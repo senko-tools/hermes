@@ -93,3 +93,13 @@ topics = ["gateway", "voice", "auth"]
 enabled = false                     # serve the desktop app's updates at /updates (each app checks their signature)
 accept_uploads = false              # take new releases, if signed with one of the keys
 public_keys = []                    # base64; none = the keys this server was built with
+
+[email]
+mode = "off"                        # "off" | "optional" | "required" (new accounts need an address; counts once a test mail was sent in the app)
+smtp_host = ""                      # your mail provider's SMTP server
+smtp_port = 587
+smtp_security = "starttls"          # "starttls" (587) | "tls" (465) | "none" (only a mail server on this machine)
+smtp_user = ""
+smtp_password_file = ""             # a file with only the password in it
+from = ""                           # e.g. "Hermes <no-reply@example.org>"
+ca_file = ""                        # empty = the system's certificate authorities

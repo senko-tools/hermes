@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO email_codes (code_hash, purpose, user_id, email, expires_at)\n         VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f134db0050b5fe01bf8e81ae93abb7867c742ed7feb2ebfd42382bb81458bb3c"
+}

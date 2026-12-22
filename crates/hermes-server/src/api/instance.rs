@@ -24,6 +24,7 @@ pub async fn get(State(state): State<Arc<AppState>>) -> Json<InstanceResponse> {
         },
         features: features(),
         deletion_grace_days: config.accounts.deletion_grace_days,
+        email: crate::email::mode(&state),
     })
 }
 
@@ -35,6 +36,7 @@ pub fn info(state: &AppState) -> InstanceInfo {
         limits: config.instance_limits(),
         features: features(),
         deletion_grace_days: config.accounts.deletion_grace_days,
+        email: crate::email::mode(state),
     }
 }
 

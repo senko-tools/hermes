@@ -204,6 +204,7 @@ pub async fn export(State(state): State<Arc<AppState>>, auth: Auth) -> ApiResult
             })
         })
         .collect();
+    let email = db::email::address(db, auth.user_id).await?;
     let sessions = db::auth::list_sessions(db, auth.user_id).await?;
     let sessions: Vec<Value> = sessions
         .iter()
@@ -230,6 +231,7 @@ pub async fn export(State(state): State<Arc<AppState>>, auth: Auth) -> ApiResult
         "exported_at": now_ms(),
         "user": me.user,
         "privacy": me.privacy,
+        "email": email,
         "instance_admin": me.instance_admin,
         "spaces": spaces,
         "friends": cache.relationships_of(auth.user_id),

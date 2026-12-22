@@ -11,6 +11,7 @@ mod channels;
 pub mod conn_limit;
 pub mod devices;
 mod dms;
+mod email;
 mod emojis;
 mod friends;
 pub(crate) mod instance;
@@ -95,6 +96,30 @@ pub fn router(state: Arc<AppState>) -> Router {
                 limits.login_attempts_per_minute.saturating_mul(2),
             ),
         )
+        .route(
+            "/auth/email-code",
+            ratelimit::limit_login(
+                post(email::register_code),
+                trusted,
+                limits.login_attempts_per_minute,
+            ),
+        )
+        .route(
+            "/auth/reset",
+            ratelimit::limit_login(
+                post(email::ask_reset),
+                trusted,
+                limits.login_attempts_per_minute,
+            ),
+        )
+        .route(
+            "/auth/reset/finish",
+            ratelimit::limit_login(
+                post(email::finish_reset),
+                trusted,
+                limits.login_attempts_per_minute,
+            ),
+        )
         .route("/auth/logout", post(auth::logout))
         .route("/auth/sessions", get(auth::list_sessions))
         .route(
@@ -107,6 +132,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(users::change_password).layer(DefaultBodyLimit::max(key_recovery::BODY_LIMIT)),
         )
         .route("/users/@me/username", post(users::change_username))
+        .route("/users/@me/email", get(email::get).post(email::set))
+        .route("/users/@me/email/confirm", post(email::confirm))
+        .route("/users/@me/email/remove", post(email::remove))
+        .route("/admin/email/test", post(email::test))
         .route("/users/@me/devices", put(devices::register))
         .route("/users/devices", post(devices::query))
         .route(

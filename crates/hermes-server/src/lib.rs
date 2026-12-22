@@ -8,6 +8,7 @@ pub mod cli;
 pub mod config;
 pub mod console;
 pub mod db;
+pub mod email;
 pub mod files;
 pub mod gateway;
 pub mod health;
