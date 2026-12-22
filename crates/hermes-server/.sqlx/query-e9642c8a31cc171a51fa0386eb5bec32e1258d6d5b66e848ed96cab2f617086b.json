@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO channels (id, space_id, kind, parent_id, name, topic, position, bitrate,\n                               user_limit, slowmode_secs, owner_id, thread, created_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "e9642c8a31cc171a51fa0386eb5bec32e1258d6d5b66e848ed96cab2f617086b"
+}

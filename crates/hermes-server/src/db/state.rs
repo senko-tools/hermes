@@ -48,6 +48,8 @@ pub struct Snapshot {
     /// `overrides` and `recipients` are empty; they come in `overrides` and `dm_recipients`.
     pub channels: Vec<Channel>,
     pub overrides: Vec<(Id, Override)>,
+    /// How many messages each thread has.
+    pub thread_messages: Vec<(Id, u32)>,
     pub dm_recipients: Vec<DmRecipientRow>,
     pub relationships: Vec<super::friends::Row>,
     pub blocks: Vec<(Id, Id)>,
@@ -85,6 +87,7 @@ pub async fn load(pool: &SqlitePool) -> Result<Snapshot, sqlx::Error> {
         member_roles: member_roles(pool).await?,
         channels: channels(pool).await?,
         overrides: overrides(pool).await?,
+        thread_messages: thread_messages(pool).await?,
         dm_recipients: dm_recipients(pool).await?,
         relationships: super::friends::all(pool).await?,
         blocks: blocks(pool).await?,
@@ -239,9 +242,9 @@ fn channel_kind(kind: &str) -> Result<ChannelKind, sqlx::Error> {
 
 async fn channels(pool: &SqlitePool) -> Result<Vec<Channel>, sqlx::Error> {
     sqlx::query!(
-        "SELECT id, space_id, kind, parent_id, name, topic, position, bitrate, user_limit,
-                slowmode_secs, owner_id, last_message_id
-         FROM channels"
+        r#"SELECT id, space_id, kind, parent_id, name, topic, position, bitrate, user_limit,
+                slowmode_secs, owner_id, last_message_id, thread AS "thread: bool"
+         FROM channels"#
     )
     .fetch_all(pool)
     .await?
@@ -250,7 +253,11 @@ async fn channels(pool: &SqlitePool) -> Result<Vec<Channel>, sqlx::Error> {
         Ok(Channel {
             id: Id::from_i64(r.id),
             space_id: r.space_id.map(Id::from_i64),
-            kind: channel_kind(&r.kind)?,
+            kind: if r.thread {
+                ChannelKind::Thread
+            } else {
+                channel_kind(&r.kind)?
+            },
             parent_id: r.parent_id.map(Id::from_i64),
             name: r.name,
             topic: r.topic,
@@ -268,6 +275,19 @@ async fn channels(pool: &SqlitePool) -> Result<Vec<Channel>, sqlx::Error> {
             request: false,
         })
     })
+    .collect()
+}
+
+async fn thread_messages(pool: &SqlitePool) -> Result<Vec<(Id, u32)>, sqlx::Error> {
+    sqlx::query!(
+        r#"SELECT c.id, COUNT(*) AS "count!: i64" FROM channels c
+           JOIN messages m ON m.channel_id = c.id AND m.deleted = 0
+           WHERE c.thread = 1 GROUP BY c.id"#
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|r| Ok((Id::from_i64(r.id), int(r.count, "messages")?)))
     .collect()
 }
 

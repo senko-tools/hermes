@@ -243,6 +243,48 @@ pub async fn pinned(
     )
 }
 
+/// These messages of a channel, deleted ones too.
+pub async fn by_ids(
+    e: impl SqliteExecutor<'_>,
+    channel_id: Id,
+    ids: &[Id],
+) -> Result<Vec<MessageRow>, sqlx::Error> {
+    let channel_id = channel_id.to_i64();
+    let ids = id_list(ids);
+    rows(
+        sqlx::query_as!(
+            Raw,
+            r#"SELECT id, channel_id, author_id, content, reply_to_id, edited_at,
+                      deleted AS "deleted: bool", pinned AS "pinned: bool", kind, e2ee
+               FROM messages
+               WHERE channel_id = ? AND id IN (SELECT value FROM json_each(?))"#,
+            channel_id,
+            ids
+        )
+        .fetch_all(e)
+        .await?,
+    )
+}
+
+/// How many messages each of these channels has.
+pub async fn counts(
+    e: impl SqliteExecutor<'_>,
+    channel_ids: &[Id],
+) -> Result<Vec<(Id, u32)>, sqlx::Error> {
+    let ids = id_list(channel_ids);
+    sqlx::query!(
+        r#"SELECT channel_id, COUNT(*) AS "count!: i64" FROM messages
+           WHERE deleted = 0 AND channel_id IN (SELECT value FROM json_each(?))
+           GROUP BY channel_id"#,
+        ids
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| Ok((Id::from_i64(r.channel_id), int(r.count, "messages")?)))
+    .collect()
+}
+
 /// `(id, author_id, content, deleted)` of the given messages, for reply excerpts.
 pub async fn reply_refs(
     e: impl SqliteExecutor<'_>,

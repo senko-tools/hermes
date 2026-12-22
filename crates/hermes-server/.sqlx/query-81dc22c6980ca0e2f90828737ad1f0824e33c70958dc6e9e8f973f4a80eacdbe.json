@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.id, COUNT(*) AS \"count!: i64\" FROM channels c\n           JOIN messages m ON m.channel_id = c.id AND m.deleted = 0\n           WHERE c.thread = 1 GROUP BY c.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channels",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "count!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "81dc22c6980ca0e2f90828737ad1f0824e33c70958dc6e9e8f973f4a80eacdbe"
+}

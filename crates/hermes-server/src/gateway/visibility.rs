@@ -66,7 +66,8 @@ pub fn publish_changes(state: &AppState, space_id: Id, before: &Visible) -> Visi
             };
             for channel_id in now.difference(old) {
                 if let Some(c) = cache.channels.get(channel_id) {
-                    created.push((user_id, c.channel.clone()));
+                    let threads = cache.recent_threads(std::slice::from_ref(&c.channel));
+                    created.push((user_id, c.channel.clone(), threads));
                 }
             }
             for &channel_id in old.difference(now) {
@@ -75,8 +76,11 @@ pub fn publish_changes(state: &AppState, space_id: Id, before: &Visible) -> Visi
         }
         (after, created, deleted)
     };
-    for (user_id, channel) in created {
+    for (user_id, channel, threads) in created {
         state.publish(ServerEvent::ChannelCreate(channel), Audience::User(user_id));
+        for thread in threads {
+            state.publish(ServerEvent::ThreadUpdate(thread), Audience::User(user_id));
+        }
     }
     for (user_id, id) in deleted {
         state.publish(

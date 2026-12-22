@@ -423,7 +423,7 @@ pub async fn ban(
             Audience::Channel(channel_id),
         );
     }
-    crate::messages::publish_last_messages(&state, &last);
+    crate::messages::publish_last_messages(&state, &last).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

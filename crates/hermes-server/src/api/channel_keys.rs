@@ -15,6 +15,7 @@ use hermes_proto::e2ee::{
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
+use hermes_proto::models::ChannelKind;
 use hermes_proto::permissions::Permissions;
 
 use super::{ApiResult, Error, Json, Path, perms, validate};
@@ -34,6 +35,9 @@ fn space_of(cache: &Cache, channel: Id, user: Id) -> ApiResult<Id> {
     let access = perms::channel(cache, channel, user)?;
     access.require(Permissions::VIEW_CHANNEL)?;
     match access.channel.space_id {
+        Some(_) if access.channel.kind == ChannelKind::Thread => Err(Error::bad_request(
+            "A thread uses the keys of the channel it is in",
+        )),
         Some(space) if access.channel.kind.has_messages() => Ok(space),
         _ => Err(Error::bad_request("This channel does not use channel keys")),
     }
@@ -350,7 +354,7 @@ fn readable_channels(cache: &Cache, user: Id) -> Vec<(Id, Id)> {
     cache
         .channels
         .iter()
-        .filter(|(_, c)| c.channel.kind.has_messages())
+        .filter(|(_, c)| c.channel.kind.has_messages() && c.channel.kind != ChannelKind::Thread)
         .filter_map(|(id, c)| Some((*id, c.channel.space_id?)))
         .filter(|(_, space)| {
             cache

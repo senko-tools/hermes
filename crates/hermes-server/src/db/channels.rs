@@ -33,13 +33,19 @@ pub async fn update_channel(
     Ok(())
 }
 
-/// Deletes a channel with its messages and overrides. Children of a deleted category move to the
+/// Deletes a channel with its messages, threads and overrides. Children of a deleted category move to the
 /// top level (`ON DELETE SET NULL`).
 pub async fn delete_channel(
     conn: &mut SqliteConnection,
     channel_id: Id,
 ) -> Result<(), sqlx::Error> {
     let id = channel_id.to_i64();
+    sqlx::query!(
+        "DELETE FROM channels WHERE parent_id = ? AND thread = 1",
+        id
+    )
+    .execute(&mut *conn)
+    .await?;
     sqlx::query!("DELETE FROM channels WHERE id = ?", id)
         .execute(conn)
         .await?;

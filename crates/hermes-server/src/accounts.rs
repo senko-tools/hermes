@@ -309,7 +309,7 @@ pub async fn purge(
             Audience::Channel(channel_id),
         );
     }
-    crate::messages::publish_last_messages(state, &last);
+    crate::messages::publish_last_messages(state, &last).await;
     if let Some(user) = user {
         let audience = state.cache().profile_audience(user_id);
         state.publish(

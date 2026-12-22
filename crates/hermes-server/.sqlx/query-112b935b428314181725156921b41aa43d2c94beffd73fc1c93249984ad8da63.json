@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM channels WHERE parent_id = ? AND thread = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "112b935b428314181725156921b41aa43d2c94beffd73fc1c93249984ad8da63"
+}

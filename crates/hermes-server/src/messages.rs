@@ -4,14 +4,16 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use hermes_proto::models::{
-    Attachment, Mentions, Message, MessageRef, Poll, ReactionSummary, Status, User,
+    Attachment, Mentions, Message, MessageRef, Poll, ReactionSummary, Status, ThreadSummary, User,
 };
 use hermes_proto::permissions::Permissions;
 
 use crate::db;
 use crate::db::messages::MessageRow;
+use crate::gateway::bus::Audience;
 use crate::state::{AppState, Cache};
 use crate::time::SECOND_MS;
 use hermes_proto::e2ee::{Envelope, MessageLock};
@@ -20,9 +22,31 @@ use hermes_proto::e2ee::{Envelope, MessageLock};
 /// `last_message_id`s, and the channels whose value changed go out as `ChannelUpdate`, so clients
 /// drop an unread mark left by a deleted message. A DM goes to each recipient who has it open,
 /// as they see it.
-pub fn publish_last_messages(state: &AppState, changes: &[(Id, Option<Id>)]) {
-    use crate::gateway::bus::Audience;
-    use hermes_proto::gateway::ServerEvent;
+pub async fn publish_last_messages(state: &AppState, changes: &[(Id, Option<Id>)]) {
+    let threads: Vec<Id> = {
+        let cache = state.cache();
+        let is_thread = |id: &Id| cache.thread(*id).is_some();
+        changes.iter().map(|c| c.0).filter(is_thread).collect()
+    };
+    if !threads.is_empty() {
+        match db::messages::counts(&state.db.read, &threads).await {
+            Ok(counts) => {
+                let mut cache = state.cache_mut();
+                for id in &threads {
+                    let count = counts.iter().find(|(c, _)| c == id).map_or(0, |c| c.1);
+                    let last = changes.iter().find(|(c, _)| c == id).and_then(|c| c.1);
+                    if let Some(thread) = cache.channels.get_mut(id) {
+                        thread.messages = count;
+                        thread.channel.last_message_id = last;
+                    }
+                }
+            }
+            Err(err) => tracing::warn!("could not count the messages of threads: {err}"),
+        }
+        for &id in &threads {
+            publish_thread(state, id);
+        }
+    }
 
     let mut events = Vec::new();
     {
@@ -31,7 +55,7 @@ pub fn publish_last_messages(state: &AppState, changes: &[(Id, Option<Id>)]) {
             let Some(cached) = cache.channels.get_mut(&channel_id) else {
                 continue;
             };
-            if cached.channel.last_message_id == last {
+            if cached.channel.last_message_id == last || threads.contains(&channel_id) {
                 continue;
             }
             cached.channel.last_message_id = last;
@@ -57,6 +81,14 @@ pub fn publish_last_messages(state: &AppState, changes: &[(Id, Option<Id>)]) {
     }
     for (event, audience) in events {
         state.publish(event, audience);
+    }
+}
+
+/// Tells those who see it how many messages a thread has now. Nothing for other channels.
+pub fn publish_thread(state: &AppState, id: Id) {
+    let thread = state.cache().thread(id);
+    if let Some(thread) = thread {
+        state.publish(ServerEvent::ThreadUpdate(thread), Audience::Channel(id));
     }
 }
 
@@ -139,6 +171,13 @@ pub async fn to_wire(
             reactions: reactions.remove(&r.id).unwrap_or_default(),
             mentions: mentions.remove(&r.id).unwrap_or_default(),
             poll: polls.remove(&r.id),
+            thread: cache
+                .thread(r.id)
+                .filter(|t| t.messages > 0)
+                .map(|t| ThreadSummary {
+                    messages: t.messages,
+                    last_message_id: t.channel.last_message_id,
+                }),
             nonce: None,
             e2ee: e2ee_of(r.e2ee.as_deref()),
             lock: MessageLock::Plain,

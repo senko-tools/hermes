@@ -82,7 +82,7 @@ async fn retention(state: &AppState, now: i64) -> Result<(), sqlx::Error> {
     }
     if privacy.message_retention_days > 0 || privacy.deleted_message_retention_days > 0 {
         let changed = crate::db::messages::refresh_stale_last_message_ids(&state.db.write).await?;
-        crate::messages::publish_last_messages(state, &changed);
+        crate::messages::publish_last_messages(state, &changed).await;
     }
     if privacy.audit_retention_days > 0 {
         batched(

@@ -82,12 +82,7 @@ pub async fn create(
     Path(space_id): Path<Id>,
     Json(req): Json<CreateChannelRequest>,
 ) -> ApiResult<Json<Channel>> {
-    let in_space = state
-        .cache()
-        .channels
-        .values()
-        .filter(|c| c.channel.space_id == Some(space_id))
-        .count();
+    let in_space = state.cache().space_channels(space_id).count();
     if in_space >= MAX_CHANNELS {
         return Err(Error::new(
             hermes_proto::ErrorCode::BadRequest,
@@ -213,6 +208,11 @@ fn manageable(
         user_id,
         Permissions::MANAGE_CHANNELS | extra,
     )?;
+    if access.channel.kind == ChannelKind::Thread {
+        return Err(Error::bad_request(
+            "Change the channel the thread is in instead",
+        ));
+    }
     let space_id = access
         .channel
         .space_id
@@ -406,6 +406,9 @@ pub async fn delete(
     let children: Vec<Channel> = {
         let mut cache = state.cache_mut();
         cache.channels.remove(&channel_id);
+        cache.channels.retain(|_, c| {
+            c.channel.kind != ChannelKind::Thread || c.channel.parent_id != Some(channel_id)
+        });
         let mut children = Vec::new();
         for child in cache.channels.values_mut() {
             if child.channel.parent_id == Some(channel_id) {
@@ -450,7 +453,7 @@ pub async fn reorder(
                 .channels
                 .get(&p.id)
                 .map(|c| &c.channel)
-                .filter(|c| c.space_id == Some(space_id))
+                .filter(|c| c.space_id == Some(space_id) && c.kind != ChannelKind::Thread)
                 .ok_or_else(unknown)?;
             if !seen.insert(p.id) {
                 return Err(validate::field_error(

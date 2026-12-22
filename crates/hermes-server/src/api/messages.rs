@@ -32,9 +32,11 @@ use crate::time::now_ms;
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Target {
     perms: Permissions,
-    space_id: Option<Id>,
-    kind: ChannelKind,
+    pub(super) space_id: Option<Id>,
+    pub(super) kind: ChannelKind,
     slowmode_secs: u32,
+    /// Whose keys messages here are sealed with: a thread uses its channel's.
+    keys_of: Id,
 }
 
 impl Target {
@@ -59,11 +61,13 @@ pub(super) fn target(
     if !channel.kind.has_messages() {
         return Err(Error::bad_request("Categories have no messages"));
     }
+    let ruling = cache.ruling_channel(channel_id).unwrap_or(channel);
     Ok(Target {
         perms: access.perms,
         space_id: channel.space_id,
         kind: channel.kind,
-        slowmode_secs: channel.slowmode_secs,
+        slowmode_secs: ruling.slowmode_secs,
+        keys_of: ruling.id,
     })
 }
 
@@ -332,7 +336,7 @@ pub async fn send(
         None => None,
     };
 
-    let (resolved, slowmode, kind) = {
+    let (resolved, slowmode, kind, keys_of) = {
         let cache = state.cache();
         let t = target(&cache, channel_id, auth.user_id, Permissions::SEND_MESSAGES)?;
         no_voice_text(t.kind)?;
@@ -366,7 +370,7 @@ pub async fn send(
         let resolved = messages::resolve_mentions(&cache, channel_id, auth.user_id, t.perms, raw);
         let slowmode = Some(t.slowmode_secs)
             .filter(|&secs| secs > 0 && !t.perms.contains(Permissions::BYPASS_SLOWMODE));
-        (resolved, slowmode, t.kind)
+        (resolved, slowmode, t.kind, t.keys_of)
     };
     // A retry after a lost reply gets the message it already made, whatever has changed since.
     if let Some(id) =
@@ -374,7 +378,7 @@ pub async fn send(
     {
         return send_again(&state, channel_id, id, req.nonce, auth.user_id).await;
     }
-    check_epoch(&state, channel_id, kind, req.e2ee.as_ref()).await?;
+    check_epoch(&state, keys_of, kind, req.e2ee.as_ref()).await?;
     if let Some(reply_id) = req.reply_to_id
         && db::messages::get(&state.db.read, channel_id, reply_id)
             .await?
@@ -442,7 +446,9 @@ pub async fn send(
     if let Some(cached) = state.cache_mut().channels.get_mut(&channel_id) {
         let last = &mut cached.channel.last_message_id;
         *last = (*last).max(Some(row.id));
+        cached.messages += 1;
     }
+    messages::publish_thread(&state, channel_id);
     if !kind.is_private() {
         crate::gateway::last_online::active(&state, auth.user_id);
     }
@@ -490,7 +496,7 @@ pub async fn edit(
     )?;
     no_voice_text(t.kind)?;
     check_encryption(&state, t.kind, e2ee.as_ref())?;
-    check_epoch(&state, channel_id, t.kind, req.e2ee.as_ref()).await?;
+    check_epoch(&state, t.keys_of, t.kind, req.e2ee.as_ref()).await?;
     let mut tx = checking_tx(&state).await?;
     let mut row = live_message(&mut *tx, channel_id, message_id).await?;
     if row.author_id != auth.user_id || row.kind != MessageKind::Default {
@@ -567,7 +573,7 @@ pub async fn delete(
         },
         Audience::Channel(channel_id),
     );
-    messages::publish_last_messages(&state, &last);
+    messages::publish_last_messages(&state, &last).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -635,7 +641,7 @@ pub async fn remove_attachment(
             },
             Audience::Channel(channel_id),
         );
-        messages::publish_last_messages(&state, &last);
+        messages::publish_last_messages(&state, &last).await;
         return Ok(Json(RemoveAttachmentResponse { message: None }));
     }
     let message = one_to_wire(&state, row, auth.user_id).await?;
@@ -713,7 +719,7 @@ pub async fn bulk_delete(
             Audience::Channel(channel_id),
         );
     }
-    messages::publish_last_messages(&state, &last);
+    messages::publish_last_messages(&state, &last).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

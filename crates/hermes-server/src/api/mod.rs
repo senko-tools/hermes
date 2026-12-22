@@ -25,6 +25,7 @@ mod reports;
 mod roles;
 mod search;
 mod spaces;
+mod threads;
 mod users;
 mod validate;
 mod voice;
@@ -267,6 +268,9 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/channels/{id}/messages/{mid}/poll/close",
             post(polls::close),
         )
+        .route("/channels/{id}/messages/{mid}/thread", post(threads::open))
+        .route("/channels/{id}/threads", get(threads::list))
+        .route("/threads/{id}", get(threads::get))
         .route("/channels/{id}/typing", post(messages::typing))
         .route("/channels/{id}/ack", post(messages::ack))
         .route("/attachments", post(attachments::upload))

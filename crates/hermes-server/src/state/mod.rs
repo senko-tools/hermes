@@ -12,8 +12,9 @@ use axum::http::HeaderMap;
 use hermes_proto::gateway::{ServerEvent, SpaceSnapshot};
 use hermes_proto::id::Id;
 use hermes_proto::models::{
-    Channel, CurrentUser, CustomEmoji, Member, Presence, PresenceStatus, PrivacySettings,
-    Relationship, RelationshipKind, Role, Space, SpacePreview, Status, User, VoiceState,
+    Channel, ChannelKind, CurrentUser, CustomEmoji, Member, Presence, PresenceStatus,
+    PrivacySettings, Relationship, RelationshipKind, Role, Space, SpacePreview, Status, Thread,
+    User, VoiceState,
 };
 use hermes_proto::permissions::{self, Permissions};
 
@@ -255,6 +256,10 @@ const TIMED_OUT_LOSES: Permissions = Permissions::SEND_MESSAGES
     .union(Permissions::SPEAK)
     .union(Permissions::STREAM);
 
+/// `ready` has the threads written in within this time, at most this many of a server.
+const RECENT_THREAD_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const RECENT_THREADS: usize = 200;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelState {
     /// `overrides` is filled; `recipients` is always empty because users are cached once, in
@@ -266,6 +271,8 @@ pub struct ChannelState {
     pub closed: Vec<Id>,
     /// Recipients for whom the DM is a message request they have not accepted, sorted.
     pub requests: Vec<Id>,
+    /// How many messages it has; only kept for threads.
+    pub messages: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -427,8 +434,14 @@ impl Cache {
                 recipient_ids: Vec::new(),
                 closed: Vec::new(),
                 requests: Vec::new(),
+                messages: 0,
             };
             cache.channels.insert(state.channel.id, state);
+        }
+        for (channel_id, messages) in s.thread_messages {
+            if let Some(state) = cache.channels.get_mut(&channel_id) {
+                state.messages = messages;
+            }
         }
         for (channel_id, o) in s.overrides {
             if let Some(state) = cache.channels.get_mut(&channel_id) {
@@ -476,6 +489,7 @@ impl Cache {
                 recipient_ids,
                 closed: Vec::new(),
                 requests: Vec::new(),
+                messages: 0,
             },
         );
     }
@@ -508,12 +522,39 @@ impl Cache {
         }
     }
 
-    /// The channels of a space, in no particular order.
+    /// The channels of a space without its threads, in no particular order.
     pub fn space_channels(&self, space_id: Id) -> impl Iterator<Item = &Channel> {
         self.channels
             .values()
             .map(|c| &c.channel)
-            .filter(move |c| c.space_id == Some(space_id))
+            .filter(move |c| c.space_id == Some(space_id) && c.kind != ChannelKind::Thread)
+    }
+
+    pub fn thread(&self, id: Id) -> Option<Thread> {
+        let state = self.channels.get(&id)?;
+        (state.channel.kind == ChannelKind::Thread).then(|| Thread {
+            channel: state.channel.clone(),
+            messages: state.messages,
+        })
+    }
+
+    /// The threads in a channel, in no particular order.
+    pub fn threads_of(&self, channel_id: Id) -> impl Iterator<Item = Thread> + '_ {
+        self.channels
+            .values()
+            .filter(move |c| {
+                c.channel.kind == ChannelKind::Thread && c.channel.parent_id == Some(channel_id)
+            })
+            .filter_map(|c| self.thread(c.channel.id))
+    }
+
+    /// The channel whose permissions, slow mode and keys count for `id`: a thread's parent.
+    pub fn ruling_channel(&self, id: Id) -> Option<&Channel> {
+        let channel = &self.channels.get(&id)?.channel;
+        if channel.kind != ChannelKind::Thread {
+            return Some(channel);
+        }
+        Some(&self.channels.get(&channel.parent_id?)?.channel)
     }
 
     pub fn is_member(&self, space_id: Id, user_id: Id) -> bool {
@@ -540,6 +581,7 @@ impl Cache {
             .channels
             .values()
             .filter(|c| c.channel.space_id == Some(space_id))
+            .filter(|c| c.channel.kind != ChannelKind::Thread)
             .filter(|c| {
                 self.channel_permissions(c.channel.id, user_id)
                     .contains(Permissions::VIEW_CHANNEL)
@@ -547,6 +589,7 @@ impl Cache {
             .map(|c| c.channel.clone())
             .collect();
         channels.sort_by_key(|c| (c.position, c.id));
+        let threads = self.recent_threads(&channels);
         let mut member_ids: Vec<(i64, Id)> = state
             .members
             .iter()
@@ -575,7 +618,30 @@ impl Cache {
             members,
             voice_states,
             emojis: state.emojis.clone(),
+            threads,
         })
+    }
+
+    /// The threads of these channels someone wrote in lately, the latest first.
+    pub fn recent_threads(&self, channels: &[Channel]) -> Vec<Thread> {
+        let since = u64::try_from(crate::time::now_ms() - RECENT_THREAD_MS).unwrap_or(0);
+        let visible: HashSet<Id> = channels.iter().map(|c| c.id).collect();
+        let mut recent: Vec<&ChannelState> = self
+            .channels
+            .values()
+            .filter(|c| c.channel.kind == ChannelKind::Thread)
+            .filter(|c| c.channel.parent_id.is_some_and(|p| visible.contains(&p)))
+            .filter(|c| {
+                let last = c.channel.last_message_id;
+                last.is_some_and(|last| last.timestamp_ms() >= since)
+            })
+            .collect();
+        recent.sort_by_key(|c| std::cmp::Reverse(c.channel.last_message_id));
+        recent
+            .into_iter()
+            .take(RECENT_THREADS)
+            .filter_map(|c| self.thread(c.channel.id))
+            .collect()
     }
 
     /// A server's own emoji and the server it is from.
@@ -879,7 +945,10 @@ impl Cache {
         let Some(state) = self.channels.get(&channel_id) else {
             return Permissions::empty();
         };
-        let Some(space_id) = state.channel.space_id else {
+        let Some(channel) = self.ruling_channel(channel_id) else {
+            return Permissions::empty();
+        };
+        let Some(space_id) = channel.space_id else {
             return if state.recipient_ids.binary_search(&user_id).is_ok() {
                 Permissions::DM_RECIPIENT
             } else {
@@ -897,7 +966,7 @@ impl Cache {
             &space.roles,
             user_id,
             &member.role_ids,
-            Some(&state.channel),
+            Some(channel),
         );
         // Owners and administrators cannot be silenced.
         if member
