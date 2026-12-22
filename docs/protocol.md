@@ -343,7 +343,8 @@ the sign-in secret made with it wherever a password is asked for: `POST /auth/lo
 `PUT /users/@me/key-backup`, stored in the same transaction) and `keep_sessions`; without `backup`, an existing password
 lock is removed and `locks.relock` is set. A key backup has `locks` (`password`, `recovery`, `relock`); a `PUT` without
 them keeps those there are. `PUT /users/@me/devices` takes `account: true` for the account's own key pair, which belongs
-to no session and replaces the one before it.
+to no session and replaces the one before it. Its `vouch` (`by`, `signature`) is a device of the account saying so, and
+is handed on in the device lists; the clients check it, not the server.
 
 Email (404 where `GET /instance` says `"email": "off"`): `POST /auth/email-code` mails a code that
 `POST /auth/register` takes with the address (`email`, `email_code`); `POST /auth/reset` takes a name or an address

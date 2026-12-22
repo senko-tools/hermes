@@ -185,6 +185,10 @@ device. So what is written while every device is signed out can still be read la
 approved devices hands it the channel's key: approving a person's device lets in all of that person's devices. *Someone
 may know my password* replaces it when changing the password.
 
+The device that registers the account's key pair signs it (`vouch`). Whoever already knows that device checks the
+signature and gets no "new device" notice for the pair; without a valid one, or signed by a device they were not told
+about yet, it is a new device like any other. My own devices take no one's word: a pair is mine if its secret is here.
+
 What it costs, said plainly:
 
 - Whoever steals the server's data can guess passwords against the lock, each guess costing the Argon2id work above. A

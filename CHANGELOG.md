@@ -53,6 +53,8 @@ How to write it:
 - A new device that got only some of a channel's keys now gets the rest too, and a wrong key handed over by someone is turned down and replaced
 - In channels where new devices need approval, a new key no longer goes to devices nobody approved, and approving someone now works where earlier messages are hidden
 - The overlay's settings in Settings, Voice (show the overlay and its opacity) now save; before, they flipped straight back
+- Signing out while a channel of that account was open left an empty channel and an error behind
+- The choices in the "This chat isn't end-to-end encrypted" popup no longer run over its edge
 
 ## 1.5.1
 
