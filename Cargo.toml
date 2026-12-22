@@ -77,6 +77,7 @@ resvg = "=0.45.1"                                            # SVG pictures are 
 png = "=0.18.1"                                              # animated PNG output (the GIF encoder has no soft alpha)
 libwebp-sys = "=0.14.4"                                      # animated WebP in the client: ~3.6x faster than image-webp (approved 2026-11-21, #60)
 zstd = { version = "=0.13.4", default-features = false }     # files are compressed before they are encrypted
+qbsdiff = "=1.4.4"                                           # smaller update patches for programs (approved 2026-12-22)
 bitflags = "=2.13.2"
 
 # Client networking

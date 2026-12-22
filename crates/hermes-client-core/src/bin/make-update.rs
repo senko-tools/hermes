@@ -6,13 +6,16 @@
 //!     workflow) and its public half (HERMES_UPDATE_PUBLIC_KEY, built into the app)
 //! make-update build --dir <app folder> --version <1.3.0> --out <folder> [--previous <folder>]...
 //!                   [--platform windows|linux]
-//!     with UPDATE_SIGNING_KEY set: every file of the app compressed, patches from the same files
-//!     in each previous release's folder, and the signed update-manifest.json (Linux:
-//!     update-manifest-linux.json, its assets named linux-*, beside Windows' in one release)
+//!     every file of the app compressed, patches from the same files in each previous release's
+//!     folder, and update-manifest.json (Linux: update-manifest-linux.json, its assets named
+//!     linux-*, so both may be in one folder); `publish` signs them
 //! make-update publish --dir <folder> --version <1.3.0> --url <release page> --to <store>...
 //!                     [--changelog CHANGELOG.md]
 //!     with UPDATE_SIGNING_KEY set: puts what `build` left in the folder (Windows' and Linux'
 //!     may be together) into update stores (https://chat.example.org/updates), and live
+//! make-update sign --file <SHA256SUMS>
+//!     with UPDATE_SIGNING_KEY set: writes the file's signature beside it (`.sig`), for apps that
+//!     download a whole release
 //! make-update copy --from <store> --to <store>
 //!     copies the newest release from one store to another; needs no key
 //! ```
@@ -25,8 +28,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use base64::Engine as _;
 use ed25519_dalek::{Signer as _, SigningKey};
 use hermes_client_core::updater::{
-    FileEntry, MANIFEST, MANIFEST_LINUX, Manifest, PatchEntry, SIGNATURE, SIGNATURE_LINUX,
-    compress_full, make_patch, sha256_hex,
+    FileEntry, MANIFEST, MANIFEST_LINUX, Manifest, PatchEntry, compress_full, make_patch,
+    sha256_hex,
 };
 
 /// What every asset name starts with: `linux-` for Linux's update files.
@@ -40,10 +43,11 @@ fn main() -> ExitCode {
         Some("keygen") => keygen(),
         Some("build") => build(&args[1..]),
         Some("publish") => publish(&args[1..]),
+        Some("sign") => sign(&args[1..]),
         Some("copy") => copy(&args[1..]),
         _ => Err(
             "usage: make-update keygen | build --dir D --version V --out O [--previous P]... | \
-             publish --dir D --version V --url U --to S... | copy --from S --to S"
+             publish --dir D --version V --url U --to S... | sign --file F | copy --from S --to S"
                 .into(),
         ),
     };
@@ -132,6 +136,14 @@ fn publish(args: &[String]) -> Result<(), String> {
     })
 }
 
+fn sign(args: &[String]) -> Result<(), String> {
+    let file = option(&options(args, &["--file"])?, "--file")?;
+    let bytes = std::fs::read(&file).map_err(|e| format!("{file}: {e}"))?;
+    let signature = signing_key()?.sign(&bytes).to_bytes();
+    let signature = base64::engine::general_purpose::STANDARD.encode(signature);
+    std::fs::write(format!("{file}.sig"), signature).map_err(|e| e.to_string())
+}
+
 fn copy(args: &[String]) -> Result<(), String> {
     let given = options(args, &["--from", "--to"])?;
     let (from, to) = (option(&given, "--from")?, option(&given, "--to")?);
@@ -195,22 +207,15 @@ fn build(args: &[String]) -> Result<(), String> {
         version.ok_or("--version is missing")?,
         out.ok_or("--out is missing")?,
     );
-    let key = signing_key()?;
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
 
     if linux {
         let _ = PREFIX.set("linux-");
     }
-    let (manifest_name, signature_name) = if linux {
-        (MANIFEST_LINUX, SIGNATURE_LINUX)
-    } else {
-        (MANIFEST, SIGNATURE)
-    };
+    let manifest_name = if linux { MANIFEST_LINUX } else { MANIFEST };
     let manifest = make_manifest(&dir, version, &previous, &out)?;
     let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-    let signature = base64::engine::general_purpose::STANDARD.encode(key.sign(&json).to_bytes());
     std::fs::write(out.join(manifest_name), &json).map_err(|e| e.to_string())?;
-    std::fs::write(out.join(signature_name), signature).map_err(|e| e.to_string())?;
     eprintln!(
         "{} files, {} patches",
         manifest.files.len(),

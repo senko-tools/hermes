@@ -7,9 +7,11 @@ use std::time::Duration;
 pub use hermes_proto::updates::Version;
 use serde::Deserialize;
 
-/// Where releases are published.
-pub const RELEASES_API: &str =
-    "https://api.github.com/repos/senko-tools/hermes/releases?per_page=20";
+/// Where the releases are listed.
+fn releases_api() -> String {
+    let repository = crate::updater::repository();
+    format!("https://api.github.com/repos/{repository}/releases?per_page=20")
+}
 
 /// A newer release.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,13 +162,9 @@ fn newest(current: &str, releases: Vec<Release>) -> Option<Update> {
     })
 }
 
-/// Asks the update stores and GitHub (or the update test server, see `updater::TESTING`), and
-/// takes the newest answer, the stores' if they are as new. `Ok(None)` when this is the newest
+/// Asks the update stores and GitHub, and takes the newest answer, the stores' if they are as new. `Ok(None)` when this is the newest
 /// version.
 pub async fn check(current: &str) -> Result<Option<Update>, String> {
-    if let Some(result) = crate::updater::test_check(current).await {
-        return result;
-    }
     let (stores, github) = tokio::join!(crate::updater::check_stores(current), ask_github(current));
     let Some(ours) = stores else {
         return github;
@@ -190,7 +188,7 @@ async fn ask_github(current: &str) -> Result<Option<Update>, String> {
         .build()
         .map_err(|e| e.to_string())?;
     let res = http
-        .get(RELEASES_API)
+        .get(releases_api())
         .header("Accept", "application/vnd.github+json")
         .send()
         .await

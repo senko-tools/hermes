@@ -29,6 +29,7 @@ emojis.workspace = true
 futures-util.workspace = true
 keyring.workspace = true
 notify.workspace = true
+qbsdiff.workspace = true
 quinn.workspace = true
 rand.workspace = true
 reqwest = { workspace = true, features = ["stream", "gzip"] }

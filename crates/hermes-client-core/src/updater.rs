@@ -1,11 +1,12 @@
 //! Updating the desktop app in place, with as little downloaded as possible.
 //!
-//! A release publishes `update-manifest.json`, signed with Ed25519 (`.sig` next to it). It lists
-//! every file of the app with its size and SHA-256, where to get each one whole (compressed),
-//! and patches from the files of recent releases (zstd with the old file as a reference). The
-//! client hashes what it has, and fetches nothing for files that did not change, a patch where
-//! it has a file a patch starts from, and the whole file otherwise. Everything is checked
-//! against the signed hashes before it is used.
+//! Update stores (`hermes_proto::updates`) hold a manifest for each system, signed with Ed25519.
+//! It lists every file of the app with its size and SHA-256, where to get each one whole
+//! (compressed), and patches from the files of recent releases. The client hashes what it has,
+//! and fetches nothing for files that did not change, a patch where it has a file a patch starts
+//! from, and the whole file otherwise. Everything is checked against the signed hashes before it
+//! is used. When no store helps, the whole app comes from the release page instead
+//! ([`crate::update_full`]).
 //!
 //! Installing renames the files in use to `*.old` (Windows allows that for a running program),
 //! moves the new ones in and starts the new version. The new version clears `*.old` once it is
@@ -22,24 +23,10 @@ use hermes_proto::updates::{Envelope, LATEST, Latest, OBJECTS, Version};
 pub use hermes_proto::updates::{FileEntry, Manifest, PatchEntry};
 use sha2::{Digest as _, Sha256};
 
-/// The manifest's name in a release, and its signature's: Windows'.
+/// The manifest's name among the files `make-update build` makes: Windows'.
 pub const MANIFEST: &str = "update-manifest.json";
-pub const SIGNATURE: &str = "update-manifest.json.sig";
-/// Linux's, beside Windows' in the same release (its assets start with `linux-`).
+/// Linux's, which can be beside it (its assets start with `linux-`).
 pub const MANIFEST_LINUX: &str = "update-manifest-linux.json";
-pub const SIGNATURE_LINUX: &str = "update-manifest-linux.json.sig";
-
-/// This system's manifest and signature names.
-fn manifest_names() -> (&'static str, &'static str) {
-    if cfg!(target_os = "linux") {
-        (MANIFEST_LINUX, SIGNATURE_LINUX)
-    } else {
-        (MANIFEST, SIGNATURE)
-    }
-}
-
-/// Where a release's files are downloaded from: `{base}/v{version}/{asset}`.
-pub const DOWNLOADS: &str = "https://github.com/senko-tools/hermes/releases/download";
 
 /// The keys releases may be signed with (base64, with commas between them), built in by the
 /// release workflow. Without one the app cannot update itself and only says that a new version
@@ -56,7 +43,7 @@ fn public_keys(text: &str) -> Vec<VerifyingKey> {
 }
 
 /// Whether one of `keys` made `signature` (base64) for `bytes`.
-fn signed(bytes: &[u8], signature: &str, keys: &[VerifyingKey]) -> bool {
+pub(crate) fn signed(bytes: &[u8], signature: &str, keys: &[VerifyingKey]) -> bool {
     base64::engine::general_purpose::STANDARD
         .decode(signature.trim())
         .ok()
@@ -64,14 +51,6 @@ fn signed(bytes: &[u8], signature: &str, keys: &[VerifyingKey]) -> bool {
         .is_some_and(|signature| {
             (keys.iter()).any(|key| key.verify_strict(bytes, &signature).is_ok())
         })
-}
-
-/// Reads a manifest after checking its signature against `keys`.
-pub fn verify(json: &[u8], signature: &[u8], keys: &[VerifyingKey]) -> Result<Manifest, String> {
-    if !signed(json, &String::from_utf8_lossy(signature), keys) {
-        return Err("the update is not signed by Hermes' release key".to_owned());
-    }
-    read_manifest(json)
 }
 
 /// Reads a manifest that is known to be signed.
@@ -149,6 +128,12 @@ pub struct Plan {
     pub steps: Vec<(FileEntry, How)>,
 }
 
+/// An update that is downloaded, checked and unpacked: [`install`] is next.
+pub struct Ready {
+    pub plan: Plan,
+    pub staging: PathBuf,
+}
+
 impl Plan {
     /// Bytes to download.
     pub fn total(&self) -> u64 {
@@ -206,8 +191,26 @@ fn window_log(len: usize) -> u32 {
     (usize::BITS - len.max(1 << 20).leading_zeros()).clamp(20, MAX_WINDOW_LOG)
 }
 
-/// A patch that makes `new` out of `old` (zstd, `old` as the reference).
+/// What bsdiff patches start with; zstd's start with zstd's own mark.
+const BSDIFF: &[u8] = b"BSDIFF40";
+
+/// A patch that makes `new` out of `old`: the smaller of two kinds. bsdiff is made for programs,
+/// where a change moves the addresses in all of the code; zstd (`old` as the reference) does
+/// better on some other files.
 pub fn make_patch(old: &[u8], new: &[u8], level: i32) -> std::io::Result<Vec<u8>> {
+    let zstd = make_zstd_patch(old, new, level)?;
+    let mut bsdiff = Vec::new();
+    qbsdiff::Bsdiff::new(old, new)
+        .compression_level(9)
+        .compare(std::io::Cursor::new(&mut bsdiff))?;
+    Ok(if bsdiff.len() < zstd.len() {
+        bsdiff
+    } else {
+        zstd
+    })
+}
+
+fn make_zstd_patch(old: &[u8], new: &[u8], level: i32) -> std::io::Result<Vec<u8>> {
     use zstd::stream::raw::{CParameter, Encoder};
     let mut encoder = Encoder::with_ref_prefix(level, old)?;
     encoder.set_parameter(CParameter::WindowLog(window_log(old.len().max(new.len()))))?;
@@ -220,11 +223,15 @@ pub fn make_patch(old: &[u8], new: &[u8], level: i32) -> std::io::Result<Vec<u8>
 
 /// The file a patch makes from `old`.
 pub fn apply_patch(old: &[u8], patch: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    if patch.starts_with(BSDIFF) {
+        qbsdiff::Bspatch::new(patch)?.apply(old, &mut out)?;
+        return Ok(out);
+    }
     use zstd::stream::raw::{DParameter, Decoder};
     let mut decoder = Decoder::with_ref_prefix(old)?;
     decoder.set_parameter(DParameter::WindowLogMax(MAX_WINDOW_LOG))?;
     let mut reader = zstd::stream::zio::Reader::new(patch, decoder);
-    let mut out = Vec::new();
     reader.read_to_end(&mut out)?;
     Ok(out)
 }
@@ -242,20 +249,22 @@ fn decompress_full(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// What the updater is doing, for its window.
+/// What the updater is doing, for its window. Each step comes once, in this order; only going over
+/// to the full download starts them again.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stage {
     Checking,
-    /// `file` of the update, bytes done of all bytes.
+    /// Bytes done of all bytes. `full`: the whole app, as no update store could help.
     Downloading {
-        version: String,
+        done: u64,
+        total: u64,
+        full: bool,
+    },
+    /// Bytes made of all bytes the new files have; 0 of 0 while that is not known.
+    Unpacking {
         done: u64,
         total: u64,
     },
-    Patching {
-        file: String,
-    },
-    Verifying,
     Installing,
     Restarting,
     UpToDate,
@@ -295,82 +304,54 @@ pub fn http() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Whether this build listens to `HERMES_UPDATE_URL` and `HERMES_UPDATE_KEY`: debug builds, and
-/// release builds made with `HERMES_UPDATE_TESTING=1` set at build time (to try updating on one
-/// PC, see docs/desktop-client.md). Official releases never set it, so their updates only come
-/// from GitHub and only with the built-in key.
+/// Whether this build listens to `HERMES_UPDATE_SOURCES`, `HERMES_UPDATE_DOWNLOADS` and
+/// `HERMES_UPDATE_KEY` in the environment: debug builds, and release builds made with
+/// `HERMES_UPDATE_TESTING=1` set at build time (to try updating on one PC, see
+/// docs/desktop-client.md). Official releases never set it, so their updates only come from the
+/// places built in and only with the built-in key.
 pub const TESTING: bool = cfg!(debug_assertions) || option_env!("HERMES_UPDATE_TESTING").is_some();
 
-/// The test server's address, when testing.
-fn test_url() -> Option<String> {
-    if !TESTING {
-        return None;
-    }
-    let url = std::env::var("HERMES_UPDATE_URL").ok()?;
-    Some(url.trim_end_matches('/').to_owned())
+/// A setting of the build, which the environment may replace when [`TESTING`]. Empty is unset:
+/// that is how the release workflow passes a variable the repository does not have.
+fn setting(name: &str, built_in: Option<&str>) -> Option<String> {
+    (TESTING.then(|| std::env::var(name).ok()).flatten())
+        .or_else(|| built_in.map(str::to_owned))
+        .map(|value| value.trim().trim_end_matches('/').to_owned())
+        .filter(|value| !value.is_empty())
 }
 
-/// Where a release's files are: the test server when testing, else GitHub.
-fn base_url(version: &str) -> String {
-    if let Some(url) = test_url() {
-        return url;
+/// The GitHub repository whose releases these builds follow, `owner/name`. The release workflow
+/// builds in the one it runs in, so a fork follows its own.
+pub fn repository() -> &'static str {
+    match option_env!("HERMES_UPDATE_REPO") {
+        Some(repository) if !repository.is_empty() => repository,
+        _ => "senko-tools/hermes",
     }
-    format!("{DOWNLOADS}/v{version}")
 }
 
-/// When testing: the version the test server offers, checked like a real update. `None` when
-/// not testing, so the update check asks GitHub as usual.
-pub async fn test_check(current: &str) -> Option<Result<Option<crate::update::Update>, String>> {
-    let base = test_url()?;
-    Some(
-        async {
-            let keys = keys();
-            let http = http()?;
-            let (manifest_name, signature_name) = manifest_names();
-            let json = get_all(&http, &format!("{base}/{manifest_name}")).await?;
-            let signature = get_all(&http, &format!("{base}/{signature_name}")).await?;
-            let manifest = verify(&json, &signature, &keys)?;
-            let newer = match (
-                crate::update::Version::parse(&manifest.version),
-                crate::update::Version::parse(current),
-            ) {
-                (Some(offered), Some(current)) => offered > current,
-                _ => false,
-            };
-            tracing::info!(
-                "update test server {base} offers {} (newer: {newer})",
-                manifest.version
-            );
-            Ok(newer.then(|| crate::update::Update {
-                version: manifest.version,
-                url: base.clone(),
-                // The test server has none.
-                notes: Vec::new(),
-            }))
-        }
-        .await,
+/// Where a release's own files are: `{downloads}/v{version}/{file}`. GitHub's, unless
+/// `HERMES_UPDATE_DOWNLOADS` names another place laid out like that.
+fn downloads() -> String {
+    setting(
+        "HERMES_UPDATE_DOWNLOADS",
+        option_env!("HERMES_UPDATE_DOWNLOADS"),
     )
+    .unwrap_or_else(|| format!("https://github.com/{}/releases/download", repository()))
 }
 
-/// The keys to check with: `HERMES_UPDATE_KEY` when [`TESTING`], else the built-in ones.
+/// The keys to check with.
 fn keys() -> Vec<VerifyingKey> {
-    if TESTING && let Ok(text) = std::env::var("HERMES_UPDATE_KEY") {
-        return public_keys(&text);
-    }
-    public_keys(option_env!("HERMES_UPDATE_PUBLIC_KEY").unwrap_or_default())
+    let built_in = option_env!("HERMES_UPDATE_PUBLIC_KEY");
+    public_keys(&setting("HERMES_UPDATE_KEY", built_in).unwrap_or_default())
 }
 
-/// The update stores to ask (`https://chat.example.org/updates`, with commas between them),
-/// built in like the keys; `HERMES_UPDATE_SOURCES` when [`TESTING`]. They need not be trusted:
-/// what they give is checked against the keys.
+/// The update stores to ask (`https://chat.example.org/updates`, with commas between them). They
+/// need not be trusted: what they give is checked against the keys.
 fn sources() -> Vec<String> {
-    let list = (TESTING.then(|| std::env::var("HERMES_UPDATE_SOURCES").ok()))
-        .flatten()
-        .unwrap_or_else(|| {
-            let built_in = option_env!("HERMES_UPDATE_SOURCES");
-            built_in.unwrap_or_default().to_owned()
-        });
-    list.split(',')
+    let built_in = option_env!("HERMES_UPDATE_SOURCES");
+    setting("HERMES_UPDATE_SOURCES", built_in)
+        .unwrap_or_default()
+        .split(',')
         .map(|s| s.trim().trim_end_matches('/').to_owned())
         .filter(|s| !s.is_empty())
         .collect()
@@ -522,7 +503,7 @@ fn self_managed(dir: &Path) -> bool {
     writable
 }
 
-async fn get_all(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+pub(crate) async fn get_all(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
     let res = http.get(url).send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         return Err(format!("{url} answered {}", res.status()));
@@ -530,29 +511,90 @@ async fn get_all(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
     Ok(res.bytes().await.map_err(|e| e.to_string())?.to_vec())
 }
 
-/// Fetches and checks `version`'s manifest, and works out what this install needs.
-pub async fn prepare(version: &str) -> Result<Plan, String> {
+/// Why an update did not come.
+pub(crate) enum Fault {
+    /// The source's: another one may do better.
+    Source(String),
+    /// This computer's (a full disk, say): it would go wrong from anywhere.
+    Here(String),
+}
+
+/// Something went wrong with this computer's files.
+fn here(what: &Path) -> impl FnOnce(std::io::Error) -> Fault {
+    move |err| Fault::Here(format!("{}: {err}", what.display()))
+}
+
+/// Gets what this install needs to become `version`, from the update stores or, when they cannot
+/// help, whole from the release page. `None` when nothing is different. `progress` hears about
+/// every stage; what was cut off goes on from where it stopped.
+pub async fn get(
+    version: &str,
+    progress: impl Fn(Stage) + Send + Sync,
+) -> Result<Option<Ready>, String> {
     if !available() {
         return Err("this copy of Hermes cannot update itself".into());
     }
-    let keys = keys();
-    let dir = install_dir().ok_or("the app's folder is unknown")?;
-    let http = http()?;
-    let (manifest, sources) = match from_stores(&http, sources(), version, &keys).await {
-        Some(found) => found,
-        None => {
-            let base = base_url(version);
-            let (manifest_name, signature_name) = manifest_names();
-            let json = get_all(&http, &format!("{base}/{manifest_name}")).await?;
-            let signature = get_all(&http, &format!("{base}/{signature_name}")).await?;
-            (verify(&json, &signature, &keys)?, vec![base])
-        }
+    let install = install_dir().ok_or("the app's folder is unknown")?;
+    let staging = staging_dir(version).ok_or("no place to keep the download")?;
+    let from = Places {
+        stores: sources(),
+        downloads: downloads(),
+        keys: keys(),
     };
+    let plan = get_into(&http()?, &from, version, &install, &staging, &progress).await?;
+    Ok((!plan.is_empty()).then_some(Ready { plan, staging }))
+}
+
+/// Where updates come from, and whose they have to be.
+struct Places {
+    stores: Vec<String>,
+    downloads: String,
+    keys: Vec<VerifyingKey>,
+}
+
+/// [`get`] for the app in `install`, with the new files going to `staging`.
+async fn get_into(
+    http: &reqwest::Client,
+    from: &Places,
+    version: &str,
+    install: &Path,
+    staging: &Path,
+    progress: &(impl Fn(Stage) + Send + Sync),
+) -> Result<Plan, String> {
+    match small_update(http, from, version, install, staging, progress).await {
+        Ok(plan) => return Ok(plan),
+        Err(Fault::Here(err)) => return Err(err),
+        Err(Fault::Source(why)) => tracing::info!("update {version}: {why}; getting all of it"),
+    }
+    let release = format!("{}/v{version}", from.downloads);
+    crate::update_full::get(
+        http, &release, version, &from.keys, install, staging, progress,
+    )
+    .await
+    .map_err(|fault| match fault {
+        Fault::Source(why) | Fault::Here(why) => why,
+    })
+}
+
+/// Only what changed, from the update stores.
+async fn small_update(
+    http: &reqwest::Client,
+    from: &Places,
+    version: &str,
+    install: &Path,
+    staging: &Path,
+    progress: &(impl Fn(Stage) + Send + Sync),
+) -> Result<Plan, Fault> {
+    let (manifest, sources) = from_stores(http, from.stores.clone(), version, &from.keys)
+        .await
+        .ok_or_else(|| Fault::Source("no update store has it".into()))?;
+    let dir = install.to_owned();
     let have = move |path: &str| file_sha256(&dir.join(path));
     let mut plan = tokio::task::spawn_blocking(move || plan(&manifest, have))
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Fault::Here(e.to_string()))?;
     plan.sources = sources;
+    download_into(http, &plan, install, staging, progress).await?;
     Ok(plan)
 }
 
@@ -565,21 +607,22 @@ async fn fetch(
     size: u64,
     part: &Path,
     got: impl Fn(u64),
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let mut why = "there is nowhere to download it from".to_owned();
     for source in sources {
-        match fetch_from(http, source, asset, size, part, &got).await {
+        match fetch_from(http, &format!("{source}/{asset}"), size, part, &got).await {
             Ok(()) if is_the_object(asset, part) => return Ok(()),
             Ok(()) => {
                 // Not to be gone on with from the next source.
                 let _ = std::fs::remove_file(part);
                 why = format!("{asset} is not the file the release has");
             }
-            Err(err) => why = err,
+            Err(Fault::Source(err)) => why = err,
+            Err(here) => return Err(here),
         }
         tracing::warn!("update: {source}: {why}");
     }
-    Err(why)
+    Err(Fault::Source(why))
 }
 
 /// A store's file is named by its hash; one of a GitHub release is checked once unpacked.
@@ -589,27 +632,33 @@ fn is_the_object(asset: &str, part: &Path) -> bool {
         .is_none_or(|hash| file_sha256(part).as_deref() == Some(hash))
 }
 
-async fn fetch_from(
+/// Fetches the `size` bytes at `url` into `part`, from where an earlier try stopped.
+pub(crate) async fn fetch_from(
     http: &reqwest::Client,
-    source: &str,
-    asset: &str,
+    url: &str,
     size: u64,
     part: &Path,
     report: &impl Fn(u64),
-) -> Result<(), String> {
-    let mut got = std::fs::metadata(part).map_or(0, |m| m.len()).min(size);
+) -> Result<(), Fault> {
+    let lost = |err: reqwest::Error| Fault::Source(err.to_string());
+    let mut got = std::fs::metadata(part).map_or(0, |m| m.len());
+    if got > size {
+        // Of something else.
+        let _ = std::fs::remove_file(part);
+        got = 0;
+    }
     report(got);
     if got == size {
         return Ok(());
     }
-    let mut req = http.get(format!("{source}/{asset}"));
+    let mut req = http.get(url);
     if got > 0 {
         req = req.header("Range", format!("bytes={got}-"));
     }
-    let mut res = req.send().await.map_err(|e| e.to_string())?;
+    let mut res = req.send().await.map_err(lost)?;
     let resumed = res.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     if !res.status().is_success() {
-        return Err(format!("{asset}: the server answered {}", res.status()));
+        return Err(Fault::Source(format!("{url} answered {}", res.status())));
     }
     let mut out = std::fs::OpenOptions::new()
         .create(true)
@@ -617,89 +666,116 @@ async fn fetch_from(
         .append(resumed)
         .truncate(!resumed)
         .open(part)
-        .map_err(|e| e.to_string())?;
+        .map_err(here(part))?;
     if !resumed {
         got = 0;
     }
-    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
-        out.write_all(&chunk).map_err(|e| e.to_string())?;
+    // A connection that says nothing for a while is gone.
+    while let Some(chunk) = tokio::time::timeout(SILENCE, res.chunk())
+        .await
+        .map_err(|_| Fault::Source(format!("{url} stopped answering")))?
+        .map_err(lost)?
+    {
         got += chunk.len() as u64;
-        report(got.min(size));
+        if got > size {
+            break;
+        }
+        out.write_all(&chunk).map_err(here(part))?;
+        report(got);
+    }
+    if got != size {
+        return Err(Fault::Source(format!("{url} did not send all of it")));
     }
     Ok(())
 }
 
-/// Downloads what `plan` needs into its staging folder and rebuilds every changed file there,
-/// checked against the manifest. `progress` hears about every stage. Downloads that were cut
-/// off go on from where they stopped.
-pub async fn download(
-    plan: &Plan,
-    progress: impl Fn(Stage) + Send + Sync,
-) -> Result<PathBuf, String> {
-    let staging = staging_dir(&plan.version).ok_or("no place to keep the download")?;
-    let install = install_dir().ok_or("the app's folder is unknown")?;
-    download_into(&http()?, plan, &install, &staging, progress).await?;
-    Ok(staging)
-}
+/// How long a download may send nothing.
+const SILENCE: Duration = Duration::from_secs(30);
 
-/// [`download`] for the app in `install`, with the new files going to `staging`.
+/// Downloads all that `plan` needs, then rebuilds every changed file in `staging`, checked against
+/// the manifest.
 async fn download_into(
     http: &reqwest::Client,
     plan: &Plan,
     install: &Path,
     staging: &Path,
-    progress: impl Fn(Stage) + Send + Sync,
-) -> Result<(), String> {
-    std::fs::create_dir_all(staging).map_err(|e| e.to_string())?;
+    progress: &(impl Fn(Stage) + Send + Sync),
+) -> Result<(), Fault> {
+    if plan.is_empty() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(staging).map_err(here(staging))?;
     let total = plan.total();
-    let mut done = 0u64;
+    // A source that fails halfway makes the next one start a file again: that is not shown.
+    let most = std::sync::atomic::AtomicU64::new(0);
     let report = |done: u64| {
+        let before = most.fetch_max(done, std::sync::atomic::Ordering::Relaxed);
         progress(Stage::Downloading {
-            version: plan.version.clone(),
-            done,
+            done: done.max(before),
             total,
+            full: false,
         });
     };
-    report(0);
-    for (file, how) in &plan.steps {
-        let asset = match how {
-            How::Patch { asset, .. } | How::Full { asset, .. } => asset,
-        };
+    let mut done = 0;
+    report(done);
+    let mut parts = Vec::new();
+    for (_, how) in &plan.steps {
+        let (How::Patch { asset, .. } | How::Full { asset, .. }) = how;
         let part = staging.join(format!("{}.part", asset.replace('/', "-")));
-        let start = done;
-        let got = |got| report(start + got);
+        let got = |got| report(done + got);
         fetch(http, &plan.sources, asset, how.size(), &part, got).await?;
-        done = start + how.size();
-        progress(Stage::Patching {
-            file: file.path.clone(),
-        });
-        let bytes = std::fs::read(&part).map_err(|e| e.to_string())?;
-        let built = match how {
-            How::Patch { .. } => {
-                std::fs::read(install.join(&file.path)).and_then(|old| apply_patch(&old, &bytes))
-            }
-            How::Full { .. } => decompress_full(&bytes),
-        };
-        let ok = built.as_ref().is_ok_and(|b| sha256_hex(b) == file.sha256);
-        let _ = std::fs::remove_file(&part);
-        if !ok {
-            return Err(format!(
-                "{} did not come out as the release has it; try again",
-                file.path
-            ));
-        }
-        let target = staging.join(&file.path);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&target, built.unwrap_or_default()).map_err(|e| e.to_string())?;
-        keep_permissions(&install.join(&file.path), &target);
+        done += how.size();
+        parts.push(part);
     }
-    progress(Stage::Verifying);
-    for (file, _) in &plan.steps {
-        if file_sha256(&staging.join(&file.path)).as_deref() != Some(file.sha256.as_str()) {
-            return Err(format!("{} changed after it was downloaded", file.path));
-        }
+
+    let total = plan.steps.iter().map(|(file, _)| file.size).sum();
+    let mut done = 0;
+    progress(Stage::Unpacking { done, total });
+    for ((file, how), part) in plan.steps.iter().zip(&parts) {
+        let (file, how, part) = (file.clone(), how.clone(), part.clone());
+        let size = file.size;
+        let (old, target) = (install.join(&file.path), staging.join(&file.path));
+        // Tens of megabytes: not on a thread others wait for.
+        tokio::task::spawn_blocking(move || build(&file, &how, &part, &old, &target))
+            .await
+            .map_err(|e| Fault::Here(e.to_string()))??;
+        done += size;
+        progress(Stage::Unpacking { done, total });
+    }
+    for part in parts {
+        let _ = std::fs::remove_file(part);
+    }
+    Ok(())
+}
+
+/// Makes one new file at `target` out of its download (and `old`, for a patch).
+fn build(file: &FileEntry, how: &How, part: &Path, old: &Path, target: &Path) -> Result<(), Fault> {
+    let bytes = std::fs::read(part).map_err(here(part))?;
+    let built = match how {
+        How::Patch { .. } => std::fs::read(old).and_then(|old| apply_patch(&old, &bytes)),
+        How::Full { .. } => decompress_full(&bytes),
+    };
+    let built = built
+        .ok()
+        .filter(|built| sha256_hex(built) == file.sha256)
+        .ok_or_else(|| {
+            // The next try gets it afresh.
+            let _ = std::fs::remove_file(part);
+            Fault::Source(format!(
+                "{} did not come out as the release has it",
+                file.path
+            ))
+        })?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(here(parent))?;
+    }
+    std::fs::write(target, built).map_err(here(target))?;
+    keep_permissions(old, target);
+    if file_sha256(target).as_deref() != Some(file.sha256.as_str()) {
+        return Err(Fault::Here(format!(
+            "{} changed after it was unpacked",
+            file.path
+        )));
     }
     Ok(())
 }
@@ -707,7 +783,7 @@ async fn download_into(
 /// Unix: the new file gets the old one's permissions (above all, a program stays runnable); a
 /// new file without an extension is taken for a program.
 #[cfg(unix)]
-fn keep_permissions(old: &Path, new: &Path) {
+pub(crate) fn keep_permissions(old: &Path, new: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
     let mode = match std::fs::metadata(old) {
         Ok(meta) => meta.permissions().mode(),
@@ -718,7 +794,7 @@ fn keep_permissions(old: &Path, new: &Path) {
 }
 
 #[cfg(not(unix))]
-fn keep_permissions(_old: &Path, _new: &Path) {}
+pub(crate) fn keep_permissions(_old: &Path, _new: &Path) {}
 
 /// The marker the new version deletes once it is up.
 const STARTED_MARKER: &str = ".update-pending";
@@ -930,7 +1006,7 @@ pub fn human_progress(done: u64, total: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer as _, SigningKey};
+    use ed25519_dalek::SigningKey;
 
     fn entry(path: &str, data: &[u8]) -> FileEntry {
         FileEntry {
@@ -997,33 +1073,45 @@ mod tests {
     }
 
     #[test]
-    fn manifests_need_the_release_signature() {
-        let signing = SigningKey::from_bytes(&[7; 32]);
-        let manifest = Manifest {
-            version: "1.3.0".into(),
-            files: vec![entry("hermes.exe", b"x")],
-            patches: vec![],
+    fn manifests_name_files_inside_the_folder() {
+        let manifest = |path: &str| {
+            serde_json::to_vec(&Manifest {
+                version: "1.3.0".into(),
+                files: vec![entry(path, b"x")],
+                patches: vec![],
+            })
+            .unwrap()
         };
-        let json = serde_json::to_vec(&manifest).unwrap();
-        let sig = base64::engine::general_purpose::STANDARD.encode(signing.sign(&json).to_bytes());
-        let key = [signing.verifying_key()];
-        assert_eq!(verify(&json, sig.as_bytes(), &key).unwrap(), manifest);
-        let mut tampered = json.clone();
-        tampered[5] ^= 1;
-        assert!(verify(&tampered, sig.as_bytes(), &key).is_err());
-        let other = [SigningKey::from_bytes(&[8; 32]).verifying_key()];
-        assert!(verify(&json, sig.as_bytes(), &other).is_err());
+        assert!(read_manifest(&manifest("sub/hermes.exe")).is_ok());
+        for bad in ["../evil.exe", "C:/evil.exe", "/evil", "a\\b", ""] {
+            assert!(read_manifest(&manifest(bad)).is_err(), "{bad}");
+        }
+    }
 
-        let evil = Manifest {
-            files: vec![entry("../evil.exe", b"x")],
-            ..manifest
+    /// Programs get the kind of patch made for them, and patches of the other kind still work.
+    #[test]
+    fn both_kinds_of_patches_work_and_the_smaller_one_is_made() {
+        // Like code after a change near its start: every address behind it moves a little.
+        let code = |shift: u32| -> Vec<u8> {
+            (0..60_000u32)
+                .flat_map(|n| {
+                    let noise = n.wrapping_mul(2_654_435_761).to_le_bytes();
+                    let address = (n * 37 + shift).to_le_bytes();
+                    [
+                        noise[3], noise[2], address[0], address[1], address[2], noise[1],
+                    ]
+                })
+                .collect()
         };
-        let json = serde_json::to_vec(&evil).unwrap();
-        let sig = base64::engine::general_purpose::STANDARD.encode(signing.sign(&json).to_bytes());
-        assert!(
-            verify(&json, sig.as_bytes(), &key).is_err(),
-            "paths stay inside"
-        );
+        let (old, new) = (code(0), code(16));
+        let zstd = make_zstd_patch(&old, &new, 19).unwrap();
+        let patch = make_patch(&old, &new, 19).unwrap();
+        assert!(patch.starts_with(BSDIFF));
+        assert!(patch.len() < zstd.len());
+        for patch in [zstd, patch] {
+            assert_eq!(apply_patch(&old, &patch).unwrap(), new);
+        }
+        assert!(apply_patch(&old, b"BSDIFF40 and then nonsense, long enough").is_err());
     }
 
     #[test]
@@ -1142,7 +1230,7 @@ mod tests {
             }],
         };
         let json = serde_json::to_vec(&manifest).unwrap();
-        std::fs::write(built.join(manifest_names().0), json).unwrap();
+        std::fs::write(built.join(MANIFEST), &json).unwrap();
         std::fs::write(install.join("hermes.exe"), &old).unwrap();
 
         let release = |key: &SigningKey| {
@@ -1170,12 +1258,35 @@ mod tests {
         let answers = ask_stores(&http, sources.clone(), &keys).await;
         assert_eq!(newest(answers, "1.0.0").unwrap().version, "2.0.0");
         let (manifest, sources) = from_stores(&http, sources, "2.0.0", &keys).await.unwrap();
-        let mut plan = plan(&manifest, |path| file_sha256(&install.join(path)));
-        plan.sources = sources;
-        assert!(matches!(plan.steps[0].1, How::Patch { .. }));
-        download_into(&http, &plan, &install, &staging, |_| {})
+        let update = plan(&manifest, |path| file_sha256(&install.join(path)));
+        assert!(matches!(update.steps[0].1, How::Patch { .. }));
+
+        // All of the download comes before the unpacking.
+        let stages = std::sync::Mutex::new(Vec::new());
+        let from = Places {
+            stores: sources,
+            downloads: "https://127.0.0.1:1".into(),
+            keys: keys.to_vec(),
+        };
+        let progress = |stage| stages.lock().unwrap().push(stage);
+        let plan = get_into(&http, &from, "2.0.0", &install, &staging, &progress)
             .await
             .unwrap();
+        assert_eq!(plan.steps.len(), 2);
+        let stages = stages.into_inner().unwrap();
+        let first = (stages.iter())
+            .position(|s| matches!(s, Stage::Unpacking { .. }))
+            .unwrap();
+        let (downloading, unpacking) = stages.split_at(first);
+        assert!((downloading.iter()).all(|s| matches!(s, Stage::Downloading { full: false, .. })));
+        assert!((unpacking.iter()).all(|s| matches!(s, Stage::Unpacking { .. })));
+        let done = |stage: &Stage| match stage {
+            Stage::Downloading { done, .. } | Stage::Unpacking { done, .. } => *done,
+            _ => unreachable!(),
+        };
+        assert!(downloading.is_sorted_by_key(done) && unpacking.is_sorted_by_key(done));
+        assert_eq!(done(downloading.last().unwrap()), plan.total());
+
         assert_eq!(std::fs::read(staging.join("hermes.exe")).unwrap(), new);
         let extra = std::fs::read(staging.join("extra.dll")).unwrap();
         assert_eq!(extra, b"new in this version");
