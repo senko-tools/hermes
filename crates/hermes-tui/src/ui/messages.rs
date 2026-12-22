@@ -266,6 +266,13 @@ impl Layout<'_> {
             for (option, votes) in m.poll.iter().flat_map(|p| p.options.iter().zip(&p.votes)) {
                 body.push(vec![(format!("  {votes:>3}  {option}"), dim())]);
             }
+            if let Some(thread) = m.thread {
+                let s = if thread.messages == 1 { "y" } else { "ies" };
+                body.push(vec![(
+                    format!("  {} repl{s} in a thread", thread.messages),
+                    dim(),
+                )]);
+            }
             let mut tail: Pieces = Vec::new();
             if m.edited_at.is_some() {
                 tail.push((" (edited)".into(), dim()));
