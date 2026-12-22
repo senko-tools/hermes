@@ -34,6 +34,7 @@ pub mod rest;
 pub(crate) mod retry;
 pub mod search_index;
 pub mod secure;
+pub mod servers;
 pub mod store;
 pub(crate) mod sync;
 #[cfg(any(test, feature = "testing"))]

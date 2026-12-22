@@ -272,6 +272,8 @@ pub struct ClientConfig {
     pub keys: BTreeMap<String, String>,
     pub tui: Tui,
     pub instances: Vec<InstanceEntry>,
+    /// Servers Setup offers by name, beside the ones this build knows ([`crate::servers`]).
+    pub servers: Vec<crate::servers::ServerEntry>,
     /// Saved pane layout (managed by the GUI).
     pub layout: Vec<toml::Table>,
 }
@@ -296,6 +298,7 @@ impl Default for ClientConfig {
             .collect(),
             tui: Tui::default(),
             instances: Vec::new(),
+            servers: Vec::new(),
             layout: Vec::new(),
         }
     }
@@ -958,6 +961,13 @@ fn unknown_keys(value: &toml::Value, known: &toml::Value, path: &str, out: &mut 
             let known = toml::Value::try_from(entry).expect("instance serializes");
             for item in items {
                 unknown_keys(item, &known, "instances[]", out);
+            }
+        }
+        (toml::Value::Array(items), _) if path == "servers" => {
+            let known = toml::Value::try_from(crate::servers::ServerEntry::default())
+                .expect("a server serializes");
+            for item in items {
+                unknown_keys(item, &known, "servers[]", out);
             }
         }
         _ => {}
