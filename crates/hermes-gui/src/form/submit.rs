@@ -91,6 +91,8 @@ impl Shell {
             | Purpose::CreateSpace(_)
             | Purpose::CreateInvite { .. }
             | Purpose::Nickname { .. }
+            | Purpose::RenameEmoji { .. }
+            | Purpose::RemoveEmoji { .. }
             | Purpose::ViewAsRoles { .. }) => self.submit_server_form(form, purpose, window, cx),
             purpose @ (Purpose::CreateCategory { .. } | Purpose::CreateChannel { .. }) => {
                 self.submit_create_channel(form, purpose, cx)
@@ -183,6 +185,23 @@ impl Shell {
                 self.form_call(cx, async move {
                     let space = core.rest(&inst)?.create_space(&name).await?;
                     Ok(format!("Created {}", space.space.name))
+                });
+            }
+            Purpose::RenameEmoji { inst, space, emoji } => {
+                let typed = form.value(0, cx);
+                let name = typed.trim().trim_matches(':').to_ascii_lowercase();
+                if !hermes_client_core::proto::markup::is_emoji_name(&name) {
+                    return Err("A name has 2 to 24 of a-z, 0-9 and _.".into());
+                }
+                self.form_call(cx, async move {
+                    core.rest(&inst)?.rename_emoji(space, emoji, &name).await?;
+                    Ok("Emoji renamed".to_owned())
+                });
+            }
+            Purpose::RemoveEmoji { inst, space, emoji } => {
+                self.form_call(cx, async move {
+                    core.rest(&inst)?.delete_emoji(space, emoji).await?;
+                    Ok("Emoji removed".to_owned())
                 });
             }
             Purpose::Nickname { inst, space, user } => {

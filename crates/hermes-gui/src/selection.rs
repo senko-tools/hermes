@@ -406,8 +406,17 @@ fn split_highlights<S: Clone>(
     out
 }
 
-/// A block's text as it is drawn, and which bytes of it are not to be copied.
-fn block_text(block: &Block, edited: bool, revealed: bool) -> (String, Vec<Range<usize>>) {
+/// Bytes of a drawn text, and what is copied for them.
+type Swap = (Range<usize>, String);
+
+/// A block's text as it is drawn, and which bytes of it are copied as something else: nothing for
+/// what is hidden, `:name:` for an emoji.
+fn block_text(
+    block: &Block,
+    edited: bool,
+    revealed: bool,
+    gone: &dyn Fn(Id) -> bool,
+) -> (String, Vec<Swap>) {
     let mut text = String::new();
     let mut hidden = Vec::new();
     match block {
@@ -415,32 +424,38 @@ fn block_text(block: &Block, edited: bool, revealed: bool) -> (String, Vec<Range
         Block::Text(pieces) | Block::Quote(pieces) => {
             for piece in pieces {
                 let start = text.len();
-                text.push_str(&piece.text);
+                match &piece.emoji {
+                    Some((name, id)) if gone(*id) => text.push_str(&format!(":{name}:")),
+                    _ => text.push_str(&piece.text),
+                }
                 if piece.spoiler && !revealed {
-                    hidden.push(start..text.len());
+                    hidden.push((start..text.len(), String::new()));
+                } else if let Some((name, _)) = &piece.emoji {
+                    hidden.push((start..text.len(), format!(":{name}:")));
                 }
             }
             if edited && matches!(block, Block::Text(_)) {
                 let start = text.len();
                 text.push(' ');
                 text.push_str(crate::channel::EDITED);
-                hidden.push(start..text.len());
+                hidden.push((start..text.len(), String::new()));
             }
         }
     }
     (text, hidden)
 }
 
-/// `text[range]` without the `hidden` bytes.
-fn visible(text: &str, range: Range<usize>, hidden: &[Range<usize>]) -> String {
+/// `text[range]` with the bytes in `swaps` as what is copied for them.
+fn visible(text: &str, range: Range<usize>, swaps: &[Swap]) -> String {
     let mut out = String::new();
     let mut at = range.start;
-    for skip in hidden {
+    for (skip, instead) in swaps {
         let (start, end) = (skip.start.max(at), skip.end.min(range.end));
         if start >= end {
             continue;
         }
         out.push_str(&text[at..start]);
+        out.push_str(instead);
         at = end;
     }
     out.push_str(&text[at..range.end]);
@@ -701,7 +716,7 @@ impl Shell {
                 continue;
             };
             let revealed = view.revealed.contains(&m.id);
-            for (index, text, hidden) in self.message_parts(s, channel, m, msg, revealed) {
+            for (index, text, hidden) in self.message_parts(s, channel, m, msg, revealed, &inst) {
                 let part = Part {
                     message: m.id,
                     index,
@@ -734,7 +749,8 @@ impl Shell {
         m: &MessageRow,
         msg: &ChatMessage,
         revealed: bool,
-    ) -> Vec<(u16, String, Vec<Range<usize>>)> {
+        inst: &str,
+    ) -> Vec<(u16, String, Vec<Swap>)> {
         let space = s.space_of(channel);
         let mut parts = Vec::new();
         if let Some(reply) = &m.reply {
@@ -757,7 +773,8 @@ impl Shell {
         let mark_after_text = crate::channel::edited_after_text(msg, m, self.config.buffer.compact);
         for (i, block) in blocks.iter().enumerate() {
             let edited = i == last && mark_after_text;
-            let (text, hidden) = block_text(block, edited, revealed);
+            let (text, hidden) =
+                block_text(block, edited, revealed, &|id| self.emoji_gone(inst, id));
             parts.push((BLOCKS + i as u16, text, hidden));
         }
         for (i, attachment) in msg.attachments.iter().enumerate() {
@@ -889,6 +906,24 @@ mod tests {
     }
 
     #[test]
+    fn an_emoji_is_copied_as_its_name() {
+        let emoji = Piece {
+            text: crate::custom_emoji::PLACE.into(),
+            emoji: Some(("fox".into(), Id(7))),
+            ..Piece::default()
+        };
+        let text = |t: &str| Piece {
+            text: t.into(),
+            ..Piece::default()
+        };
+        let block = Block::Text(vec![text("a "), emoji, text("b")]);
+        for gone in [false, true] {
+            let (text, swaps) = block_text(&block, false, false, &|_| gone);
+            assert_eq!(visible(&text, 0..text.len(), &swaps), "a :fox:b");
+        }
+    }
+
+    #[test]
     fn hidden_spoilers_and_the_edited_mark_are_not_copied() {
         let pieces = vec![
             Piece {
@@ -906,10 +941,10 @@ mod tests {
             },
         ];
         let block = Block::Text(pieces);
-        let (text, hidden) = block_text(&block, true, false);
+        let (text, hidden) = block_text(&block, true, false, &|_| false);
         assert_eq!(text, "a secret b edited");
         assert_eq!(visible(&text, 0..text.len(), &hidden), "a  b");
-        let (text, hidden) = block_text(&block, false, true);
+        let (text, hidden) = block_text(&block, false, true, &|_| false);
         assert_eq!(visible(&text, 0..text.len(), &hidden), "a secret b");
         assert_eq!(visible(&text, 3..5, &hidden), "ec");
     }

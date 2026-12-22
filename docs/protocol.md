@@ -118,6 +118,8 @@ Spaces and channels you cannot see answer `NOT_FOUND`; missing permissions on vi
 | `POST /voice/join` `{channel_id, self_mute?, self_deaf?}` | `{token, expires_in_secs: 30, quic: {host, port, cert_sha256}}` | voice channel, DM or group DM; `CONNECT`; `user_limit` unless `MOVE_MEMBERS`; `voice.max_users_per_room` always |
 | `POST /voice/leave` | 204 | the QUIC connection gets `kicked {reason: "disconnected"}` |
 | `PATCH /voice/@me` `{self_mute?, self_deaf?}` | 204 | no-op when not in voice |
+| `POST /spaces/{id}/emojis` `{name, picture_id}` | `CustomEmoji {id, name}` | `MANAGE_SPACE`; at most 200, pictures up to 512 kB, names of 2 to 24 `a-z 0-9 _`. The ID is the picture's |
+| `PATCH`/`DELETE /spaces/{id}/emojis/{eid}` `{name}` | `CustomEmoji` / 204 | `MANAGE_SPACE` |
 | `PATCH /spaces/{id}/voice-states/{uid}` `{server_mute?, server_deaf?, channel_id?}` | 204 | `MUTE_MEMBERS` / `DEAFEN_MEMBERS` / `MOVE_MEMBERS` in the user's channel; `channel_id: null` disconnects |
 | `POST /channels/{id}/call/ring` `{user_ids?}` | 204 | DMs only; rings recipients not in the call |
 
@@ -171,7 +173,7 @@ and group DM calls you are a recipient of.
 `{message_id, channel_id, emoji, user_id}`, `typing_start {channel_id, user_id, timestamp}`,
 `read_state_update`, `channel_create` / `channel_update`, `channel_delete {id, space_id}`,
 `space_create` (full snapshot), `space_update`, `space_delete {id}`, `role_create` /
-`role_update`, `role_delete {id, space_id}`, `member_add` / `member_update`,
+`role_update`, `role_delete {id, space_id}`, `space_emojis_update {space_id, emojis}`, `member_add` / `member_update`,
 `member_remove {space_id, user_id}`, `user_update`, `presence_update`, `voice_state_update`,
 `call_ring {channel_id, caller_id}`, `call_ring_stop {channel_id}`, `dm_create`, `dm_update`,
 `dm_delete {id}`, `notification_settings_update`, `notification_settings_delete {target_id}`,

@@ -257,6 +257,56 @@ impl Shell {
         self.finish(fields);
     }
 
+    fn emoji_name(&self, inst: &str, space: Id, emoji: Id) -> String {
+        let store = self.core.store();
+        store
+            .instance(inst)
+            .and_then(|s| s.spaces.get(&space))
+            .and_then(|s| s.emojis.iter().find(|e| e.id == emoji))
+            .map(|e| e.name.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn open_form_rename_emoji(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        emoji: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.emoji_name(&inst, space, emoji);
+        let form = Form::new(
+            Purpose::RenameEmoji { inst, space, emoji },
+            "Rename emoji",
+            "Save",
+        )
+        .text("2 to 24 of a-z, 0-9 and _. Messages already sent keep the name they have.");
+        let fields = Self::fields(form, window, cx).text("Name", "", current);
+        self.finish(fields);
+    }
+
+    pub fn open_form_remove_emoji(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        emoji: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.emoji_name(&inst, space, emoji);
+        let form = Form::new(
+            Purpose::RemoveEmoji { inst, space, emoji },
+            "Remove emoji",
+            "Remove",
+        )
+        .text(format!(
+            "Messages and reactions with :{name}: show its name instead of the picture."
+        ));
+        let fields = Self::fields(form, window, cx);
+        self.finish(fields);
+    }
+
     pub fn open_form_jump_to_date(
         &mut self,
         inst: InstanceId,

@@ -214,7 +214,9 @@ Said plainly, because promising more would be worse than saying nothing:
 
 - **What the server can still see:** who talks to whom and when, how large messages and files are (after
   compression), who is in which call and when they talk, how many reactions a message has, who is typing, who a channel
-  message mentions (it has to, to notify them), and profiles, avatars and the names of servers and channels.
+  message mentions (it has to, to notify them), and profiles, avatars, the names of servers and channels, and
+  servers' own emoji: their names and pictures, though not which encrypted messages or reactions use them. Someone
+  who has not seen an emoji before downloads its picture, which hints that it was used where they are reading.
 - **Automatic key sharing trusts the server about who is a member.** A server that is actively malicious could add a
   member of its own and be handed a channel's keys. It protects against a stolen disk or backup and a curious host.
   Only *Approved* stops that, because a person decides.

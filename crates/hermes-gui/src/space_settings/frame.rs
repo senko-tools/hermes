@@ -119,6 +119,7 @@ impl Shell {
             .collect();
         let content = match shown {
             Tab::Overview => self.tab_overview(page, s, cx),
+            Tab::Emoji => self.tab_emoji(page, s, cx),
             Tab::Roles => self.tab_roles(page, s, cx),
             Tab::Channels => self.tab_channels(page, s, cx),
             Tab::Members => self.tab_members(page, s, cx),

@@ -60,6 +60,18 @@ pub fn describe(s: &InstanceStore, space: Id, entry: &AuditEntry) -> (String, St
         A::KeyPolicyUpdate => "changed the encryption rules".to_owned(),
         A::MessageDeleteBulk => "deleted several messages".to_owned(),
         A::AttachmentRemove => "removed a file from a message".to_owned(),
+        A::EmojiCreate => format!(
+            "added the emoji :{}:",
+            detail_name.clone().unwrap_or_default()
+        ),
+        A::EmojiUpdate => format!(
+            "renamed an emoji to :{}:",
+            detail_name.clone().unwrap_or_default()
+        ),
+        A::EmojiDelete => format!(
+            "removed the emoji :{}:",
+            detail_name.clone().unwrap_or_default()
+        ),
         A::Unknown => format!("did something this version of Hermes doesn't know ({t})"),
     };
     let details = match entry.details.as_object() {

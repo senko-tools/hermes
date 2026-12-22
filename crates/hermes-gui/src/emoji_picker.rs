@@ -23,6 +23,8 @@ const PER_ROW: usize = 9;
 const CELL: f32 = 36.;
 /// The most emoji kept as "recently used".
 const RECENT: usize = 18;
+/// The tab of the servers' own emoji; the groups follow it.
+const CUSTOM: usize = 1;
 const WIDTH: f32 = PER_ROW as f32 * CELL + 24.;
 
 /// What a chosen emoji is for.
@@ -34,12 +36,25 @@ pub enum PickFor {
     React(InstanceId, Id, Id),
 }
 
+impl PickFor {
+    /// The server and channel it is for.
+    fn place(&self) -> (&InstanceId, Id) {
+        match self {
+            PickFor::Compose((inst, channel)) | PickFor::React(inst, channel, _) => {
+                (inst, *channel)
+            }
+        }
+    }
+}
+
 pub struct EmojiPicker {
     pub target: PickFor,
     pub from: crate::modal::PopupFrom,
     input: Entity<InputState>,
-    /// The tab shown while nothing is searched: 0 = recently used, then the groups.
+    /// The tab shown while nothing is searched: 0 = recently used, [`CUSTOM`], then the groups.
     tab: usize,
+    /// The servers' own emoji that can be used here, as reactions are written, by name.
+    custom: Vec<(String, String)>,
     /// What the grid shows now.
     shown: Vec<SharedString>,
     _events: Subscription,
@@ -54,15 +69,30 @@ fn groups() -> &'static [(&'static str, Vec<&'static str>)] {
 impl EmojiPicker {
     fn refill(&mut self, query: &str, recent: &[String]) {
         self.shown = if !query.trim().is_empty() {
-            view::search_emoji(query, PER_ROW * 12)
+            let wanted = query.trim().trim_matches(':').to_lowercase();
+            let ours = self
+                .custom
+                .iter()
+                .filter(|(_, name)| name.contains(&wanted))
+                .map(|(token, _)| token.clone().into());
+            let others = view::search_emoji(query, PER_ROW * 12)
                 .into_iter()
-                .map(|(emoji, _)| emoji.into())
-                .collect()
+                .map(|(emoji, _)| emoji.into());
+            ours.chain(others).collect()
         } else if self.tab == 0 {
-            recent.iter().map(|e| e.clone().into()).collect()
+            // A server's own only where it can be used.
+            let usable = |e: &&String| {
+                hermes_client_core::proto::markup::custom_emoji(e).is_none()
+                    || self.custom.iter().any(|(token, _)| token == *e)
+            };
+            let recent = recent.iter().filter(usable);
+            recent.map(|e| e.clone().into()).collect()
+        } else if self.tab == CUSTOM {
+            let ours = self.custom.iter();
+            ours.map(|(token, _)| token.clone().into()).collect()
         } else {
             groups()
-                .get(self.tab - 1)
+                .get(self.tab - CUSTOM - 1)
                 .map(|(_, list)| list.iter().map(|e| SharedString::from(*e)).collect())
                 .unwrap_or_default()
         };
@@ -118,12 +148,28 @@ impl Shell {
         );
         input.update(cx, |input, cx| input.focus(window, cx));
         let recent = self.recent_emoji();
+        let custom: Vec<(String, String)> = {
+            let (inst, channel) = target.place();
+            let store = self.core.store();
+            store.instance(inst).map_or_else(Vec::new, |s| {
+                let all = view::custom_emojis(s, channel);
+                all.into_iter()
+                    .map(|(_, e)| (e.token(), e.name.clone()))
+                    .collect()
+            })
+        };
+        let first_tab = match (recent.is_empty(), custom.is_empty()) {
+            (false, _) => 0,
+            (true, false) => CUSTOM,
+            // Nothing used yet: the smileys.
+            (true, true) => CUSTOM + 1,
+        };
         let mut picker = EmojiPicker {
+            custom,
             target,
             from: self.popup_from(at),
             input,
-            // Nothing used yet: the smileys.
-            tab: usize::from(recent.is_empty()),
+            tab: first_tab,
             shown: Vec::new(),
             _events: events,
         };
@@ -145,6 +191,14 @@ impl Shell {
         };
         match target {
             PickFor::Compose(key) => {
+                // A server's own is typed by its name, and becomes markup when it is sent.
+                let custom = hermes_client_core::proto::markup::custom_emoji(&emoji);
+                let emoji = custom
+                    .and_then(|(_, id)| {
+                        let store = self.core.store();
+                        view::typed_emoji(store.instance(&key.0)?, key.1, id)
+                    })
+                    .unwrap_or_else(|| emoji.clone());
                 if let Some(view) = self.chats.get(&key) {
                     let input = view.input.clone();
                     input.update(cx, |input, cx| {
@@ -177,9 +231,13 @@ impl Shell {
         let picker = self.emoji_picker.as_ref()?;
         let searching = !picker.input.read(cx).value().trim().is_empty();
         // Tabs: recently used, then each group by its first emoji.
-        let tabs = std::iter::once(("Recently used", "🕘"))
+        let inst = picker.target.place().0.clone();
+        let own = picker.custom.first().map_or("", |(token, _)| token);
+        let tabs = [("Recently used", "🕘"), ("Server emoji", own)]
+            .into_iter()
             .chain(groups().iter().map(|(name, list)| (*name, list[0])))
             .enumerate()
+            .filter(|(_, (_, face))| !face.is_empty())
             .map(|(n, (name, face))| {
                 let on = !searching && picker.tab == n;
                 let id = gpui_kit::ElementId::from(("emoji-tab", n));
@@ -189,14 +247,14 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(30.))
+                    .size(px(28.))
                     .rounded(theme::radius_small())
                     .cursor_pointer()
                     .when(on, |d| d.bg(theme::selected()))
                     .hover_fill(self, theme::hover(), cx)
                     .tooltip(crate::ui::tip(name))
                     // Dim at rest, full under the pointer or chosen, on the hover spring.
-                    .child(div().child(face).with_spring(
+                    .child(div().child(self.emoji_face(&inst, face, 18.)).with_spring(
                         SharedString::from(format!("emoji-tab-{n}-face")),
                         crate::ui::spring(if hot || on { 1. } else { 0. }),
                         |d, t| d.opacity(0.7 + 0.3 * t.clamp(0., 1.)),
@@ -213,6 +271,7 @@ impl Shell {
                     }))
             });
         let shown = picker.shown.clone();
+        let grid_inst = inst.clone();
         let rows = shown.len().div_ceil(PER_ROW);
         let grid = if shown.is_empty() {
             div()
@@ -242,7 +301,12 @@ impl Shell {
                                     .take(PER_ROW)
                                     .map(|(n, emoji)| {
                                         let pick = emoji.to_string();
-                                        let name = view::emoji_name(emoji).unwrap_or_default();
+                                        let own =
+                                            hermes_client_core::proto::markup::custom_emoji(emoji);
+                                        let name = own.map_or_else(
+                                            || view::emoji_name(emoji).unwrap_or_default(),
+                                            |(name, _)| name,
+                                        );
                                         div()
                                             .id(("emoji", n))
                                             .flex()
@@ -254,7 +318,7 @@ impl Shell {
                                             .text_size(px(22.))
                                             .hover_fill(this, theme::hover(), cx)
                                             .tooltip(crate::ui::tip(format!(":{name}:")))
-                                            .child(emoji.clone())
+                                            .child(this.emoji_face(&grid_inst, emoji, 26.))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.pick_emoji(pick.clone(), window, cx);
                                             }))
@@ -291,7 +355,7 @@ impl Shell {
                     }
                 }))
                 .child(crate::ui::TextField::new(&picker.input).render(self, cx))
-                .child(div().flex().gap(px(2.)).children(tabs))
+                .child(div().flex().gap(px(1.)).children(tabs))
                 .child(grid),
         ))
     }

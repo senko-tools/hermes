@@ -88,6 +88,14 @@ go into the search text:
 
 The *Mentions* page (in the command bar) lists every message that mentions you.
 
+## Your server's own emoji
+- *Server settings → Emoji* (needs *Manage Server*): add PNG, JPEG, WebP or GIF pictures. Each gets its
+  file's name; rename it there. Still pictures are made small for you; animated ones may have 512 kB.
+- Type `:name:`, pick a suggestion, or use the emoji picker's *Server emoji* tab. They work in messages
+  and as reactions, in every chat you have on that instance.
+- Once one is removed, messages show its name instead.
+- The pictures and names are **not encrypted**. Which messages use them is, like the messages.
+
 ## Voice messages
 - The **microphone button** in the message box starts recording, for up to 10 minutes. The microphone,
   noise suppression and volume are those from *Settings → Voice & Audio*.

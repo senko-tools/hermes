@@ -34,6 +34,7 @@ use crate::shell::Shell;
 use crate::theme::{self, px};
 
 mod channels;
+mod emoji;
 mod lists;
 mod members;
 mod overview;
@@ -63,6 +64,7 @@ pub use perms::*;
 fn tab_icon(tab: Tab) -> &'static str {
     match tab {
         Tab::Overview => assets::INFO,
+        Tab::Emoji => assets::EMOJI,
         Tab::Roles => assets::SHIELD,
         Tab::Channels => assets::POUND,
         Tab::Members => assets::USERS,

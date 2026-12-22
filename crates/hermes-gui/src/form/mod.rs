@@ -124,6 +124,16 @@ pub enum Purpose {
         space: Id,
         user: Id,
     },
+    RenameEmoji {
+        inst: InstanceId,
+        space: Id,
+        emoji: Id,
+    },
+    RemoveEmoji {
+        inst: InstanceId,
+        space: Id,
+        emoji: Id,
+    },
     Nickname {
         inst: InstanceId,
         space: Id,

@@ -15,6 +15,7 @@ mod collapsed;
 mod command_bar;
 mod crop;
 mod csd;
+mod custom_emoji;
 mod desktop;
 mod desktop_shell;
 mod diagnostics;

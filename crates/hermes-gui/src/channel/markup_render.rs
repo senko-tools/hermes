@@ -85,14 +85,21 @@ impl Shell {
         let styled = |pieces: Vec<Piece>| {
             let mut text = String::new();
             let mut highlights = Vec::new();
+            let mut emojis = Vec::new();
             for piece in pieces {
+                let piece = self.known_emoji(&key.0, piece);
                 let start = text.len();
+                if let Some((name, id)) = &piece.emoji {
+                    emojis.push((start, name.clone(), *id));
+                }
                 text.push_str(&piece.text);
                 if start < text.len() {
                     highlights.push((start..text.len(), piece_style(&piece, false, true)));
                 }
             }
-            gpui_kit::StyledText::new(text).with_highlights(highlights)
+            let styled = gpui_kit::StyledText::new(text).with_highlights(highlights);
+            let overlay = self.emoji_overlay(&key.0, styled.layout().clone(), emojis);
+            div().relative().child(styled).children(overlay)
         };
         let rows = blocks.into_iter().map(|block| match block {
             Block::Text(pieces) => div().child(styled(pieces)).into_any_element(),
@@ -144,6 +151,18 @@ impl Shell {
             .into_any_element()
     }
 
+    /// An emoji whose picture is gone becomes its name.
+    fn known_emoji(&self, inst: &str, piece: Piece) -> Piece {
+        match &piece.emoji {
+            Some((name, id)) if self.emoji_gone(inst, *id) => Piece {
+                text: format!(":{name}:"),
+                emoji: None,
+                ..piece
+            },
+            _ => piece,
+        }
+    }
+
     /// Styled, clickable text. Links and spoilers act on release, as everything does.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_pieces(
@@ -160,8 +179,15 @@ impl Shell {
         let mut text = String::new();
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
         let mut links: Vec<(Range<usize>, Link)> = Vec::new();
+        let mut emojis = Vec::new();
         for piece in pieces {
+            let piece = self.known_emoji(inst, piece);
             let start = text.len();
+            if let Some((name, id)) = &piece.emoji
+                && (revealed || !piece.spoiler)
+            {
+                emojis.push((start, name.clone(), *id));
+            }
             text.push_str(&piece.text);
             let range = start..text.len();
             if range.is_empty() {
@@ -183,12 +209,17 @@ impl Shell {
             index: selection::BLOCKS + index as u16,
         };
         let (styled, record) = self.selectable(inst, channel, part, text, highlights);
+        let overlay = self.emoji_overlay(inst, styled.layout().clone(), emojis);
         let body = div()
             .relative()
             .text_size(theme::body_size())
             .when(system, |d| d.text_color(theme::text_secondary()));
         if links.is_empty() {
-            return body.child(styled).child(record).into_any_element();
+            return body
+                .child(styled)
+                .children(overlay)
+                .child(record)
+                .into_any_element();
         }
         let ranges: Vec<Range<usize>> = links.iter().map(|(range, _)| range.clone()).collect();
         let shell = cx.entity().downgrade();
@@ -210,6 +241,7 @@ impl Shell {
                 });
             },
         ))
+        .children(overlay)
         .child(record)
         .into_any_element()
     }

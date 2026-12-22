@@ -430,7 +430,7 @@ impl Shell {
                 .rounded(theme::radius_small())
                 .cursor_pointer()
                 .hover_fill(self, theme::hover(), cx)
-                .child(emoji.clone())
+                .child(self.emoji_face(&inst, &emoji, 20.))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.react(inst.clone(), channel, message, emoji.clone(), true, cx);

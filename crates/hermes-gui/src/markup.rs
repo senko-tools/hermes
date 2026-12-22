@@ -36,6 +36,8 @@ pub struct Piece {
     pub link: Option<Link>,
     /// Drawn dim, like a message's time: the edited mark, which is no part of the text.
     pub muted: bool,
+    /// A server's own emoji, by name and ID: `text` only keeps its place.
+    pub emoji: Option<(String, Id)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +239,10 @@ fn flatten(
                     ..piece(format!("#{name}"), style)
                 });
             }
+            Span::Emoji { name, id } => out.push(Piece {
+                emoji: Some((name.clone(), *id)),
+                ..piece(crate::custom_emoji::PLACE.into(), style)
+            }),
             Span::Everyone => out.push(Piece {
                 mention: true,
                 ..piece("@everyone".into(), style)

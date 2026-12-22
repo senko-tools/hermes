@@ -381,7 +381,7 @@ impl Shell {
             .cursor_pointer()
             .text_size(theme::secondary_size())
             .when(!mine, |d| d.hover_fill(self, theme::hover(), cx))
-            .child(r.emoji.clone())
+            .child(self.emoji_face(d.inst, &r.emoji, 18.))
             .child(reaction_count(&format!("{id}-{}", r.emoji), r.count))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();

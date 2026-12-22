@@ -666,6 +666,9 @@ fn piece_style(p: &Piece, system: bool, revealed: bool) -> HighlightStyle {
             ..StrikethroughStyle::default()
         });
     }
+    if p.emoji.is_some() {
+        style.color = Some(gpui_kit::transparent_black());
+    }
     if p.muted {
         style.color = Some(theme::text_tertiary().into());
         style.font_style = None;
