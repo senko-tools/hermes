@@ -13,7 +13,8 @@ single-binary server, a [gpui](https://www.gpui.rs) desktop client and a
 - **Use it:** download `Hermes-Setup-<version>.exe` (or the portable zip) from the
   [releases](https://github.com/senko-tools/hermes/releases), open an invite link from a friend
   or paste a server address. Windows SmartScreen warns about the unsigned installer: choose
-  *More info → Run anyway*. The terminal client `hermes-tui` comes with it.
+  *More info → Run anyway*. The terminal client `hermes-tui` is a
+  choice in the installer, and a download of its own.
 - **On Linux (beta):** download `Hermes-<version>-x86_64-linux.tar.gz`, unpack it and run
   `./install.sh`: it installs Hermes for your user (no root), with a menu entry and `hermes://`
   links, and updates itself like on Windows. It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12,

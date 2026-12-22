@@ -13,6 +13,8 @@ How to write it:
 
 ## Unreleased
 
+**Updating from 1.5.1 or older: download the installer once from the release page.** The updater in those versions can't fetch this one, because update files have moved off GitHub. Your settings and sign-ins stay
+
 ### New
 - Voice messages: the microphone button in the message box records, up to 10 minutes. Enter sends, Escape cancels, and the paperclip adds the recording to the message you are writing. A call you are in does not hear it
 - A file that failed to upload can be tried again
@@ -21,7 +23,7 @@ How to write it:
 - Feed channels and webhooks: let other programs post into a channel of its own. Feeds are always marked as not encrypted, and your other channels stay as they are
 - Admins can change their server's name, limits, storage and clean-up in Settings, *Administration*, without the config file or a restart. Only the owner can change what gets deleted
 - Servers can use email, if their owner sets it up: with an address on your account you can set a new password when you forgot yours, and you hear of new sign-ins. It is off unless your server turns it on. A new password signs you in, but older messages still need your recovery key or a device that has them
-- Servers can host the desktop app's updates, so they no longer come from GitHub alone. Every update is still checked against Hermes' own key, wherever it comes from
+- Updates come from Hermes' own update server and are smaller. If it can't be reached, Hermes downloads the whole app from GitHub instead. Every update is still checked against Hermes' own key, wherever it comes from
 - Servers can have emoji of their own: add pictures in the server's settings under *Emoji*, then use them with `:name:` or the emoji picker, in messages and as reactions. They also work in your other chats on the same instance
 - Setup: on the first start Hermes walks you through picking a server, making an account, choosing how you open your messages on a new device, and a few first choices. Run it again from Settings, Account
 - Messages this device can't read now say why, with a button where something helps: bring your keys, get them from another device, or ask again
@@ -31,6 +33,9 @@ How to write it:
 - Servers can be picked by name when you add an account. Add your own with `[[servers]]` in `config.toml`
 
 ### Changed
+- The updater window downloads everything first and then unpacks it, so its text and bar no longer jump back and forth. It shows how much is done and how fast
+- Hermes also looks for updates every six hours while it runs. Closing the notice hides it until Hermes starts again
+- The installer asks what to install: the terminal client and a desktop shortcut are your choice. The terminal client no longer comes with updates or the portable zip
 - Some colours in the dark, light and neko themes are a little stronger, so hints, channel names, errors and status dots are easier to read
 - The voice overlay is now just the list of people in a corner of a screen you pick (Settings, Voice), with no background: its opacity slider (0 to 100 %) fades the avatars and names, and 0 % turns it off
   - Names can be hidden to show avatars only, and a dark shadow (on by default) keeps names and icons readable over bright games

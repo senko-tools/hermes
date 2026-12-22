@@ -209,14 +209,17 @@ Testing on the developer's PC needs a scratch server and its own config dir; see
 ## Updates
 
 The app updates itself (`hermes-client-core/src/updater.rs`, `hermes-gui/src/updater_window.rs`).
-Each release carries `update-manifest.json`, signed with Ed25519, listing every file of the app
-(path, size, SHA-256). Next to it are each file compressed (`<name>.zst`) and patches from the
-last three releases' files (`<name>.from-<hash>.patch`, zstd with the old file as the
-reference). The app hashes its own files and downloads nothing for unchanged ones (FFmpeg, usually
-the TUI), a patch where it has a file a patch starts from, and the whole file otherwise. Everything
-is checked against the signed hashes before use. Installing renames files in use to `*.old`.
+Small updates come from update stores ([update-hosting.md](update-hosting.md)): a signed manifest lists
+every file of the app (path, size, SHA-256), with each file compressed and patches from the last six
+releases' files. A patch is made as bsdiff and as zstd (the old file as the reference), and the smaller
+one is kept. The app hashes its own files and downloads nothing for unchanged ones (FFmpeg, usually), a
+patch where it has a file a patch starts from, and the whole file otherwise. All downloads come first,
+then everything is unpacked. When no store can help, the app downloads the portable zip (Linux: the
+tarball) from the release page (`update_full.rs`): `SHA256SUMS.sig` has to be signed by the release key,
+and the archive has to be the one `SHA256SUMS` names. It is unpacked with the system's `tar`, only files
+that differ are taken, and never its `config.toml`. Installing renames files in use to `*.old`.
 A watcher (the old program, `--update-watch`) starts the new version (`--after-update`) and moves
-the old files back if it does not come up within a minute.
+the old files back if it does not come up within a minute. The terminal client is not part of updates.
 
 What people see: the update notice ("Hermes X is available") opens "what's new"
 (`hermes-gui/src/update_notes.rs`) when clicked. It lists the notes of every release between this
@@ -225,37 +228,37 @@ GitHub releases. Their text comes from `CHANGELOG.md` (`## <version>` sections; 
 lists, nested by two-space indent), which `.github/release-notes.sh` pulls out at release time.
 Update hides the main window and opens a small borderless updater window, styled after Steam's
 updater. Its × cancels until it installs, and the main window comes back when it is cancelled or
-fails. With `general.auto_update`, Hermes opens straight into the updater.
+fails. Hermes looks for updates on start and every six hours; closing the notice hides it until the
+next start. With `general.auto_update`, Hermes opens straight into the updater, on start only.
 
 One-time setup:
 1. `cargo run -p hermes-client-core --bin make-update -- keygen` prints a key pair.
 2. On GitHub, set the repository secret `UPDATE_SIGNING_KEY` to the first value and the repository
    variable `HERMES_UPDATE_PUBLIC_KEY` to the second. Keep the secret nowhere else.
-3. The next tagged release builds the key into the app and publishes the update files. Builds
-   without the variable only link to the release page, as before.
-
-Servers can host the update files too, and the app then asks those and GitHub: see
-[update-hosting.md](update-hosting.md). `HERMES_UPDATE_SOURCES` in the environment replaces the built-in
-list of stores in test builds.
+3. The next release builds the key into the app and signs the update files with it. Builds without
+   the variable only link to the release page.
+4. Small updates need an update store and two more variables: [update-hosting.md](update-hosting.md).
 
 Testing on one PC: debug builds, and release builds made with `HERMES_UPDATE_TESTING=1` in the
 environment at build time (`updater::TESTING`; official releases never set it), read
-`HERMES_UPDATE_URL` (a folder served over HTTP) and `HERMES_UPDATE_KEY` (a test key's public half).
-The update check then reads the signed manifest there instead of asking GitHub, and offers it when
-its version is newer. Steps:
+`HERMES_UPDATE_SOURCES` (stores), `HERMES_UPDATE_DOWNLOADS` (a folder with `v<version>/` in it, served
+over HTTP) and `HERMES_UPDATE_KEY` (a test key's public half) from the environment. Steps:
 1. `make-update keygen` for a throwaway test key.
 2. Build the old app with `HERMES_UPDATE_TESTING=1`, copy `hermes.exe` to an `old` folder; set the
-   workspace version to e.g. `1.2.1-test`, build again, copy to `new`, and put the version back.
-3. With the test key in `UPDATE_SIGNING_KEY`: `make-update build --dir new --version 1.2.1-test
-   --out served --previous old`, and serve it: `python -m http.server 8765 --bind 127.0.0.1
-   --directory served`.
-4. Copy `old\hermes.exe` to its own folder and start it there with `--config-dir <scratch>` and the
-   two variables set. "Hermes 1.2.1-test is available" appears. Clicking it shows "what's new"
-   (the test server has no notes), and Update there patches, installs and restarts into the new
-   version (Settings > About shows it). The log says `update installed`.
+   workspace version to e.g. `1.9.0`, build again, copy to `new`, and put the version back.
+3. `make-update build --dir new --version 1.9.0 --out update --previous old`. Start
+   `hermes-server updates --dir store --public-key <key>`, and with the test key in
+   `UPDATE_SIGNING_KEY`: `make-update publish --dir update --version 1.9.0 --url https://example.org
+   --to http://127.0.0.1:7710/updates`.
+4. For the full download: zip `new` as `served/v1.9.0/Hermes-1.9.0-portable.zip`, write its
+   `SHA256SUMS` beside it, sign that with `make-update sign --file`, and serve `served` over HTTP.
+5. Copy `old\hermes.exe` to its own folder and start it there with `--config-dir <scratch>` and the
+   variables set. "Hermes 1.9.0 is available" appears; Update there patches, installs and restarts
+   into the new version (Settings > About shows it). The log says `update installed`. With the
+   store stopped before Update is pressed, the whole app is downloaded instead.
 
-Linux: releases also carry `update-manifest-linux.json` (+ `.sig`), made by `make-update build
---platform linux` from the program alone (assets `linux-*`). `updater::available` allows it only
+Linux: `make-update build --platform linux` makes `update-manifest-linux.json` from the program
+alone (assets `linux-*`). `updater::available` allows it only
 where the folder is the app's own: `install.sh`'s or a portable one, not under `/usr`, `/opt`,
 `/nix` or `/snap`, not in a Flatpak, Snap or AppImage, and not with `HERMES_NO_UPDATE` set.
 
