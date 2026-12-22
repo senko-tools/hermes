@@ -838,7 +838,7 @@ impl Config {
         }
 
         if self.updates.enabled {
-            match crate::api::updates::keys(self) {
+            match crate::api::updates::keys(&self.updates.public_keys) {
                 Err(bad) => errors.push(format!("updates.public_keys: {bad:?} is not a key")),
                 Ok(keys) if keys.is_empty() && self.updates.accept_uploads => errors.push(
                     "updates.public_keys must be set when updates.accept_uploads = true".into(),

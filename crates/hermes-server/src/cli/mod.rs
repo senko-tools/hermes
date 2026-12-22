@@ -2,6 +2,7 @@
 
 pub mod channels;
 mod healthcheck;
+pub mod updates;
 mod user;
 
 use std::fmt;
@@ -70,6 +71,9 @@ pub enum Command {
     /// Channel housekeeping: purge-voice-text.
     #[command(subcommand)]
     Channels(channels::ChannelsCommand),
+    /// Host the desktop app's updates without a chat server: takes signed releases into a folder
+    /// and serves them at `/updates`, over plain HTTP for a web server in front of it.
+    Updates(updates::UpdatesArgs),
     /// Print the version.
     Version,
 }
@@ -157,6 +161,7 @@ pub fn run() -> ExitCode {
         Command::Healthcheck => health(&cli.config),
         Command::User(command) => user::run(&cli.config, command),
         Command::Channels(command) => channels::run(&cli.config, command),
+        Command::Updates(args) => updates::run(args),
         Command::Version => {
             println!("hermes-server {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

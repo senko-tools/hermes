@@ -57,6 +57,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::timeout::TimeoutBody;
 
 use self::conn_limit::{Capped, Caps};
+use crate::config::ProxyRange;
 use crate::ratelimit;
 use crate::state::AppState;
 use crate::tls::{Tls, TlsListener};
@@ -364,9 +365,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/", get(pages::landing))
         .route("/invite/{code}", get(pages::invite));
     let public = ratelimit::limit_public(public, trusted, ratelimit::PUBLIC_PER_SECOND);
-    let updates =
-        ratelimit::limit_public(updates::router(), trusted, ratelimit::UPDATES_PER_SECOND)
-            .layer(axum::middleware::map_request(limit_body_idle));
+    let updates = update_store(updates::Store::of(&state.config()), trusted);
     Router::new()
         .nest("/api/v1", api)
         .merge(public)
@@ -376,6 +375,25 @@ pub fn router(state: Arc<AppState>) -> Router {
             log_request,
         ))
         .with_state(state)
+}
+
+/// The update store's routes, with their limits.
+fn update_store<S: Clone + Send + Sync + 'static>(
+    store: updates::Store,
+    trusted: &[ProxyRange],
+) -> Router<S> {
+    ratelimit::limit_public(
+        updates::router(store),
+        trusted,
+        ratelimit::UPDATES_PER_SECOND,
+    )
+    .layer(axum::middleware::map_request(limit_body_idle))
+}
+
+/// An update store without a chat server (`hermes-server updates`), at the same addresses.
+/// `trusted` are the proxies in front of it.
+pub fn update_store_router(store: updates::Store, trusted: &[ProxyRange]) -> Router {
+    Router::new().nest(hermes_proto::updates::PATH, update_store(store, trusted))
 }
 
 /// The `requests` log topic: one line per request, once its answer starts (a download's time

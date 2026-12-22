@@ -75,8 +75,6 @@ pub struct AppState {
     /// Fingerprint of the self-signed HTTPS certificate, for invite links. Set by the caller of
     /// [`load`](Self::load) once TLS is set up.
     pub fingerprint: Option<Fingerprint>,
-    /// Held while a release is put into the update store.
-    pub publishing: tokio::sync::Mutex<()>,
     /// When the state was loaded: the server's uptime starts here.
     pub started: std::time::Instant,
 }
@@ -125,7 +123,6 @@ impl AppState {
             voice,
             key_links: Default::default(),
             fingerprint: None,
-            publishing: Default::default(),
             started: std::time::Instant::now(),
         })
     }

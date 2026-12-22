@@ -1,0 +1,35 @@
+# Takes new releases of the desktop app into the update store that nginx serves
+# (docs/update-hosting.md). Downloads don't need it: they go on while it is stopped.
+
+[Unit]
+Description=Hermes update store
+Documentation=https://github.com/senko-tools/hermes/blob/main/docs/update-hosting.md
+After=network.target
+
+[Service]
+User=hermes-updates
+Group=hermes-updates
+# The public key releases have to be signed with (HERMES_UPDATE_PUBLIC_KEY). A fork puts its own here.
+ExecStart=/usr/local/bin/hermes-updates updates --dir /var/lib/hermes-updates/updates --bind 127.0.0.1:7710 --public-key L9IaOlStr5IWlUpcCGtY5DwcCwfjhtptW20S5JqcfoA=
+Restart=on-failure
+RestartSec=5
+MemoryMax=512M
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hermes-updates
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+# nginx has to read the files.
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

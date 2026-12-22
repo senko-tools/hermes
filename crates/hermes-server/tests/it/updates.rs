@@ -170,3 +170,46 @@ async fn servers_host_no_updates_unless_told_to() {
     let latest = send(&server, Method::GET, "/latest.json", Vec::new()).await;
     assert_eq!(latest.0, 404);
 }
+
+/// `hermes-server updates`: the store without a chat server, in a folder any web server can serve.
+#[tokio::test]
+async fn a_store_runs_without_a_chat_server() {
+    use hermes_server::{api::updates::Store, cli::updates::serve};
+
+    let key = SigningKey::from_bytes(&[7; 32]);
+    let dir = crate::common::TempDir::new("update-store");
+    let store = Store::new(dir.path().to_owned(), vec![key.verifying_key()]);
+    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/updates", tcp.local_addr().unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let running = tokio::spawn(serve(store, tcp, async {
+        let _ = stopped.await;
+    }));
+    let http = reqwest::Client::new();
+    let offer = async |envelope: &Value| {
+        let request = http.post(format!("{base}/publish")).json(envelope);
+        request.send().await.unwrap()
+    };
+
+    let (forged, ..) = release(&SigningKey::from_bytes(&[8; 32]), "9.0.0");
+    assert_eq!(offer(&forged).await.status().as_u16(), 403);
+    let (envelope, manifest, file) = release(&key, "1.0.0");
+    for bytes in [&manifest, &file] {
+        let answer: Value = offer(&envelope).await.json().await.unwrap();
+        assert_eq!(answer["live"], false);
+        let address = format!("{base}/objects/{}", object(bytes).hash);
+        let put = http.put(address).body(bytes.clone()).send().await.unwrap();
+        assert_eq!(put.status().as_u16(), 204);
+    }
+    let answer: Value = offer(&envelope).await.json().await.unwrap();
+    assert_eq!(answer["live"], true);
+
+    // The folder is laid out as the addresses are.
+    let on_disk = std::fs::read(dir.path().join("latest.json")).unwrap();
+    let live = http.get(format!("{base}/latest.json")).send().await;
+    assert_eq!(live.unwrap().bytes().await.unwrap(), on_disk);
+    let on_disk = dir.path().join("objects").join(object(&file).hash);
+    assert_eq!(std::fs::read(on_disk).unwrap(), file);
+    stop.send(()).unwrap();
+    running.await.unwrap().unwrap();
+}
