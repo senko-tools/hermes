@@ -23,6 +23,8 @@ pub struct Capture {
     encoder: Encoder,
     input_volume: f32,
     downmix: Downmix,
+    /// A voice message being recorded, open gate or not.
+    recorder: crate::record::Shared,
     timestamp: u32,
     sequence: Arc<AtomicU16>,
     was_open: bool,
@@ -44,6 +46,7 @@ impl Capture {
             encoder: Encoder::new(bitrate),
             input_volume: 1.0,
             downmix: Downmix::default(),
+            recorder: Default::default(),
             // Random start (RFC 3550); the sequence starts at 0.
             timestamp: rand_u32(),
             sequence: Arc::default(),
@@ -58,6 +61,12 @@ impl Capture {
     /// a change of microphone, listeners would take a number that starts over for late packets.
     pub fn continuing(mut self, sequence: Arc<AtomicU16>) -> Self {
         self.sequence = sequence;
+        self
+    }
+
+    /// Also gives what it hears to `recorder`, while there is one.
+    pub(crate) fn recording_to(mut self, recorder: crate::record::Shared) -> Self {
+        self.recorder = recorder;
         self
     }
 
@@ -133,6 +142,7 @@ impl Capture {
         if let Some(agc) = &mut self.agc {
             agc.process(&mut self.frame);
         }
+        crate::record::push(&self.recorder, &self.frame);
         let level = dsp::rms(&self.frame);
         self.level_db = dsp::to_db(level);
         let open = self.gate.update(self.level_db, probability);
@@ -158,7 +168,7 @@ impl Capture {
 }
 
 /// A random `u32` from the standard library's randomly seeded hasher (no `rand` needed here).
-fn rand_u32() -> u32 {
+pub(crate) fn rand_u32() -> u32 {
     use std::hash::{BuildHasher, Hasher};
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u64(
@@ -170,7 +180,7 @@ fn rand_u32() -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::dsp::InputMode;
 

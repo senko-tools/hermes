@@ -18,6 +18,7 @@ use ringbuf::traits::{Consumer, Observer, Producer};
 use crate::capture::Capture;
 use crate::devices::{self, Input, Output};
 use crate::playback::{Playback, VoiceLoss, VoiceLossCount};
+use crate::record::{self, Recorder, Recording};
 use crate::sounds::Sound;
 use crate::{AudioSettings, FRAME, SAMPLE_RATE};
 
@@ -170,6 +171,9 @@ enum Command {
     StopSounds,
     MicTest(bool),
     Meter(bool),
+    Record,
+    /// Ends the recording and hands it over; `None` throws it away.
+    StopRecording(Option<Sender<Option<Recording>>>),
 }
 
 /// Handle to the worker thread; dropping it stops the thread and closes the devices.
@@ -289,6 +293,24 @@ impl Engine {
         self.send(Command::MicTest(on));
     }
 
+    /// Starts recording a voice message (opens the microphone). A call going on does not hear
+    /// it.
+    pub fn start_recording(&self) {
+        self.send(Command::Record);
+    }
+
+    /// Ends the recording. It arrives in the returned channel, `None` if nothing was heard.
+    pub fn finish_recording(&self) -> Receiver<Option<Recording>> {
+        let (tx, rx) = mpsc::channel();
+        self.send(Command::StopRecording(Some(tx)));
+        rx
+    }
+
+    /// Ends the recording and throws it away.
+    pub fn cancel_recording(&self) {
+        self.send(Command::StopRecording(None));
+    }
+
     /// Reports [`AudioEvent::InputLevel`] 50 times a second (opens the microphone).
     pub fn set_level_meter(&self, on: bool) {
         self.send(Command::Meter(on));
@@ -333,6 +355,8 @@ struct Worker {
     transmitting: bool,
     mic_test: bool,
     meter: bool,
+    recording: bool,
+    recorder: record::Shared,
     self_mute: bool,
     self_deaf: bool,
     ptt: bool,
@@ -358,6 +382,7 @@ impl Worker {
         loss: Arc<VoiceLoss>,
     ) -> Self {
         let bitrate = 64_000;
+        let recorder = record::Shared::default();
         let backend = match io {
             Io::Devices => Backend::Devices {
                 input: None,
@@ -369,7 +394,8 @@ impl Worker {
             },
             Io::Virtual(io) => Backend::Virtual {
                 io,
-                capture: Capture::new(SAMPLE_RATE, 1, &settings, bitrate),
+                capture: Capture::new(SAMPLE_RATE, 1, &settings, bitrate)
+                    .recording_to(recorder.clone()),
                 playback: {
                     let mut playback = Playback::new(SAMPLE_RATE);
                     playback.loss = loss.clone();
@@ -386,6 +412,8 @@ impl Worker {
             transmitting: false,
             mic_test: false,
             meter: false,
+            recording: false,
+            recorder,
             self_mute: false,
             self_deaf: false,
             ptt: false,
@@ -402,6 +430,12 @@ impl Worker {
         };
         worker.configure();
         worker
+    }
+
+    fn recorder(&self) -> std::sync::MutexGuard<'_, Option<Recorder>> {
+        self.recorder
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn now_ms(&self) -> f64 {
@@ -542,6 +576,17 @@ impl Worker {
                 }
             }
             Command::Meter(on) => self.meter = on,
+            Command::Record => {
+                self.recording = true;
+                *self.recorder() = Some(Recorder::new());
+            }
+            Command::StopRecording(to) => {
+                self.recording = false;
+                let done = self.recorder().take();
+                if let Some(to) = to {
+                    let _ = to.send(done.and_then(Recorder::finish));
+                }
+            }
         }
     }
 
@@ -587,7 +632,7 @@ impl Worker {
 
     fn wants_input(&self) -> bool {
         let closed = self.settings.close_mic_when_muted && self.self_mute;
-        (self.transmitting && !closed) || self.mic_test || self.meter
+        (self.transmitting && !closed) || self.mic_test || self.meter || self.recording
     }
 
     /// Sends what the capture produced: to the server while transmitting, to yourself while
@@ -614,7 +659,8 @@ impl Worker {
 
     fn step_virtual(&mut self) {
         let now = self.now_ms();
-        let (transmitting, mic_test) = (self.transmitting, self.mic_test);
+        // What is recorded is not for the call.
+        let (transmitting, mic_test) = (self.transmitting && !self.recording, self.mic_test);
         let Backend::Virtual {
             io,
             capture,
@@ -625,7 +671,7 @@ impl Worker {
             return;
         };
         let mut loopback = Vec::new();
-        if transmitting || mic_test || self.meter {
+        if self.transmitting || mic_test || self.meter || self.recording {
             io.read(frame);
             capture.push(frame.as_slice(), |d| {
                 Self::captured(&*self.events, transmitting, mic_test, d, &mut loopback);
@@ -641,7 +687,8 @@ impl Worker {
     fn step_devices(&mut self) {
         let now = self.now_ms();
         self.ensure_devices();
-        let (transmitting, mic_test) = (self.transmitting, self.mic_test);
+        // What is recorded is not for the call.
+        let (transmitting, mic_test) = (self.transmitting && !self.recording, self.mic_test);
         let Backend::Devices {
             input,
             output,
@@ -700,6 +747,7 @@ impl Worker {
             return;
         };
         let events = &*self.events;
+        let recorder = self.recorder.clone();
 
         // Input.
         if input
@@ -744,7 +792,8 @@ impl Worker {
                         &settings,
                         bitrate,
                     )
-                    .continuing(sequence.clone());
+                    .continuing(sequence.clone())
+                    .recording_to(recorder);
                     capture.gate.muted = mute;
                     capture.gate.set_ptt(ptt);
                     *input = Some((device, capture));
@@ -833,7 +882,7 @@ impl Worker {
                 speaking,
             });
         }
-        if self.meter && self.last_level.elapsed() >= LEVEL_INTERVAL {
+        if (self.meter || self.recording) && self.last_level.elapsed() >= LEVEL_INTERVAL {
             self.last_level = Instant::now();
             (self.events)(AudioEvent::InputLevel {
                 db: level,
@@ -1003,6 +1052,50 @@ mod tests {
             noise_suppression: false,
             ..AudioSettings::default()
         }
+    }
+
+    /// A voice message is recorded whatever the gate says, and a call going on hears none of it.
+    #[test]
+    fn a_recording_is_made_beside_a_call_that_does_not_hear_it() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let engine = {
+            let events = events.clone();
+            Engine::start(
+                Io::Virtual(Box::new(Loop {
+                    phase: 0,
+                    recorded: Arc::default(),
+                })),
+                AudioSettings {
+                    mode: crate::InputMode::PushToTalk,
+                    ..settings()
+                },
+                move |e| events.lock().unwrap().push(e),
+            )
+        };
+        engine.set_transmitting(true);
+        engine.start_recording();
+        engine.set_ptt(true);
+        std::thread::sleep(Duration::from_millis(400));
+        let recording = engine
+            .finish_recording()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .expect("something was recorded");
+        assert!(recording.duration_ms >= 200, "{}", recording.duration_ms);
+        assert!(recording.levels.iter().any(|l| *l > 100));
+        {
+            let events = events.lock().unwrap();
+            assert!(!events.iter().any(|e| matches!(e, AudioEvent::Packet(_))));
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, AudioEvent::InputLevel { .. }))
+            );
+        }
+        engine.start_recording();
+        engine.cancel_recording();
+        let nothing = engine.finish_recording();
+        assert_eq!(nothing.recv_timeout(Duration::from_secs(5)), Ok(None));
     }
 
     /// The meter says whether the microphone would go through as the input mode decides: in

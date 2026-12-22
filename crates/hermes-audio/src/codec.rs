@@ -44,6 +44,13 @@ impl Encoder {
         let _ = self.inner.set_bitrate(Bitrate::Bits(bits));
     }
 
+    /// How many samples the sound comes out late.
+    pub fn lookahead(&mut self) -> u16 {
+        const USUAL: u16 = 312;
+        let samples = self.inner.get_lookahead().ok();
+        samples.and_then(|n| u16::try_from(n).ok()).unwrap_or(USUAL)
+    }
+
     /// Encodes one 20 ms frame.
     pub fn encode(&mut self, frame: &[f32; FRAME]) -> Option<&[u8]> {
         let len = self.inner.encode_float(frame, &mut self.buf).ok()?;

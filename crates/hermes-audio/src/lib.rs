@@ -17,6 +17,7 @@ pub mod jitter;
 pub mod media;
 pub mod mixer;
 pub mod playback;
+pub mod record;
 pub mod sounds;
 
 use std::time::Duration;
@@ -108,6 +109,7 @@ mod volume_tests {
 
 pub use engine::{AudioEvent, DeviceProblem, Engine, Io, VirtualIo};
 pub use playback::VoiceLossCount;
+pub use record::{MAX_RECORDING_MS, Recording};
 pub use sounds::Sound;
 
 /// Everything runs at 48 kHz mono internally.
