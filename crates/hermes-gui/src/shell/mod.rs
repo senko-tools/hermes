@@ -382,6 +382,8 @@ pub struct Shell {
     /// Local UTC offset for timestamps, read once at startup.
     pub utc_offset: i64,
     pub next_upload: u64,
+    /// The voice message being recorded.
+    pub voice_message: Option<crate::channel::VoiceMessage>,
     /// A join in progress: further requests wait for it.
     pub joining: Option<ChannelKey>,
     /// Leaving voice is still running; a join asked for meanwhile waits in

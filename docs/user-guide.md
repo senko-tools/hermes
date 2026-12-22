@@ -88,6 +88,14 @@ go into the search text:
 
 The *Mentions* page (in the command bar) lists every message that mentions you.
 
+## Voice messages
+- The **microphone button** in the message box starts recording, for up to 10 minutes. The microphone,
+  noise suppression and volume are those from *Settings → Voice & Audio*.
+- **Enter** or the send button sends it. **Escape** or the cross throws it away. The paperclip stops
+  and adds the recording to the message you are writing.
+- Leaving the chat stops the recording and keeps it in that chat's message box.
+- It is encrypted like any other file. A call you are in doesn't hear you while you record.
+
 ## Voice, calls and screen sharing
 
 - Click a voice channel to join it. The panel at the bottom has mute, deafen, screen share and
@@ -124,6 +132,14 @@ your keys sealed and is never sent the password itself, so it can't open them. W
   doesn't open your messages. A device that still has them does, or a *recovery key*
   (*Settings → Privacy*). Keep it somewhere safe.
 - Accounts from before this turn it on once, in *Settings → Privacy*.
+- **Messages you can't read** have one line under them that says why. A button is there when something
+  helps: *Bring my keys*, *Get its keys* or *Ask again*.
+- **Letting devices in:** where new devices need approval, someone with *Manage Server* sees each device
+  once, with its channels and when it asked. *Turn down* tells the person; they can ask again.
+- **Recovery key check:** every half year Hermes asks for its last 4 characters. If you no longer have
+  it, make a new one while your devices still open your messages.
+- **Before messages would be lost** (removing an account, signing out your devices), Hermes warns you
+  and offers to back up your keys first.
 - *Turn off* means only a recovery key or another device of yours opens older messages on a new
   one: *Bring my keys here* asks another device (both show a six-digit number; check they match).
 - If someone may know your password, change it and tick *Someone may know my old password*.

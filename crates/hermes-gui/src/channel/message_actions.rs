@@ -40,7 +40,7 @@ impl Shell {
                             saved_at: hermes_client_core::now_ms(),
                             author: s.display_name(space, m.author.id),
                             text: if text.is_empty() && !m.attachments.is_empty() {
-                                format!("[{} attachment(s)]", m.attachments.len())
+                                hermes_client_core::files::summary(&m.attachments)
                             } else {
                                 text
                             },

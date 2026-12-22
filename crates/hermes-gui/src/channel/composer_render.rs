@@ -156,6 +156,19 @@ impl Shell {
                 .child(icon(assets::FILE, 14., theme::text_secondary()))
                 .child(div().max_w(px(240.)).truncate().child(upload.name.clone()))
                 .child(state)
+                .when(failed && upload.can_retry, |d| {
+                    let key = upload_key.clone();
+                    d.child(
+                        div()
+                            .id(("upload-retry", local as usize))
+                            .cursor_pointer()
+                            .text_color(theme::accent())
+                            .child("Try again")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.retry_upload(&key, local, cx);
+                            })),
+                    )
+                })
                 .child(
                     crate::ui::tip_button(
                         self,
@@ -228,6 +241,14 @@ impl Shell {
                     .update(cx, |this, cx| this.paste_image(&paste_key, cx))
                     .unwrap_or(false)
             });
+        let recording = self
+            .voice_message
+            .as_ref()
+            .filter(|v| v.key == *key)
+            .map(|v| self.render_voice_message(v, cx));
+        let voice_key = key.clone();
+        // An edit can't take new files.
+        let can_record = view.editing.is_none();
         div()
             .relative()
             .flex_shrink_0()
@@ -247,7 +268,9 @@ impl Shell {
                     .children(mode_bar)
                     .children(uploads)
                     .children(preview)
-                    .child(
+                    .child(if let Some(recording) = recording {
+                        recording
+                    } else {
                         div()
                             .flex()
                             .items_center()
@@ -290,8 +313,18 @@ impl Shell {
                                             );
                                         },
                                     ))
-                            }),
-                    ),
+                            })
+                            .when(can_record, |d| {
+                                d.child(
+                                    crate::ui::icon_button(self, "composer-voice", assets::MIC, cx)
+                                        .tooltip(crate::ui::tip("Record a voice message"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.start_voice_message(voice_key.clone(), cx);
+                                        })),
+                                )
+                            })
+                            .into_any_element()
+                    }),
             )
             .into_any_element()
     }

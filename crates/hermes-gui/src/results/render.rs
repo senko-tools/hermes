@@ -513,7 +513,7 @@ impl Shell {
                 let text = view::plain_text(s, space, &m.content, 4000);
                 let (text, marks) = if text.is_empty() && !m.attachments.is_empty() {
                     (
-                        format!("[{} attachment(s)]", m.attachments.len()),
+                        hermes_client_core::files::summary(&m.attachments),
                         Vec::new(),
                     )
                 } else {

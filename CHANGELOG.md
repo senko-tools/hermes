@@ -14,6 +14,8 @@ How to write it:
 ## Unreleased
 
 ### New
+- Voice messages: the microphone button in the message box records, up to 10 minutes. Enter sends, Escape cancels, and the paperclip adds the recording to the message you are writing. A call you are in does not hear it
+- A file that failed to upload can be tried again
 - Setup: on the first start Hermes walks you through picking a server, making an account, choosing how you open your messages on a new device, and a few first choices. Run it again from Settings, Account
 - Messages this device can't read now say why, with a button where something helps: bring your keys, get them from another device, or ask again
 - Now and then Hermes asks whether you still have your recovery key, by its last 4 characters, while a new one can still be made

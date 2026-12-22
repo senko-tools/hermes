@@ -184,6 +184,9 @@ impl Shell {
                 self.input_level = db;
                 self.input_open = open;
                 self.diagnostics_heard(db);
+                if self.voice_message_heard(db, cx) {
+                    cx.notify();
+                }
                 return;
             }
             CoreEvent::StoreChanged { inst, what } => {

@@ -49,9 +49,11 @@ mod message_render;
 mod open;
 mod scramble;
 mod viewer;
+mod voice_message;
 
 pub use code_block::CodeBlocks;
 pub use scramble::TICK as SCRAMBLE_TICK;
+pub use voice_message::{After, VoiceMessage};
 
 const MAX_IMAGE_WIDTH: f32 = 400.0;
 const MAX_IMAGE_HEIGHT: f32 = 300.0;
@@ -192,6 +194,23 @@ pub struct Upload {
     pub name: String,
     pub size: u64,
     pub state: UploadState,
+    /// What it was started with, to try again.
+    pub file: NewUpload,
+    /// Whether trying again can help: not for a file the server's rules refuse.
+    pub can_retry: bool,
+}
+
+/// A file to upload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewUpload {
+    pub path: std::path::PathBuf,
+    /// What the message box calls it, if not by its file name.
+    pub name: Option<String>,
+    /// What is known of it already; else it is measured.
+    pub info: Option<hermes_client_core::secure::FileInfo>,
+    pub after: After,
+    /// Hermes wrote it itself: it is removed once it is uploaded.
+    pub temporary: bool,
 }
 
 // A few at a time, and short-lived: not worth a box.

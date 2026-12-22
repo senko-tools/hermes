@@ -200,6 +200,18 @@ impl Shell {
         if !view.input.read(cx).focus_handle(cx).is_focused(window) {
             return false;
         }
+        if self
+            .voice_message
+            .as_ref()
+            .is_some_and(|v| v.key == channel)
+        {
+            match key {
+                "enter" => self.send_voice_message(cx),
+                "escape" => self.cancel_voice_message(cx),
+                _ => return false,
+            }
+            return true;
+        }
         let count = view.suggestions.len();
         if count > 0 {
             match key {

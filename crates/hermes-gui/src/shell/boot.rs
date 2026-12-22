@@ -158,6 +158,7 @@ impl Shell {
             media: Default::default(),
             utc_offset: hermes_client_core::time::local_offset_secs(),
             next_upload: 0,
+            voice_message: None,
             joining: None,
             leaving_voice: false,
             join_after_leave: None,

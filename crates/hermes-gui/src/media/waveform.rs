@@ -39,7 +39,7 @@ impl Waveform {
 }
 
 /// `levels` stretched or squeezed to `n` (each output takes the loudest input it covers).
-fn resample(levels: &[u8], n: usize) -> Vec<u8> {
+pub fn resample(levels: &[u8], n: usize) -> Vec<u8> {
     if levels.is_empty() {
         return vec![0; n];
     }

@@ -3,7 +3,7 @@
 use super::*;
 
 impl Shell {
-    /// Adds an upload chip and starts uploading `path`.
+    /// Adds an upload chip and starts uploading `path`, to go with the message being written.
     pub fn start_upload(
         &mut self,
         key: &ChannelKey,
@@ -11,9 +11,38 @@ impl Shell {
         name: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let file = NewUpload {
+            path,
+            name,
+            info: None,
+            after: After::Attach,
+            temporary: false,
+        };
+        self.upload_file(key, file, cx);
+    }
+
+    /// Starts a failed upload over.
+    pub(super) fn retry_upload(&mut self, key: &ChannelKey, local: u64, cx: &mut Context<Self>) {
+        let Some(view) = self.chats.get_mut(key) else {
+            return;
+        };
+        if let Some(at) = view.uploads.iter().position(|u| u.local == local) {
+            let file = view.uploads.remove(at).file;
+            self.upload_file(key, file, cx);
+        }
+    }
+
+    pub(super) fn upload_file(
+        &mut self,
+        key: &ChannelKey,
+        file: NewUpload,
+        cx: &mut Context<Self>,
+    ) {
         self.next_upload += 1;
         let local = self.next_upload;
-        let name = name.unwrap_or_else(|| {
+        let (path, after, temporary) = (file.path.clone(), file.after, file.temporary);
+        let known = file.info.clone();
+        let name = file.name.clone().unwrap_or_else(|| {
             path.file_name()
                 .map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned())
         });
@@ -43,6 +72,8 @@ impl Shell {
             name,
             size,
             state: refusal.map_or(UploadState::Uploading, UploadState::Failed),
+            file,
+            can_retry: !refused,
         });
         if refused {
             cx.notify();
@@ -58,6 +89,9 @@ impl Shell {
                 // A picture's size, a sound's waveform and a video's length go with it.
                 let file = path.clone();
                 let info = tokio::task::spawn_blocking(move || {
+                    if let Some(known) = known {
+                        return known;
+                    }
                     let measured = crate::media::measure_file(&file);
                     hermes_client_core::secure::FileInfo {
                         size: image::image_dimensions(&file).ok().or(measured.size),
@@ -68,11 +102,21 @@ impl Shell {
                 })
                 .await
                 .unwrap_or_default();
-                core.upload_to(&inst, channel, &path, info)
+                let sent = core
+                    .upload_to(&inst, channel, &path, info)
                     .await
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string());
+                // Something said into an encrypted chat should not stay readable on the disk.
+                if temporary && sent.is_ok() {
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
+                sent
             },
-            move |this, result, _, _| {
+            move |this, result, _, cx| {
+                if let (Ok(attachment), After::Send { reply_to }) = (&result, after) {
+                    this.send_uploaded(&key, local, attachment.clone(), reply_to, cx);
+                    return;
+                }
                 if let Some(upload) = this
                     .chats
                     .get_mut(&key)
@@ -86,6 +130,34 @@ impl Shell {
             },
         );
         cx.notify();
+    }
+
+    /// Sends a file that goes out by itself, unless it was taken out of the message box meanwhile.
+    fn send_uploaded(
+        &mut self,
+        key: &ChannelKey,
+        local: u64,
+        attachment: Attachment,
+        reply_to: Option<Id>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.chats.get_mut(key) else {
+            return;
+        };
+        let before = view.uploads.len();
+        view.uploads.retain(|u| u.local != local);
+        if view.uploads.len() == before {
+            return;
+        }
+        let draft = Draft {
+            content: String::new(),
+            reply_to,
+            attachments: vec![attachment],
+        };
+        if let Err(err) = self.core.send_message(&key.0, key.1, draft) {
+            self.error(err.to_string(), cx);
+        }
+        self.sync_rows(key);
     }
 
     pub(super) fn pick_files(&mut self, key: ChannelKey, cx: &mut Context<Self>) {

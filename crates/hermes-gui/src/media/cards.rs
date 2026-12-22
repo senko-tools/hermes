@@ -188,7 +188,7 @@ impl Drop for MediaItem {
 }
 
 /// `1:05`, or `1:01:42` past an hour.
-fn clock(ms: u64) -> String {
+pub fn clock(ms: u64) -> String {
     let s = ms / 1000;
     let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
     if h > 0 {

@@ -8,6 +8,8 @@ pub mod player;
 pub mod serve;
 pub mod waveform;
 
+pub use cards::clock;
+
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
