@@ -417,7 +417,10 @@ impl Shell {
         )
         .primary()
         .disabled(state.busy)
-        .on_click(|this, _, cx| this.after_messages(cx))
+        .on_click(|this, window, cx| {
+            this.after_messages(cx);
+            this.focus_setup_email(window, cx);
+        })
         .render(self, cx);
         let mut body = vec![
             heading("Your messages").into_any_element(),
@@ -619,10 +622,10 @@ impl Shell {
         let risky = matches!(page, KeysPage::SuggestRecovery { .. } | KeysPage::TurnOn);
         if state.skip_warned && risky {
             body.push(
-                error_line(
-                    self,
-                    "setup-skip-warning",
-                    match page {
+                // Not an error, so nothing to copy.
+                div()
+                    .text_color(theme::danger())
+                    .child(match page {
                         KeysPage::SuggestRecovery { password: true } => {
                             "Without it, a forgotten password means losing your older messages \
                              if no device of yours is still signed in."
@@ -631,10 +634,8 @@ impl Shell {
                             "Without it, losing this device means losing all your messages."
                         }
                         _ => "Without either, losing this device means losing all your messages.",
-                    },
-                    cx,
-                )
-                .into_any_element(),
+                    })
+                    .into_any_element(),
             );
         }
         body.push(buttons(actions));
@@ -712,7 +713,7 @@ impl Shell {
         }
         rows.push(setting_below(
             "Microphone and speakers",
-            "Say something: the bar moves, and you hear yourself. Headphones avoid an echo.",
+            "You hear yourself: headphones avoid an echo.",
             div()
                 .flex()
                 .items_center()

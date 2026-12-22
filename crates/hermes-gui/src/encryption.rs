@@ -198,11 +198,11 @@ impl Shell {
         if users.is_empty() {
             return None;
         }
-        let names = {
+        let text = {
             let store = self.core.store();
             let s = store.instance(inst)?;
             let me = s.me_id();
-            users
+            let names = users
                 .iter()
                 .map(|u| {
                     if Some(*u) == me {
@@ -212,7 +212,17 @@ impl Shell {
                     }
                 })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", ");
+            if users.iter().all(|u| Some(*u) == me) {
+                "You signed in on a new device. It can read your messages too. If that wasn't \
+                 you, sign it out in Settings, Account, and change your password."
+                    .to_owned()
+            } else {
+                format!(
+                    "New device: {names}. Messages from now on can be read there too. If that is \
+                     not expected, someone may be listening in."
+                )
+            }
         };
         let (compare_inst, ok_inst) = (inst.clone(), inst.clone());
         Some(
@@ -231,20 +241,22 @@ impl Shell {
                 .border_color(theme::warning())
                 .text_size(theme::secondary_size())
                 .child(icon(assets::LOCK, 16., theme::warning()))
-                .child(div().flex_1().min_w(px(200.)).child(format!(
-                    "New device: {names}. Messages from now on can be read there too. If that is not \
-                     expected, someone may be listening in."
-                )))
+                .child(div().flex_1().min_w(px(200.)).child(text))
                 .child(
-                    crate::ui::Button::new("new-device-compare", "Compare numbers").on_click(move |this, _, cx| {
+                    crate::ui::Button::new("new-device-compare", "Compare numbers")
+                        .on_click(move |this, _, cx| {
                             this.open_keys_dialog(compare_inst.clone(), channel, cx);
-                        }).render(self, cx),
+                        })
+                        .render(self, cx),
                 )
                 .child(
-                    crate::ui::Button::new("new-device-ok", "OK").primary().on_click(move |this, _, cx| {
+                    crate::ui::Button::new("new-device-ok", "OK")
+                        .primary()
+                        .on_click(move |this, _, cx| {
                             this.core.acknowledge_devices(&ok_inst, channel);
                             cx.notify();
-                        }).render(self, cx),
+                        })
+                        .render(self, cx),
                 )
                 .into_any_element(),
         )

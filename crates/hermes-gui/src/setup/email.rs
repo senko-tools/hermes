@@ -48,6 +48,16 @@ impl Shell {
         self.send_account(cx);
     }
 
+    /// The keyboard goes to the address, once its page shows.
+    pub(super) fn focus_setup_email(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dialog) = &self.add_instance
+            && matches!(dialog.step, Step::Email { .. })
+        {
+            let email = dialog.email.clone();
+            email.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
     /// Mails the code for the address of a new account.
     fn mail_setup_code(&mut self, cx: &mut Context<Self>) {
         let Some(dialog) = &mut self.add_instance else {

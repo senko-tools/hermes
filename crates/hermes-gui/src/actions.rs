@@ -486,7 +486,7 @@ impl Shell {
     }
 
     /// Leaves whatever shows this instance.
-    fn leave_instance(&mut self, inst: &str, cx: &mut Context<Self>) {
+    pub(crate) fn leave_instance(&mut self, inst: &str, cx: &mut Context<Self>) {
         let on_page = matches!(&self.page,
             Page::Chat(i, _) | Page::Voice(i, _) if i == inst);
         let selected = matches!(&self.selected, crate::shell::Selected::Space(i, _) if i == inst);

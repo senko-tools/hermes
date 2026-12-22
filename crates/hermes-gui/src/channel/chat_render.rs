@@ -30,6 +30,9 @@ impl Shell {
             .and_then(|s| s.channel(channel).map(|c| view::channel_title(s, c)))
             .unwrap_or_default();
         let thread = s.is_some_and(|s| s.threads.contains_key(&channel));
+        let feed = s
+            .and_then(|s| s.channel(channel))
+            .is_some_and(|c| c.kind == hermes_client_core::proto::models::ChannelKind::Feed);
         let typing = self.outgoing(
             &format!("typing-{channel}"),
             s.and_then(|s| self.typing_line(s, channel)),
@@ -142,6 +145,8 @@ impl Shell {
                         .text_color(theme::text_secondary())
                         .child(if thread {
                             "Write the first one below."
+                        } else if feed {
+                            "Posts from webhooks show up here."
                         } else {
                             "This is the start of the conversation. Say hello!"
                         }),

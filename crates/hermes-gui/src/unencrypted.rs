@@ -15,8 +15,8 @@ use crate::theme::{self, px};
 
 /// The choices of `privacy.warn_unencrypted`: (value, label).
 pub const WARN_CHOICES: [(WarnUnencrypted, &str); 3] = [
-    (WarnUnencrypted::Every, "Every time I open one"),
-    (WarnUnencrypted::First, "First time for each chat"),
+    (WarnUnencrypted::Every, "Every time"),
+    (WarnUnencrypted::First, "Once per chat"),
     (WarnUnencrypted::Never, "Never"),
 ];
 

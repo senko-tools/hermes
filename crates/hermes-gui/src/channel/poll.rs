@@ -47,6 +47,8 @@ impl Shell {
                 } else {
                     theme::border()
                 })
+                // Before the text: the fill is drawn over what comes before it.
+                .when(!closed, |d| d.hover_fill(self, theme::hover(), cx))
                 .child(
                     div()
                         .absolute()
@@ -90,7 +92,6 @@ impl Shell {
                 )
                 .when(!closed, |d| {
                     d.cursor_pointer()
-                        .hover_fill(self, theme::hover(), cx)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.vote(inst.clone(), channel, id, choices.clone(), cx);

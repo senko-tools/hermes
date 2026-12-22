@@ -46,10 +46,11 @@ impl Shell {
             match (s, channel) {
                 (Some(s), Some(c)) => {
                     let title = view::channel_title(s, c);
-                    if c.kind == hermes_client_core::proto::models::ChannelKind::Dm {
-                        format!("Message @{title}")
-                    } else {
-                        format!("Message {title}")
+                    use hermes_client_core::proto::models::ChannelKind;
+                    match c.kind {
+                        ChannelKind::Dm => format!("Message @{title}"),
+                        ChannelKind::Thread => "Reply in thread".to_owned(),
+                        _ => format!("Message {title}"),
                     }
                 }
                 _ => "Message".to_owned(),

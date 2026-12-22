@@ -55,6 +55,7 @@ impl Row {
         match self.unit {
             _ if n == 0 && !self.zero.is_empty() => self.zero.to_owned(),
             Unit::Count => n.to_string(),
+            Unit::Of("MB") if n >= 1024 && n % 1024 == 0 => format!("{} GB", n / 1024),
             Unit::Of(unit) => format!("{n} {unit}"),
             Unit::Kbits => format!("{} kbit/s", n / 1000),
         }

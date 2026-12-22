@@ -115,14 +115,23 @@ impl Shell {
         match list {
             Remote::Idle | Remote::Loading => rows.push(muted("Loading…")),
             Remote::Failed(err) => rows.push(muted(format!("Could not load: {err}"))),
-            Remote::Ready(list) if list.is_empty() => rows.push(muted(
-                "None yet. Make one, and give its address to a program that posts to webhooks.",
-            )),
+            Remote::Ready(list) if list.is_empty() => rows.push(
+                div()
+                    .py(px(8.))
+                    .child(muted(
+                        "None yet. Make one, and give its address to a program that posts to \
+                         webhooks.",
+                    ))
+                    .into_any_element(),
+            ),
             Remote::Ready(list) => rows.extend(list.iter().map(|webhook| {
                 let id = webhook.id;
                 let used = webhook.last_used_at.map_or_else(
                     || "never used".to_owned(),
-                    |at| format!("last used {}", time::ago(now_ms(), at, self.utc_offset)),
+                    |at| {
+                        let ago = time::ago(now_ms(), at, self.utc_offset);
+                        format!("last used {}", ago.replace("Just now", "just now"))
+                    },
                 );
                 let by = s.display_name(Some(page.space), webhook.created_by);
                 let (delete_inst, name) = (inst.clone(), webhook.name.clone());
@@ -147,6 +156,7 @@ impl Shell {
         }
         rows.push(
             div()
+                .flex()
                 .py(px(8.))
                 .child(crate::ui::button(
                     self,

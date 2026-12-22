@@ -15,6 +15,8 @@ pub fn radio_list(
     let id: SharedString = id.into();
     let on_pick = std::rc::Rc::new(on_pick);
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(px(2.))
@@ -45,6 +47,7 @@ pub fn radio_list(
             let text = div()
                 .flex()
                 .flex_col()
+                .flex_1()
                 .min_w_0()
                 .child(
                     div()

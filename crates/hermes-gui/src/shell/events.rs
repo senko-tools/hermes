@@ -275,6 +275,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Signed out: nothing of the account is left to show.
+        if self.core.store().instance(inst).is_none() {
+            self.leave_instance(inst, cx);
+            return;
+        }
         self.check_page_exists(window, cx);
         if let Page::Chat(i, channel) = &self.page
             && i == inst

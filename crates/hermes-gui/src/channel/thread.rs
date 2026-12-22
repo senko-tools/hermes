@@ -364,7 +364,7 @@ impl Shell {
                             div()
                                 .text_size(theme::caption_size())
                                 .text_color(theme::text_tertiary())
-                                .child(format!("last {last}"))
+                                .child(format!("last {}", last.replace("Just now", "just now")))
                         }))
                         .children(
                             new.then(|| div().size(px(7.)).rounded_full().bg(theme::accent())),

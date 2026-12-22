@@ -68,8 +68,9 @@ impl Shell {
             self.form = Some(form);
             return;
         }
-        let result = self.start_submit(&form, window, cx);
+        // Before, not after: some forms are done at once and close themselves.
         self.cancel_closing("form");
+        let result = self.start_submit(&form, window, cx);
         self.form = Some(form);
         let form = self.form.as_mut().expect("just put back");
         match result {
