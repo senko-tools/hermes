@@ -924,6 +924,31 @@ impl Rest {
         .await
     }
 
+    pub async fn create_emoji(
+        &self,
+        space: Id,
+        req: &hermes_proto::api::CreateEmojiRequest,
+    ) -> Result<hermes_proto::models::CustomEmoji> {
+        self.call(Method::POST, &format!("/spaces/{space}/emojis"), Some(req))
+            .await
+    }
+
+    pub async fn rename_emoji(
+        &self,
+        space: Id,
+        emoji: Id,
+        name: &str,
+    ) -> Result<hermes_proto::models::CustomEmoji> {
+        let req = hermes_proto::api::UpdateEmojiRequest { name: name.into() };
+        let path = format!("/spaces/{space}/emojis/{emoji}");
+        self.call(Method::PATCH, &path, Some(&req)).await
+    }
+
+    pub async fn delete_emoji(&self, space: Id, emoji: Id) -> Result<()> {
+        let path = format!("/spaces/{space}/emojis/{emoji}");
+        self.empty::<()>(Method::DELETE, &path, None).await
+    }
+
     pub async fn delete_role(&self, space: Id, role: Id) -> Result<()> {
         self.empty::<()>(
             Method::DELETE,

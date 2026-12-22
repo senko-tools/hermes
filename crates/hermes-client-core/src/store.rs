@@ -9,9 +9,9 @@ use hermes_proto::gateway::{
 };
 use hermes_proto::id::Id;
 use hermes_proto::models::{
-    Attachment, Channel, ChannelKind, CurrentUser, Member, Message, NotificationSetting,
-    PrivacySettings, ReactionSummary, ReadState, Relationship, Role, Space, Status, User,
-    VoiceState,
+    Attachment, Channel, ChannelKind, CurrentUser, CustomEmoji, Member, Message,
+    NotificationSetting, PrivacySettings, ReactionSummary, ReadState, Relationship, Role, Space,
+    Status, User, VoiceState,
 };
 use hermes_proto::permissions::{self, Permissions};
 
@@ -158,6 +158,8 @@ pub struct SpaceState {
     pub members: BTreeMap<Id, Member>,
     /// `members` holds the full list (from the snapshot, or over REST for big spaces).
     pub members_loaded: bool,
+    /// Its own emoji, by name.
+    pub emojis: Vec<CustomEmoji>,
 }
 
 impl SpaceState {
@@ -173,6 +175,7 @@ impl SpaceState {
                 .map(|m| (m.user.id, m))
                 .collect(),
             members_loaded,
+            emojis: snapshot.emojis,
         };
         state.sort_roles();
         state
@@ -1134,6 +1137,14 @@ impl InstanceStore {
                 state.sort_roles();
                 vec![C::Space(space), C::Members(space)]
             }
+            ServerEvent::SpaceEmojisUpdate { space_id, emojis } => {
+                let Some(state) = self.spaces.get_mut(&space_id) else {
+                    return vec![];
+                };
+                state.emojis = emojis;
+                // Messages written with them are drawn again.
+                vec![C::Space(space_id)]
+            }
             ServerEvent::RoleDelete { id, space_id } => {
                 let Some(state) = self.spaces.get_mut(&space_id) else {
                     return vec![];
@@ -1329,6 +1340,7 @@ pub(crate) mod tests {
                 }],
                 channels: vec![channel(11, Some(10), ChannelKind::Text, "general")],
                 members: vec![],
+                emojis: vec![],
                 voice_states: vec![],
             }],
             dms: vec![],

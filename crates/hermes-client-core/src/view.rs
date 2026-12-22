@@ -2,10 +2,10 @@
 //! mention flags, the member list grouped by hoisted roles, message grouping and autocomplete.
 
 use hermes_proto::id::Id;
-use hermes_proto::models::{Channel, ChannelKind, Message, MessageKind, Status};
+use hermes_proto::models::{Channel, ChannelKind, CustomEmoji, Message, MessageKind, Status};
 use hermes_proto::permissions::Permissions;
 
-use crate::store::InstanceStore;
+use crate::store::{InstanceStore, SpaceState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeChannel {
@@ -517,6 +517,7 @@ pub fn can_in_space(store: &InstanceStore, space: Id, perm: Permissions) -> bool
 pub enum SpaceTab {
     #[default]
     Overview,
+    Emoji,
     Roles,
     Channels,
     Members,
@@ -531,6 +532,7 @@ impl SpaceTab {
     pub fn title(self) -> &'static str {
         match self {
             SpaceTab::Overview => "Overview",
+            SpaceTab::Emoji => "Emoji",
             SpaceTab::Roles => "Roles",
             SpaceTab::Channels => "Channels",
             SpaceTab::Members => "Members",
@@ -557,6 +559,7 @@ pub fn space_settings_tabs(store: &InstanceStore, space: Id) -> Vec<SpaceTab> {
         | Permissions::MANAGE_NICKNAMES;
     let mut tabs: Vec<SpaceTab> = [
         (SpaceTab::Overview, can(Permissions::MANAGE_SPACE)),
+        (SpaceTab::Emoji, can(Permissions::MANAGE_SPACE)),
         (SpaceTab::Roles, can(Permissions::MANAGE_ROLES)),
         (SpaceTab::Channels, can(Permissions::MANAGE_CHANNELS)),
         (
@@ -694,6 +697,11 @@ pub fn plain_text(store: &InstanceStore, space: Option<Id>, content: &str, max: 
                     out.push('#');
                     out.push_str(&channel_mention_name(store, *id));
                 }
+                Span::Emoji { name, .. } => {
+                    out.push(':');
+                    out.push_str(name);
+                    out.push(':');
+                }
                 Span::Everyone => out.push_str("@everyone"),
                 Span::Here => out.push_str("@here"),
             }
@@ -762,10 +770,42 @@ fn mention_names(store: &InstanceStore, channel: Id) -> Vec<(String, String)> {
     out
 }
 
+/// The servers' own emoji I can use in `channel`: its own server's first, then the others' by
+/// server name. The first of a name is what `:name:` stands for there.
+pub fn custom_emojis(store: &InstanceStore, channel: Id) -> Vec<(&SpaceState, &CustomEmoji)> {
+    let here = store.space_of(channel);
+    let mut spaces: Vec<&SpaceState> = store.spaces.values().collect();
+    spaces.sort_by_key(|s| {
+        (
+            Some(s.space.id) != here,
+            s.space.name.to_lowercase(),
+            s.space.id,
+        )
+    });
+    spaces
+        .into_iter()
+        .flat_map(|s| s.emojis.iter().map(move |e| (s, e)))
+        .collect()
+}
+
+/// How a server's own emoji is typed in `channel`: `:name:`, or its markup where that name stands
+/// for another one.
+pub fn typed_emoji(store: &InstanceStore, channel: Id, id: Id) -> Option<String> {
+    let all = custom_emojis(store, channel);
+    let (_, emoji) = all.iter().find(|(_, e)| e.id == id)?;
+    let (_, first) = all.iter().find(|(_, e)| e.name == emoji.name)?;
+    Some(if first.id == id {
+        format!(":{}:", emoji.name)
+    } else {
+        emoji.token()
+    })
+}
+
 /// Turns typed mentions into markup before sending: `@bob` into `<@3>`, `#general` into
-/// `<#11>`. Not inside code, not in the middle of a word (an email), and only whole names.
+/// `<#11>`, and a server's own emoji `:fox:` into `<:fox:42>`. Not inside code, not in the middle of a word (an email), and only whole names.
 pub fn resolve_mentions(store: &InstanceStore, channel: Id, text: &str) -> String {
     let names = mention_names(store, channel);
+    let emojis = custom_emojis(store, channel);
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut previous: Option<char> = None;
@@ -799,6 +839,25 @@ pub fn resolve_mentions(store: &InstanceStore, channel: Id, text: &str) -> Strin
                 continue;
             }
         }
+        // Markup as it is, so that what is in it is not taken for an emoji's name.
+        if c == '<'
+            && let Some(end) = rest.find('>')
+            && hermes_proto::markup::custom_emoji(&rest[..=end]).is_some()
+        {
+            out.push_str(&rest[..=end]);
+            previous = Some('>');
+            rest = &rest[end + 1..];
+            continue;
+        }
+        if c == ':'
+            && let Some(end) = rest[1..].find(':')
+            && let Some((_, emoji)) = emojis.iter().find(|(_, e)| e.name == rest[1..=end])
+        {
+            out.push_str(&emoji.token());
+            previous = Some('>');
+            rest = &rest[end + 2..];
+            continue;
+        }
         out.push(c);
         previous = Some(c);
         rest = &rest[c.len_utf8()..];
@@ -815,6 +874,13 @@ pub fn readable_mentions(store: &InstanceStore, channel: Id, text: &str) -> Stri
     for (name, markup) in names.iter().rev() {
         if seen.insert(markup) {
             out = out.replace(markup.as_str(), name);
+        }
+    }
+    if out.contains("<:") {
+        for (_, emoji) in custom_emojis(store, channel) {
+            if let Some(typed) = typed_emoji(store, channel, emoji.id) {
+                out = out.replace(&emoji.token(), &typed);
+            }
         }
     }
     out
@@ -906,6 +972,20 @@ pub fn complete(store: &InstanceStore, channel: Id, token: &str, max: usize) -> 
             }
         }
         ':' => {
+            for (state, emoji) in custom_emojis(store, channel) {
+                if let Some(typed) = typed_emoji(store, channel, emoji.id) {
+                    let from = if Some(state.space.id) == space {
+                        String::new()
+                    } else {
+                        format!(" ({})", state.space.name)
+                    };
+                    push(
+                        &emoji.name,
+                        format!(":{}:{from}", emoji.name),
+                        format!("{typed} "),
+                    );
+                }
+            }
             if query.len() >= 2 {
                 for emoji in emojis::iter() {
                     for code in emoji.shortcodes() {
@@ -925,7 +1005,8 @@ pub fn complete(store: &InstanceStore, channel: Id, token: &str, max: usize) -> 
         }
         _ => {}
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.label.len().cmp(&b.1.label.len())));
+    // Names that start with it first, servers' own emoji before the others, then the shortest.
+    out.sort_by_key(|(inside, s)| (*inside, !s.label.starts_with(':'), s.label.len()));
     // One entry per insert (an emoji with two matching names), the best-ranked one; the
     // duplicates are not always next to each other after sorting.
     let mut seen = std::collections::HashSet::new();
@@ -1044,7 +1125,8 @@ mod tests {
         let mut s = crate::testing::fixtures::store();
         let space = Id(10);
         assert!(
-            space_settings_tabs(&s, space).starts_with(&[Overview, Roles, Channels, Members]),
+            space_settings_tabs(&s, space)
+                .starts_with(&[Overview, Emoji, Roles, Channels, Members]),
             "the owner sees every tab"
         );
         s.spaces.get_mut(&space).unwrap().space.owner_id = Id(3);
@@ -1059,7 +1141,7 @@ mod tests {
             "making invites alone is no reason to open the page"
         );
         let cases = [
-            (Permissions::MANAGE_SPACE, vec![Overview, Invites]),
+            (Permissions::MANAGE_SPACE, vec![Overview, Emoji, Invites]),
             (Permissions::MANAGE_ROLES, vec![Roles, Members, Invites]),
             (Permissions::MANAGE_CHANNELS, vec![Channels, Invites]),
             (Permissions::KICK_MEMBERS, vec![Members, Invites]),
@@ -1505,6 +1587,32 @@ mod tests {
         }
         let car = complete(&s, Id(11), ":car", 1);
         assert_eq!(car[0].label, "🚗 :car:", "the best-ranked name is kept");
+    }
+
+    #[test]
+    fn typed_emoji_become_markup_and_back() {
+        let mut s = store();
+        let emoji = |id, name: &str| CustomEmoji {
+            id: Id(id),
+            name: name.into(),
+        };
+        s.spaces.get_mut(&Id(10)).unwrap().emojis = vec![emoji(71, "fox")];
+        let mut other = s.spaces[&Id(10)].clone();
+        other.space.id = Id(20);
+        other.space.name = "Another".into();
+        other.emojis = vec![emoji(81, "cat"), emoji(82, "fox")];
+        s.spaces.insert(Id(20), other);
+
+        let typed = ":fox::fox: `:fox:` 10:30:15 :cat: <:fox:82> :dog:";
+        let sent = "<:fox:71><:fox:71> `:fox:` 10:30:15 <:cat:81> <:fox:82> :dog:";
+        assert_eq!(resolve_mentions(&s, Id(11), typed), sent);
+        // The other server's fox keeps its markup: here `:fox:` is another one.
+        let back = readable_mentions(&s, Id(11), "<:fox:71> <:cat:81> <:fox:82> <:gone:9>");
+        assert_eq!(back, ":fox: :cat: <:fox:82> <:gone:9>");
+        let offered = complete(&s, Id(11), ":fo", 2);
+        assert_eq!(offered[0].insert, ":fox: ");
+        assert_eq!(offered[1].insert, "<:fox:82> ");
+        assert_eq!(plain_text(&s, None, "hi <:fox:71>", 40), "hi :fox:");
     }
 
     #[test]

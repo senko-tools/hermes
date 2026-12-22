@@ -2473,6 +2473,14 @@ mod tests {
         assert_eq!(open_reaction(&key, &token).as_deref(), Some("\u{1F44D}"));
         assert_eq!(open_reaction(&other, &token), None);
         assert_eq!(open_reaction(&key, "\u{1F44D}"), None);
+        // The longest a server's own emoji can be.
+        let own = hermes_proto::models::CustomEmoji {
+            id: Id(i64::MAX as u64),
+            name: "n".repeat(hermes_proto::markup::EMOJI_NAME_MAX),
+        };
+        let sealed = seal_reaction(&key, &own.token()).unwrap();
+        assert_eq!(sealed.len(), token.len());
+        assert_eq!(open_reaction(&key, &sealed), Some(own.token()));
     }
 
     #[test]
