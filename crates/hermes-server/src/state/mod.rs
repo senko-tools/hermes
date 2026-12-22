@@ -42,6 +42,8 @@ pub struct AppState {
     pub slowmode: Slowmode,
     /// `limits.messages_per_5s`, keyed by `(channel_id, user_id)`.
     pub message_limiter: KeyedLimiter<(Id, Id)>,
+    /// Posts by webhook.
+    pub webhook_limiter: KeyedLimiter<Id>,
     /// `limits.actions_per_minute`.
     pub action_limiter: KeyedLimiter<(Id, crate::ratelimit::Action)>,
     /// `limits.gateway_identifies_per_minute`, per person and per address.
@@ -89,6 +91,7 @@ impl AppState {
             writes: tokio::sync::Mutex::new(()),
             slowmode: Slowmode::default(),
             message_limiter: KeyedLimiter::default(),
+            webhook_limiter: KeyedLimiter::default(),
             action_limiter: KeyedLimiter::default(),
             sign_in_limiter: KeyedLimiter::default(),
             sessions: Default::default(),

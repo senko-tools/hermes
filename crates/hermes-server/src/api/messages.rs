@@ -72,10 +72,14 @@ pub(super) fn target(
 }
 
 /// Voice channels have no text chat (#85): new messages and edits there are refused, so
-/// older clients cannot keep posting. Messages written before stay in the database.
-fn no_voice_text(kind: ChannelKind) -> ApiResult<()> {
+/// older clients cannot keep posting. Messages written before stay in the database. In a feed
+/// only webhooks post.
+fn check_writable(kind: ChannelKind) -> ApiResult<()> {
     if kind == ChannelKind::Voice {
         return Err(Error::bad_request("Voice channels have no text chat"));
+    }
+    if kind == ChannelKind::Feed {
+        return Err(Error::bad_request("Only webhooks post in a feed channel"));
     }
     Ok(())
 }
@@ -339,7 +343,7 @@ pub async fn send(
     let (resolved, slowmode, kind, keys_of) = {
         let cache = state.cache();
         let t = target(&cache, channel_id, auth.user_id, Permissions::SEND_MESSAGES)?;
-        no_voice_text(t.kind)?;
+        check_writable(t.kind)?;
         check_encryption(&state, t.kind, e2ee.as_ref())?;
         if !attachment_ids.is_empty() {
             t.require(Permissions::ATTACH_FILES)?;
@@ -494,7 +498,7 @@ pub async fn edit(
         auth.user_id,
         Permissions::SEND_MESSAGES,
     )?;
-    no_voice_text(t.kind)?;
+    check_writable(t.kind)?;
     check_encryption(&state, t.kind, e2ee.as_ref())?;
     check_epoch(&state, t.keys_of, t.kind, req.e2ee.as_ref()).await?;
     let mut tx = checking_tx(&state).await?;

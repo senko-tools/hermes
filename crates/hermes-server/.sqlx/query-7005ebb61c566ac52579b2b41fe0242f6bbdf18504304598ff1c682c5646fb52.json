@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT message_id, webhook_id, name FROM webhook_posts\n         WHERE message_id IN (SELECT value FROM json_each(?))",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "webhook_posts",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "webhook_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "webhook_posts",
+            "name": "webhook_id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook_posts",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7005ebb61c566ac52579b2b41fe0242f6bbdf18504304598ff1c682c5646fb52"
+}

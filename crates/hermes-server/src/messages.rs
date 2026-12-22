@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use hermes_proto::models::{
-    Attachment, Mentions, Message, MessageRef, Poll, ReactionSummary, Status, ThreadSummary, User,
+    Attachment, ChannelKind, Mentions, Message, MessageRef, Poll, ReactionSummary, Status,
+    ThreadSummary, User,
 };
 use hermes_proto::permissions::Permissions;
 
@@ -143,13 +144,34 @@ pub async fn to_wire(
         found.into_iter().collect()
     };
 
+    let feed = {
+        let cache = state.cache();
+        rows.iter().any(|r| {
+            let channel = cache.channels.get(&r.channel_id);
+            channel.is_some_and(|c| c.channel.kind == ChannelKind::Feed)
+        })
+    };
+    let mut posters: HashMap<Id, (Id, String)> = if feed {
+        let found = db::webhooks::posters(db, &ids).await?;
+        found
+            .into_iter()
+            .map(|(m, w, name)| (m, (w, name)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+
     let cache = state.cache();
     Ok(rows
         .into_iter()
         .map(|r| Message {
             id: r.id,
             channel_id: r.channel_id,
-            author: author(&cache, r.author_id),
+            webhook: posters.contains_key(&r.id),
+            author: match posters.remove(&r.id) {
+                Some((id, name)) => stand_in(id, name),
+                None => author(&cache, r.author_id),
+            },
             content: r.content,
             reply_to: r.reply_to_id.and_then(|reply_id| {
                 let (author_id, content, deleted) = replies.get(&reply_id)?;
@@ -208,18 +230,21 @@ pub fn broadcast_copy(message: &Message) -> Message {
 
 /// The cached user, or a placeholder (users are never deleted in v1, so this should not happen).
 fn author(cache: &Cache, user_id: Id) -> User {
-    cache.users.get(&user_id).map_or_else(
-        || User {
-            id: user_id,
-            username: "unknown".into(),
-            discriminator: None,
-            display_name: None,
-            avatar: None,
-            status_text: None,
-            banner: None,
-        },
-        |u| u.user.clone(),
-    )
+    let user = cache.users.get(&user_id);
+    user.map_or_else(|| stand_in(user_id, "unknown".into()), |u| u.user.clone())
+}
+
+/// An author who is no account.
+fn stand_in(id: Id, name: String) -> User {
+    User {
+        id,
+        username: name,
+        discriminator: None,
+        display_name: None,
+        avatar: None,
+        status_text: None,
+        banner: None,
+    }
 }
 
 /// The mentions of a message that count, and the users whose mention count goes up.

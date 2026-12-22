@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, space_id, kind, parent_id, name, topic, position, bitrate, user_limit,\n                slowmode_secs, owner_id, last_message_id, thread AS \"thread: bool\"\n         FROM channels",
+  "query": "SELECT id, space_id, kind, parent_id, name, topic, position, bitrate, user_limit,\n                slowmode_secs, owner_id, last_message_id, thread AS \"thread: bool\",\n                feed AS \"feed: bool\"\n         FROM channels",
   "describe": {
     "columns": [
       {
@@ -145,6 +145,17 @@
             "name": "thread"
           }
         }
+      },
+      {
+        "name": "feed: bool",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channels",
+            "name": "feed"
+          }
+        }
       }
     ],
     "parameters": {
@@ -163,8 +174,9 @@
       false,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "74f410d96f52169fbc794edf52b4efdb1238005e265a49bf4dffcf4dfd9aaa11"
+  "hash": "1350f322b56c47578c3fd7f67f6dbb1e41645230487890d373bc449ac0f5729e"
 }

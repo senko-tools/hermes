@@ -93,9 +93,9 @@ pub async fn create(
     let mut fields = Fields::new();
     if !matches!(
         req.kind,
-        ChannelKind::Text | ChannelKind::Voice | ChannelKind::Category
+        ChannelKind::Text | ChannelKind::Voice | ChannelKind::Category | ChannelKind::Feed
     ) {
-        fields.add("kind", "must be text, voice or category");
+        fields.add("kind", "must be text, voice, category or feed");
     }
     let name = fields.check(
         "name",

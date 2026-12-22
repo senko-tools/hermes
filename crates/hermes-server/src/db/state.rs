@@ -243,7 +243,8 @@ fn channel_kind(kind: &str) -> Result<ChannelKind, sqlx::Error> {
 async fn channels(pool: &SqlitePool) -> Result<Vec<Channel>, sqlx::Error> {
     sqlx::query!(
         r#"SELECT id, space_id, kind, parent_id, name, topic, position, bitrate, user_limit,
-                slowmode_secs, owner_id, last_message_id, thread AS "thread: bool"
+                slowmode_secs, owner_id, last_message_id, thread AS "thread: bool",
+                feed AS "feed: bool"
          FROM channels"#
     )
     .fetch_all(pool)
@@ -255,6 +256,8 @@ async fn channels(pool: &SqlitePool) -> Result<Vec<Channel>, sqlx::Error> {
             space_id: r.space_id.map(Id::from_i64),
             kind: if r.thread {
                 ChannelKind::Thread
+            } else if r.feed {
+                ChannelKind::Feed
             } else {
                 channel_kind(&r.kind)?
             },

@@ -111,7 +111,15 @@ pub async fn search(
         after: q.after,
         has: q.has,
     };
-    let channels = readable_channels(&state.cache(), auth.user_id, q.space_id, q.channel_id);
+    let mut channels = readable_channels(&state.cache(), auth.user_id, q.space_id, q.channel_id);
+    if q.author_id.is_some() {
+        // What webhooks post is nobody's.
+        let cache = state.cache();
+        channels.retain(|id| {
+            let channel = cache.channels.get(id);
+            channel.is_none_or(|c| c.channel.kind != ChannelKind::Feed)
+        });
+    }
     if channels.is_empty() {
         return Ok(Json(SearchResponse {
             messages: Vec::new(),

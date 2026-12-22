@@ -38,7 +38,12 @@ fn space_of(cache: &Cache, channel: Id, user: Id) -> ApiResult<Id> {
         Some(_) if access.channel.kind == ChannelKind::Thread => Err(Error::bad_request(
             "A thread uses the keys of the channel it is in",
         )),
-        Some(space) if access.channel.kind.has_messages() => Ok(space),
+        // A feed is never encrypted.
+        Some(space)
+            if access.channel.kind.has_messages() && access.channel.kind != ChannelKind::Feed =>
+        {
+            Ok(space)
+        }
         _ => Err(Error::bad_request("This channel does not use channel keys")),
     }
 }
@@ -354,7 +359,10 @@ fn readable_channels(cache: &Cache, user: Id) -> Vec<(Id, Id)> {
     cache
         .channels
         .iter()
-        .filter(|(_, c)| c.channel.kind.has_messages() && c.channel.kind != ChannelKind::Thread)
+        .filter(|(_, c)| {
+            let kind = c.channel.kind;
+            kind.has_messages() && !matches!(kind, ChannelKind::Thread | ChannelKind::Feed)
+        })
         .filter_map(|(id, c)| Some((*id, c.channel.space_id?)))
         .filter(|(_, space)| {
             cache

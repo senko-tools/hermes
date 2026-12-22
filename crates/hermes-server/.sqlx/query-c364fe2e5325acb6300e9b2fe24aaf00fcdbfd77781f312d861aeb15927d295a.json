@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO webhook_posts (message_id, webhook_id, name) VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c364fe2e5325acb6300e9b2fe24aaf00fcdbfd77781f312d861aeb15927d295a"
+}

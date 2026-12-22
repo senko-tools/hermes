@@ -31,6 +31,7 @@ pub mod roles;
 pub mod spaces;
 pub mod state;
 pub mod users;
+pub mod webhooks;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

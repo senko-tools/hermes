@@ -250,7 +250,9 @@ pub async fn purge(
     if delete_messages {
         let rows = sqlx::query(
             "UPDATE messages SET content = '', e2ee = NULL, deleted = 1, pinned = 0
-             WHERE author_id = ? AND deleted = 0 RETURNING id, channel_id",
+             WHERE author_id = ? AND deleted = 0
+               AND channel_id NOT IN (SELECT id FROM channels WHERE feed = 1)
+             RETURNING id, channel_id",
         )
         .bind(id)
         .fetch_all(&mut *tx)

@@ -78,13 +78,14 @@ pub async fn insert_channel(
     let owner_id = channel.owner_id.map(Id::to_i64);
     let kind = channel_kind_name(channel.kind);
     let thread = channel.kind == ChannelKind::Thread;
+    let feed = channel.kind == ChannelKind::Feed;
     let bitrate = channel.bitrate.map(i64::from);
     let user_limit = channel.user_limit.map(i64::from);
     let slowmode = i64::from(channel.slowmode_secs);
     sqlx::query!(
         "INSERT INTO channels (id, space_id, kind, parent_id, name, topic, position, bitrate,
-                               user_limit, slowmode_secs, owner_id, thread, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               user_limit, slowmode_secs, owner_id, thread, feed, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id,
         space_id,
         kind,
@@ -97,6 +98,7 @@ pub async fn insert_channel(
         slowmode,
         owner_id,
         thread,
+        feed,
         created_at
     )
     .execute(conn)
@@ -107,8 +109,8 @@ pub async fn insert_channel(
 /// The `channels.kind` value; the inverse of `state::channel_kind`.
 fn channel_kind_name(kind: ChannelKind) -> &'static str {
     match kind {
-        // `channels.thread` tells it apart.
-        ChannelKind::Text | ChannelKind::Thread => "text",
+        // `channels.thread` and `channels.feed` tell them apart.
+        ChannelKind::Text | ChannelKind::Thread | ChannelKind::Feed => "text",
         ChannelKind::Voice => "voice",
         ChannelKind::Category => "category",
         ChannelKind::Dm => "dm",

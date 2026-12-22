@@ -29,6 +29,7 @@ mod threads;
 mod users;
 mod validate;
 mod voice;
+mod webhooks;
 
 use std::io;
 use std::net::SocketAddr;
@@ -271,6 +272,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/channels/{id}/messages/{mid}/thread", post(threads::open))
         .route("/channels/{id}/threads", get(threads::list))
         .route("/threads/{id}", get(threads::get))
+        .route(
+            "/channels/{id}/webhooks",
+            get(webhooks::list).post(webhooks::create),
+        )
+        .route("/channels/{id}/webhooks/{wid}", delete(webhooks::delete))
+        .route("/webhooks/{id}/{token}", post(webhooks::post))
         .route("/channels/{id}/typing", post(messages::typing))
         .route("/channels/{id}/ack", post(messages::ack))
         .route("/attachments", post(attachments::upload))
@@ -348,7 +355,7 @@ async fn log_request(
     }
     let started = std::time::Instant::now();
     let method = request.method().clone();
-    let path = request.uri().path().to_owned();
+    let path = loggable(request.uri().path());
     let from = match request.extensions().get::<ConnectInfo<PeerAddr>>() {
         Some(ConnectInfo(PeerAddr(peer))) => state.client_ip(*peer, request.headers()).to_string(),
         None => "-".to_owned(),
@@ -361,6 +368,16 @@ async fn log_request(
         started.elapsed().as_millis()
     );
     response
+}
+
+/// A webhook's address holds its token, which has no place in a log.
+fn loggable(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((start, _)) if path.contains("/webhooks/") && !path.contains("/channels/") => {
+            format!("{start}/…")
+        }
+        _ => path.to_owned(),
+    }
 }
 
 /// How long a request turned away by [`limit_inflight`] is asked to wait.

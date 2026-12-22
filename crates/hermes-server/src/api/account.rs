@@ -165,7 +165,8 @@ pub async fn export(State(state): State<Arc<AppState>>, auth: Auth) -> ApiResult
     let db = &state.db.read;
     let messages = sqlx::query(
         "SELECT id, channel_id, content, e2ee, edited_at, deleted FROM messages
-         WHERE author_id = ? ORDER BY id DESC LIMIT ?",
+         WHERE author_id = ? AND channel_id NOT IN (SELECT id FROM channels WHERE feed = 1)
+         ORDER BY id DESC LIMIT ?",
     )
     .bind(id)
     .bind(EXPORT_MESSAGES)

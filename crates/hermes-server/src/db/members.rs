@@ -180,7 +180,7 @@ pub async fn soft_delete_messages_since(
     let rows = sqlx::query!(
         "UPDATE messages SET content = '', e2ee = NULL, deleted = 1, pinned = 0
          WHERE author_id = ? AND id >= ? AND deleted = 0
-           AND channel_id IN (SELECT id FROM channels WHERE space_id = ?)
+           AND channel_id IN (SELECT id FROM channels WHERE space_id = ? AND feed = 0)
          RETURNING id, channel_id",
         author_id,
         min_id,
