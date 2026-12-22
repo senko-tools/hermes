@@ -2,8 +2,10 @@
 ; workflow): `ISCC /DVersion=<version> /DFileVersion=<x.y.z> crates\hermes-gui\installer.iss`.
 ;
 ; It installs the files of the portable folder (`stage\portable`, made by the release workflow's
-; Package step: hermes.exe, hermes-tui.exe, the licence and FFmpeg), so the installer, the portable
-; zip and the in-app updates always carry the same files. Per user, without an admin prompt.
+; Package step: hermes.exe, the licence and FFmpeg), so the installer, the portable zip and the
+; in-app updates always carry the same files. The terminal client (`stage\tui`) is a choice of its
+; own on the "What to install" page (`/COMPONENTS=app,terminal,desktop` when silent); in-app
+; updates leave it alone. Per user, without an admin prompt.
 ;
 ; Two kinds of installation (the first page; `/PORTABLE` and `/SIGNINSINFOLDER` when silent):
 ;   - Normal: Start menu shortcut, uninstaller, Apps & features entry, hermes:// links. Settings
@@ -41,6 +43,9 @@
 #endif
 #ifndef Source
   #define Source "..\..\stage\portable"
+#endif
+#ifndef TuiSource
+  #define TuiSource "..\..\stage\tui"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\..\dist"
@@ -107,17 +112,32 @@ SelectDirBrowseLabel=To continue, click Next. Browse adds a [name] folder to the
 ButtonInstall=&Accept and install
 ReadyLabel2a=Click Accept and install to continue, or click Back to review or change any settings.
 
-[Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+WizardSelectComponents=What to install
+SelectComponentsDesc=Choose what comes with [name].
+SelectComponentsLabel2=[name] itself is always installed. You can run this installer again to change the rest.
+
+[Types]
+; Only there because components need one: the list of types is hidden (InitializeWizard).
+Name: "chosen"; Description: "Chosen"; Flags: iscustom
+
+[Components]
+Name: "app"; Description: "{#AppName}, with FFmpeg for sound and video in chats"; Types: chosen; Flags: fixed
+Name: "terminal"; Description: "Terminal client (hermes-tui), for the command line"
+Name: "desktop"; Description: "Desktop shortcut"
 
 [Files]
 ; The licence shown by "Read the licence" on the last page, from inside the installer (no internet).
 Source: "..\..\LICENSE-GPL-3.0"; DestName: "licence-shown.txt"; Flags: dontcopy
-Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: app
+Source: "{#TuiSource}\hermes-tui.exe"; DestDir: "{app}"; Flags: ignoreversion; Components: terminal
+
+[InstallDelete]
+; It came with every install up to 1.5.1; its box starts ticked where it is (TickWhatIsThere).
+Type: files; Name: "{app}\hermes-tui.exe"; Components: not terminal
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\hermes.exe"; AppUserModelID: "{#AppUserModel}"; Check: IsNormal
-Name: "{userdesktop}\{#AppName}"; Filename: "{app}\hermes.exe"; AppUserModelID: "{#AppUserModel}"; Tasks: desktopicon
+Name: "{userdesktop}\{#AppName}"; Filename: "{app}\hermes.exe"; AppUserModelID: "{#AppUserModel}"; Components: desktop
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\{#Protocol}"; ValueType: string; ValueName: ""; ValueData: "URL:{#AppName} link"; Flags: uninsdeletekey; Check: IsNormal
@@ -284,6 +304,24 @@ begin
   end;
 end;
 
+var
+  { The folder TickWhatIsThere looked at last: going back and forth keeps what was chosen. }
+  LookedAt: String;
+
+{ The boxes start as the folder is: what an earlier install put there stays unless it is unticked. }
+procedure TickWhatIsThere(Dir: String);
+begin
+  if SameText(Dir, LookedAt) or (ExpandConstant('{param:COMPONENTS|}') <> '') then
+    exit;
+  LookedAt := Dir;
+  if FileExists(AddBackslash(Dir) + 'hermes-tui.exe') then
+    WizardSelectComponents('terminal')
+  else
+    WizardSelectComponents('!terminal');
+  if IsNormal() and FileExists(ExpandConstant('{userdesktop}\{#AppName}.lnk')) then
+    WizardSelectComponents('desktop');
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Dir: String;
@@ -306,6 +344,8 @@ begin
       '{#AppName} puts its files directly into it, and any file there with the same name as one ' +
       'of {#AppName}''s files will be replaced.' + #13#10#13#10 + 'Install here anyway?',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
+  if Result then
+    TickWhatIsThere(Dir);
 end;
 
 #ifdef Test
@@ -417,6 +457,10 @@ end;
 procedure InitializeWizard();
 begin
   CreateTypePage();
+  { One type is no choice: the list of components takes its place. }
+  WizardForm.TypesCombo.Visible := False;
+  WizardForm.IncTopDecHeight(WizardForm.ComponentsList,
+    WizardForm.TypesCombo.Top - WizardForm.ComponentsList.Top);
   WizardForm.DirBrowseButton.OnClick := @BrowseDir;
   AddLicenseNote();
 end;
