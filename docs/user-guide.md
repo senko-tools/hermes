@@ -36,6 +36,11 @@ easy to find. For hosting a server, see [self-hosting.md](self-hosting.md) and t
 - **Portable copy:** the portable zip keeps settings, logs and keys in its own folder. See
   *Settings → Window & startup → Portable*.
 
+**Forgot your password?** If your server uses email and your account has an address (Settings, *Account*), press
+*Forgot your password?* where you sign in. You get a code by mail and choose a new password. It signs you in, but it
+does not open older messages: those need your recovery key, or a device of yours that still has them. On a server
+without email, whoever runs it can give you a new password.
+
 ## Servers, channels and DMs
 
 - The rail on the left lists your servers. *Move up* and *Move down* in a server's menu reorder

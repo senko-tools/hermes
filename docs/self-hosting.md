@@ -130,6 +130,39 @@ maintenance deletes it for good, as `0` days does at once. An owner can also del
 people deleting their own account choose that themselves. `hermes-server user list` marks accounts waiting
 to be deleted with `deleting`.
 
+
+## Email (off by default)
+
+Hermes sends mail through a mail provider (or your own mail server); it is not a mail server itself.
+Mail is used for three things: confirming an address, setting a new password, and telling people of a new
+sign-in. It never holds messages, names from chats or links.
+
+```toml
+[email]
+mode = "optional"                  # "off", "optional", or "required" (new accounts need an address)
+smtp_host = "smtp.example.org"
+smtp_port = 587
+smtp_security = "starttls"         # or "tls" for port 465
+smtp_user = "hermes@example.org"
+smtp_password_file = "/data/smtp-password"   # only the password, readable by the server alone
+from = "Hermes <hermes@example.org>"
+```
+
+1. Restart the server, then send a test mail from Settings, *Administration*, *Email*. If it fails, the reason
+   is shown.
+2. Look that it arrived, and not in the spam folder. If it did land there, the sender's domain usually misses
+   SPF, DKIM or DMARC records: your mail provider tells you which.
+3. *Needed* can be chosen after that. A config file that says `required` counts as `optional` until a test
+   mail went out, so a typing mistake cannot keep everyone from making an account.
+
+- The certificate of the mail server is always checked. On a system without a list of certificate authorities
+  (Windows), point `ca_file` at one in PEM format. `smtp_security = "none"` is accepted only for a mail server
+  on the same machine.
+- Instance admins can see people's addresses; other people cannot.
+- **A new password by mail resets the sign-in only.** Older messages then need a recovery key or a device that
+  still has the keys. Whoever can read someone's mail can take over the account, though not its older messages;
+  two-factor login prevents that.
+
 ## Backups and upgrades
 
 - **Backups:** the install script makes a copy of the database every night in

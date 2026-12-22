@@ -345,6 +345,13 @@ lock is removed and `locks.relock` is set. A key backup has `locks` (`password`,
 them keeps those there are. `PUT /users/@me/devices` takes `account: true` for the account's own key pair, which belongs
 to no session and replaces the one before it.
 
+Email (404 where `GET /instance` says `"email": "off"`): `POST /auth/email-code` mails a code that
+`POST /auth/register` takes with the address (`email`, `email_code`); `POST /auth/reset` takes a name or an address
+and always answers 204; `POST /auth/reset/finish` takes the code, the new password (`kdf` as when registering) and
+`totp` if the account has it, and signs out all sessions. `GET`/`POST /users/@me/email`, `/users/@me/email/confirm` and
+`/users/@me/email/remove` are my own address, `POST /admin/email/test` is for instance admins. Codes work for 30
+minutes and are kept as hashes.
+
 ## Friends and tags
 
 `POST /users/@me/username` (`username`, `current_password`), `GET` and `POST /users/@me/friends` (`handle`),

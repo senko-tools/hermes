@@ -173,7 +173,7 @@ credential store, and no longer the recovery key.
 - **Changing the password** makes a new account key and new locks, saved in the same transaction as the password.
 - **A new recovery key, or turning a lock off,** makes a new account key too, so an old copy of the old lock opens
   nothing written later. Other devices are then asked for the password or the recovery key.
-- **`hermes-server user reset-password`** cannot renew the password's lock. It is removed, and the next device that
+- **`hermes-server user reset-password`**, and a new password by email, cannot renew the password's lock. It is removed, and the next device that
   signs in and still holds the account key makes a new one by itself; else the recovery key does.
 - **Older accounts** move when their person types the password once, on a device that is signed in or when changing the
   password. A backup from before is taken over on the way.
