@@ -20,6 +20,7 @@ pub mod id;
 pub mod markup;
 pub mod models;
 pub mod permissions;
+pub mod updates;
 pub mod voice;
 
 pub use error::{ApiError, ErrorBody, ErrorCode};
