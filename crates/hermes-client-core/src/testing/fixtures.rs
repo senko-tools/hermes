@@ -156,7 +156,10 @@ pub fn store() -> InstanceStore {
         instance: InstanceInfo {
             name: "Test".into(),
             limits: InstanceLimits::default(),
-            features: Vec::new(),
+            features: hermes_proto::compat::features::ALL
+                .iter()
+                .map(|f| (*f).to_owned())
+                .collect(),
             deletion_grace_days: 0,
         },
     };

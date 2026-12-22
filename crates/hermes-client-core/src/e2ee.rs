@@ -340,6 +340,9 @@ pub struct Inner {
     /// The message this text replaces, when it is an edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edits: Option<Id>,
+    /// What can be voted on, when it is a poll; the text is the question.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub poll_options: Vec<String>,
 }
 
 /// How far a message's own clock may be from the server's before it counts as replayed.

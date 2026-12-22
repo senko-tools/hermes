@@ -100,6 +100,7 @@ impl Core {
             content: draft.content,
             reply_to: draft.reply_to,
             attachments: draft.attachments,
+            poll: draft.poll,
             state,
             created_at: now_ms(),
         };
@@ -170,6 +171,7 @@ impl Core {
                     attachment_ids,
                     e2ee: None,
                     mentions: None,
+                    poll: p.poll.clone(),
                 };
                 (request, p.attachments.clone())
             })
@@ -190,6 +192,10 @@ impl Core {
         request: &mut hermes_proto::api::SendMessageRequest,
         attachments: &[Attachment],
     ) -> Result<()> {
+        let options = request
+            .poll
+            .as_mut()
+            .map(|p| std::mem::take(&mut p.options));
         let envelope = self
             .seal(
                 inst,
@@ -198,6 +204,7 @@ impl Core {
                 attachments,
                 request.reply_to_id,
                 None,
+                options.unwrap_or_default(),
             )
             .await?;
         if !self.channel_is_private(inst, channel) {

@@ -123,6 +123,7 @@ pub enum Action {
     /// Opens the quick reactions of a message.
     AddReaction,
     Edit,
+    EndPoll,
     QuoteText,
     CopyText,
     CopyMessageId,
@@ -254,6 +255,7 @@ impl Action {
             Action::Reply => "Reply",
             Action::AddReaction => "Add reaction",
             Action::Edit => "Edit",
+            Action::EndPoll => "End poll",
             Action::QuoteText => "Quote",
             Action::CopyText => "Copy text",
             Action::CopyMessageId => "Copy message ID",
@@ -778,8 +780,13 @@ pub fn entries_with(
             if view::can(s, *channel, Permissions::ADD_REACTIONS) {
                 push(&mut out, [Action::AddReaction]);
             }
-            if own {
+            let poll = msg.and_then(|m| m.poll.as_ref());
+            if own && poll.is_none() {
                 push(&mut out, [Action::Edit]);
+            }
+            let moderate = view::can(s, *channel, Permissions::MANAGE_MESSAGES);
+            if poll.is_some_and(|p| !p.closed(crate::now_ms())) && (own || moderate) {
+                push(&mut out, [Action::EndPoll]);
             }
             push(&mut out, [Action::CopyText]);
             // More ▸

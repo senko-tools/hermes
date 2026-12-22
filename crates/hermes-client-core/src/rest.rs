@@ -1126,6 +1126,17 @@ impl Rest {
         self.empty::<()>(Method::PUT, &path, None).await
     }
 
+    pub async fn vote(&self, channel: Id, message: Id, choices: Vec<u8>) -> Result<()> {
+        let path = format!("/channels/{channel}/messages/{message}/poll/votes");
+        let body = hermes_proto::api::VoteRequest { choices };
+        self.empty(Method::PUT, &path, Some(&body)).await
+    }
+
+    pub async fn close_poll(&self, channel: Id, message: Id) -> Result<()> {
+        let path = format!("/channels/{channel}/messages/{message}/poll/close");
+        self.empty::<()>(Method::POST, &path, None).await
+    }
+
     pub async fn unreact(&self, channel: Id, message: Id, emoji: &str) -> Result<()> {
         let path = format!(
             "/channels/{channel}/messages/{message}/reactions/{}",

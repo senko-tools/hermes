@@ -225,6 +225,7 @@ async fn run(args: Args) -> Result<(), String> {
                     content: format!("{tag} {} {i} {seq}", now_ms()),
                     reply_to: None,
                     attachments: Vec::new(),
+                    poll: None,
                 };
                 match core.send_message(&inst, channel, draft) {
                     Ok(_) => sent.fetch_add(1, Ordering::Relaxed),

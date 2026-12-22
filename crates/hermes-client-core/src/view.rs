@@ -559,7 +559,11 @@ pub fn space_settings_tabs(store: &InstanceStore, space: Id) -> Vec<SpaceTab> {
         | Permissions::MANAGE_NICKNAMES;
     let mut tabs: Vec<SpaceTab> = [
         (SpaceTab::Overview, can(Permissions::MANAGE_SPACE)),
-        (SpaceTab::Emoji, can(Permissions::MANAGE_SPACE)),
+        (
+            SpaceTab::Emoji,
+            store.has_feature(hermes_proto::compat::features::CUSTOM_EMOJI)
+                && can(Permissions::MANAGE_SPACE),
+        ),
         (SpaceTab::Roles, can(Permissions::MANAGE_ROLES)),
         (SpaceTab::Channels, can(Permissions::MANAGE_CHANNELS)),
         (

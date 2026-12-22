@@ -197,6 +197,7 @@ pub(super) fn draft(text: &str) -> Draft {
         content: text.into(),
         reply_to: None,
         attachments: vec![],
+        poll: None,
     }
 }
 

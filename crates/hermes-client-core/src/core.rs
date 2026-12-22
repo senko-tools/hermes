@@ -239,6 +239,8 @@ pub struct Draft {
     pub content: String,
     pub reply_to: Option<Id>,
     pub attachments: Vec<Attachment>,
+    /// `content` is the question then, and there are no files.
+    pub poll: Option<hermes_proto::api::NewPoll>,
 }
 
 /// All instance stores. Read with [`Core::store`].
@@ -1975,6 +1977,7 @@ impl Core {
                     &attachments,
                     reply_to,
                     Some(message),
+                    Vec::new(),
                 )
                 .await?;
             hermes_proto::api::EditMessageRequest {
@@ -2080,6 +2083,15 @@ impl Core {
     pub async fn react(&self, inst: &str, channel: Id, message: Id, emoji: &str) -> Result<()> {
         let emoji = self.reaction_form(inst, channel, message, emoji);
         Ok(self.rest(inst)?.react(channel, message, &emoji).await?)
+    }
+
+    /// Makes `choices` all my votes in the poll; none takes them back.
+    pub async fn vote(&self, inst: &str, channel: Id, message: Id, choices: Vec<u8>) -> Result<()> {
+        Ok(self.rest(inst)?.vote(channel, message, choices).await?)
+    }
+
+    pub async fn close_poll(&self, inst: &str, channel: Id, message: Id) -> Result<()> {
+        Ok(self.rest(inst)?.close_poll(channel, message).await?)
     }
 
     pub async fn unreact(&self, inst: &str, channel: Id, message: Id, emoji: &str) -> Result<()> {

@@ -235,6 +235,7 @@ async fn offline_messages_queue_and_missed_events_replay_on_resume() {
                     attachment_ids: vec![],
                     e2ee: None,
                     mentions: None,
+                    poll: None,
                 },
             )
             .await
@@ -513,6 +514,7 @@ async fn the_server_only_ever_sees_ciphertext_of_direct_messages() {
             content: "noted".into(),
             reply_to: Some(id),
             attachments: vec![],
+            poll: None,
         },
     )
     .unwrap();
@@ -551,6 +553,7 @@ async fn files_in_direct_messages_are_encrypted_with_their_names() {
                 content: "see attached".into(),
                 reply_to: None,
                 attachments: vec![attachment.clone()],
+                poll: None,
             },
         )
         .unwrap();
@@ -629,6 +632,7 @@ async fn encrypted_media_can_be_read_in_parts_while_it_downloads() {
                 content: "a clip".into(),
                 reply_to: None,
                 attachments: vec![attachment],
+                poll: None,
             },
         )
         .unwrap();
@@ -843,6 +847,64 @@ async fn a_channel_is_sealed_and_a_new_member_can_read_its_past() {
 }
 
 #[tokio::test]
+async fn a_polls_words_are_sealed_and_its_votes_are_counted() {
+    let server = start_with("channel-poll", true).await;
+    let (alice, _a_events, a, _, channel, invite) = channel_pair(&server).await;
+    let (bob, _b_events, b) = join(&server, &invite).await;
+    bob.open_channel(&b, channel).await.unwrap();
+    say(&alice, &a, channel, "before").await;
+    wait_for_window(&bob, &b, channel, "before").await;
+    let draft = Draft {
+        content: "Dinner?".into(),
+        poll: Some(hermes_client_core::proto::api::NewPoll {
+            options: vec!["Soup".into(), "Stew".into()],
+            count: 2,
+            multiple: false,
+            duration_secs: Some(3600),
+        }),
+        ..Draft::default()
+    };
+    alice.send_message(&a, channel, draft).unwrap();
+    wait_for_window(&bob, &b, channel, "Dinner?").await;
+    let poll_of = |core: &Core, inst: &str| {
+        let store = core.store();
+        let window = store.instance(inst).unwrap().window(channel).unwrap();
+        let message = window.messages.last().unwrap().clone();
+        (message.id, message.poll.unwrap())
+    };
+    let (message, poll) = poll_of(&bob, &b);
+    assert_eq!(poll.options, ["Soup", "Stew"]);
+
+    let raw = alice
+        .rest(&a)
+        .unwrap()
+        .messages(channel, &Default::default())
+        .await
+        .unwrap();
+    let raw = serde_json::to_string(raw.last().unwrap()).unwrap();
+    assert!(!raw.contains("Soup") && !raw.contains("Dinner"), "{raw}");
+
+    bob.vote(&b, channel, message, vec![1]).await.unwrap();
+    alice.vote(&a, channel, message, vec![1]).await.unwrap();
+    for (core, inst) in [(&alice, &a), (&bob, &b)] {
+        eventually(core, "both votes", |s| {
+            s.instance(inst)
+                .and_then(|s| s.window(channel)?.get(message)?.poll.as_ref())
+                .is_some_and(|p| p.votes == [0, 2] && p.voters == 2 && p.mine == [1])
+        })
+        .await;
+    }
+    alice.close_poll(&a, channel, message).await.unwrap();
+    eventually(&bob, "the end", |s| {
+        s.instance(&b)
+            .and_then(|s| s.window(channel)?.get(message)?.poll.as_ref())
+            .is_some_and(|p| p.closed(hermes_client_core::now_ms()))
+    })
+    .await;
+    assert!(bob.vote(&b, channel, message, vec![0]).await.is_err());
+}
+
+#[tokio::test]
 async fn where_the_past_is_hidden_a_new_member_gets_only_what_comes_after() {
     let server = start_with("channel-hidden", true).await;
     let (alice, _a_events, a, space, channel, invite) = channel_pair(&server).await;
@@ -993,6 +1055,7 @@ async fn files_in_channels_are_encrypted_with_their_names() {
                 content: "here".into(),
                 reply_to: None,
                 attachments: vec![file],
+                poll: None,
             },
         )
         .unwrap();
@@ -1044,6 +1107,7 @@ async fn a_picture_in_a_channel_has_a_sealed_preview_beside_it() {
                 content: "look".into(),
                 reply_to: None,
                 attachments: vec![file],
+                poll: None,
             },
         )
         .unwrap();
@@ -1198,6 +1262,7 @@ async fn files_come_off_encrypted_messages_and_an_empty_one_goes() {
                     content: content.into(),
                     reply_to: None,
                     attachments,
+                    poll: None,
                 },
             )
             .unwrap();

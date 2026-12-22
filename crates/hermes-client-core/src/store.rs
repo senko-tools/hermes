@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use hermes_proto::api::SearchQuery;
 use hermes_proto::gateway::{
-    InstanceInfo, ReactionEvent, Ready, ServerEvent, SpaceSnapshot, VoiceInfo, VoiceStateUpdate,
+    InstanceInfo, PollUpdate, ReactionEvent, Ready, ServerEvent, SpaceSnapshot, VoiceInfo,
+    VoiceStateUpdate,
 };
 use hermes_proto::id::Id;
 use hermes_proto::models::{
@@ -48,6 +49,7 @@ pub struct PendingMessage {
     pub content: String,
     pub reply_to: Option<Id>,
     pub attachments: Vec<Attachment>,
+    pub poll: Option<hermes_proto::api::NewPoll>,
     pub state: PendingState,
     /// Unix ms.
     pub created_at: i64,
@@ -873,7 +875,29 @@ impl InstanceStore {
         for r in &mut message.reactions {
             r.me = old.reactions.iter().any(|o| o.emoji == r.emoji && o.me);
         }
+        if let (Some(poll), Some(old)) = (&mut message.poll, &mut old.poll) {
+            poll.mine = std::mem::take(&mut old.mine);
+        }
         *old = message;
+        true
+    }
+
+    fn poll_update(&mut self, update: PollUpdate) -> bool {
+        let poll = self
+            .windows
+            .get_mut(&update.channel_id)
+            .and_then(|w| w.get_mut(update.message_id))
+            .and_then(|m| m.poll.as_mut())
+            .filter(|poll| poll.votes.len() == update.votes.len());
+        let Some(poll) = poll else {
+            return false;
+        };
+        poll.votes = update.votes;
+        poll.voters = update.voters;
+        poll.closes_at = update.closes_at;
+        if let Some(mine) = update.mine {
+            poll.mine = mine;
+        }
         true
     }
 
@@ -885,6 +909,7 @@ impl InstanceStore {
         m.content.clear();
         m.pinned = false;
         m.attachments.clear();
+        m.poll = None;
         m.reactions.clear();
         m.mentions = Default::default();
         true
@@ -1055,6 +1080,14 @@ impl InstanceStore {
             ServerEvent::ReactionRemove(r) => {
                 if self.react(&r, false) {
                     vec![C::Messages(r.channel_id)]
+                } else {
+                    vec![]
+                }
+            }
+            ServerEvent::PollUpdate(update) => {
+                let channel = update.channel_id;
+                if self.poll_update(update) {
+                    vec![C::Messages(channel)]
                 } else {
                     vec![]
                 }
@@ -1303,6 +1336,7 @@ pub(crate) mod tests {
             attachments: vec![],
             reactions: vec![],
             mentions: Mentions::default(),
+            poll: None,
             nonce: None,
             e2ee: None,
             lock: Default::default(),
@@ -1713,6 +1747,7 @@ pub(crate) mod tests {
                 content: "x".into(),
                 reply_to: None,
                 attachments: vec![],
+                poll: None,
                 state: PendingState::Sending,
                 created_at: 0,
             });
@@ -1749,6 +1784,7 @@ pub(crate) mod tests {
             content: "mine".into(),
             reply_to: None,
             attachments: vec![],
+            poll: None,
             state: PendingState::Sending,
             created_at: 0,
         });
@@ -1803,6 +1839,31 @@ pub(crate) mod tests {
         s.apply(ServerEvent::MessageUpdate(m), 0);
         assert_eq!(get(&s).content, "edited");
         assert!(get(&s).reactions[0].me);
+
+        // Votes: what I chose stays when others vote or the message changes.
+        let mut m = get(&s).clone();
+        m.poll = Some(hermes_proto::models::Poll {
+            options: vec!["Soup".into(), "Stew".into()],
+            votes: vec![0, 0],
+            ..Default::default()
+        });
+        s.apply(ServerEvent::MessageUpdate(m.clone()), 0);
+        let update = |votes: [u32; 2], voters, mine| {
+            ServerEvent::PollUpdate(PollUpdate {
+                message_id: Id(100),
+                channel_id: Id(11),
+                votes: votes.to_vec(),
+                voters,
+                closes_at: None,
+                mine,
+            })
+        };
+        s.apply(update([0, 1], 1, Some(vec![1])), 0);
+        s.apply(update([1, 1], 2, None), 0);
+        s.apply(ServerEvent::MessageUpdate(m), 0);
+        let poll = get(&s).poll.clone().unwrap();
+        assert_eq!(poll.mine, [1]);
+        assert_eq!(poll.options[1], "Stew");
 
         s.apply(ServerEvent::ReactionRemove(r(1)), 0);
         s.apply(ServerEvent::ReactionRemove(r(2)), 0);
@@ -1984,6 +2045,7 @@ pub(crate) mod tests {
             content: "queued".into(),
             reply_to: None,
             attachments: vec![],
+            poll: None,
             state: PendingState::Queued,
             created_at: 0,
         });

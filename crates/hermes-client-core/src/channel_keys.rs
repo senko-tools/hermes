@@ -1402,6 +1402,7 @@ impl Core {
                 content,
                 reply_to,
                 attachments: Vec::new(),
+                poll: None,
             };
             if let Err(err) = self.send_message(inst, channel, draft) {
                 tracing::warn!("a waiting message could not be queued: {err}");

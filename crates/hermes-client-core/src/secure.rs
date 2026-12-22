@@ -372,7 +372,8 @@ impl Core {
         Ok(devices)
     }
 
-    /// Seals what is about to be sent to a DM.
+    /// Seals what is about to be sent.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn seal(
         &self,
         inst: &str,
@@ -381,6 +382,7 @@ impl Core {
         attachments: &[Attachment],
         reply_to: Option<Id>,
         edits: Option<Id>,
+        poll_options: Vec<String>,
     ) -> Result<hermes_proto::e2ee::Envelope> {
         let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
         let reply_excerpt = reply_to.and_then(|id| {
@@ -396,6 +398,7 @@ impl Core {
             reply_excerpt,
             sent_at: Some(now_ms()),
             edits,
+            poll_options,
         };
         let sealed = if self.channel_is_private(inst, channel) {
             let devices = self.devices_for(inst, &keys, channel).await?;
@@ -887,6 +890,7 @@ fn refuse(message: &mut Message, lock: MessageLock, text: &str) {
     message.lock = lock;
     message.content = text.to_owned();
     message.attachments.clear();
+    message.poll = None;
     if let Some(reply) = &mut message.reply_to {
         reply.excerpt.clear();
     }
@@ -922,6 +926,13 @@ fn apply_inner(message: &mut Message, inner: Inner) {
                 chunk_size: attachment.chunk_size,
             }),
         });
+    }
+    // Only the author says what can be voted on.
+    message.poll = message.poll.take().filter(|poll| {
+        !inner.poll_options.is_empty() && poll.votes.len() == inner.poll_options.len()
+    });
+    if let Some(poll) = &mut message.poll {
+        poll.options = inner.poll_options;
     }
     match (&mut message.reply_to, inner.reply_to) {
         (Some(reply), Some(id)) if reply.id == id => {
