@@ -472,7 +472,9 @@ impl Core {
                     .key_for_reading(inst, &keys, message.channel_id, epoch)
                     .await;
                 let Some(key) = key else {
-                    let why = self.waiting_reason(inst, &keys, message.channel_id).await;
+                    let why = self
+                        .waiting_reason(inst, &keys, message.channel_id, epoch)
+                        .await;
                     refuse(message, MessageLock::NotForThisDevice, why);
                     return;
                 };
@@ -793,13 +795,12 @@ impl Core {
                 Self::secret_slot(me),
                 format!("e2ee-ring-{me}"),
                 format!("e2ee-index-{me}"),
-                crate::key_backup::recovery_slot(me),
-                crate::key_backup::account_slot(me),
             ] {
                 if let Err(err) = tokens.delete(inst, &slot) {
                     tracing::warn!("could not delete a key of {inst}: {err}");
                 }
             }
+            self.drop_backup_slots(inst, me);
             if let Err(err) = std::fs::remove_file(file.path()) {
                 tracing::warn!("could not delete {name}: {err}");
             }

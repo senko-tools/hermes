@@ -1224,6 +1224,7 @@ impl InstanceStore {
             ServerEvent::DevicesUpdate { .. }
             | ServerEvent::ChannelKeyRequest(_)
             | ServerEvent::ChannelKeysDelivered { .. }
+            | ServerEvent::ChannelKeyDeclined { .. }
             | ServerEvent::ChannelKeyEpoch { .. }
             | ServerEvent::KeyLinkUpdate { .. } => vec![],
         }

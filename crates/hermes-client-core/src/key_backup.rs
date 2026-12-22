@@ -11,6 +11,7 @@ use hermes_proto::api::{ChangePasswordRequest, PasswordKdf};
 use hermes_proto::compat::features;
 use hermes_proto::e2ee::{KeyBackup, KeyLocks, PutKeyBackup};
 use hermes_proto::id::Id;
+use zeroize::Zeroizing;
 
 use crate::core::{Core, CoreError, CoreEvent, InstanceId, Result, now_ms};
 use crate::key_transfer::{AccountKey, KeyBundle, LockKey, RecoveryKey};
@@ -105,6 +106,9 @@ struct OnServer {
     relock: bool,
 }
 
+/// By account and slot name; `None` for a slot known to be empty.
+type Slots = HashMap<(InstanceId, String), Option<Zeroizing<String>>>;
+
 /// What this keeps while Hermes runs, per instance.
 #[derive(Default)]
 pub(crate) struct Backups {
@@ -115,6 +119,9 @@ pub(crate) struct Backups {
     on_server: Mutex<HashMap<InstanceId, OnServer>>,
     /// From the password just typed, until the backup is open.
     unlock: Mutex<HashMap<InstanceId, UnlockSecret>>,
+    /// What the credential store holds for each account and slot. The windows ask while they
+    /// draw, and that store can take milliseconds to answer (a D-Bus call on Linux).
+    slots: Mutex<Slots>,
     /// One change of a backup at a time on this device.
     changing: tokio::sync::Mutex<()>,
     /// Counts the changes waiting for a backup, so only the last of several sends it.
@@ -136,11 +143,38 @@ pub struct KeyStatus {
     pub needs_password: bool,
 }
 
-pub(crate) fn recovery_slot(me: Id) -> String {
+fn recovery_slot(me: Id) -> String {
     format!("e2ee-recovery-{me}")
 }
 
-pub(crate) fn account_slot(me: Id) -> String {
+fn check_slot(me: Id) -> String {
+    format!("recovery-check-{me}")
+}
+
+/// How often to ask whether I still have my recovery key, and how soon after "not now".
+const RECOVERY_CHECK_EVERY_MS: i64 = 180 * 24 * 3600 * 1000;
+const RECOVERY_CHECK_LATER_MS: i64 = 30 * 24 * 3600 * 1000;
+
+/// How the recovery key in use ends, and when to ask for it next.
+struct RecoveryCheck {
+    /// The key's public half: which key this is about.
+    lock: String,
+    end: String,
+    ask_at: i64,
+}
+
+impl RecoveryCheck {
+    fn parse(kept: &str) -> Option<Self> {
+        let mut parts = kept.split(' ');
+        Some(RecoveryCheck {
+            lock: parts.next()?.to_owned(),
+            end: parts.next()?.to_owned(),
+            ask_at: parts.next()?.parse().ok()?,
+        })
+    }
+}
+
+fn account_slot(me: Id) -> String {
     format!("e2ee-account-{me}")
 }
 
@@ -207,11 +241,47 @@ impl Core {
             .is_some_and(|s| s.has_feature(feature))
     }
 
+    /// What is kept in a slot; a store that cannot answer now is asked again next time.
+    fn slot(&self, inst: &str, slot: String) -> Option<Zeroizing<String>> {
+        let at = (inst.to_owned(), slot);
+        if let Some(known) = self.backups().slots.lock_any().get(&at) {
+            return known.clone();
+        }
+        let found = self.tokens().read(inst, &at.1).ok()?.map(Zeroizing::new);
+        self.backups().slots.lock_any().insert(at, found.clone());
+        found
+    }
+
+    fn set_slot(&self, inst: &str, slot: String, secret: &str) -> std::io::Result<()> {
+        self.tokens().set(inst, &slot, secret)?;
+        let kept = Some(Zeroizing::new(secret.to_owned()));
+        self.backups()
+            .slots
+            .lock_any()
+            .insert((inst.to_owned(), slot), kept);
+        Ok(())
+    }
+
+    fn clear_slot(&self, inst: &str, slot: String) {
+        let _ = self.tokens().delete(inst, &slot);
+        self.backups()
+            .slots
+            .lock_any()
+            .insert((inst.to_owned(), slot), None);
+    }
+
+    /// Forgets everything of an account that is removed from this device.
+    pub(crate) fn drop_backup_slots(&self, inst: &str, me: Id) {
+        for slot in [recovery_slot(me), account_slot(me), check_slot(me)] {
+            self.clear_slot(inst, slot);
+        }
+    }
+
     fn kept_key(&self, inst: &str, me: Id) -> Option<BackupKey> {
-        if let Some(secret) = self.tokens().get(inst, &account_slot(me)) {
+        if let Some(secret) = self.slot(inst, account_slot(me)) {
             return AccountKey::from_secret(&secret).map(BackupKey::Account);
         }
-        let text = self.tokens().get(inst, &recovery_slot(me))?;
+        let text = self.slot(inst, recovery_slot(me))?;
         RecoveryKey::parse(&text).map(BackupKey::Recovery)
     }
 
@@ -220,20 +290,15 @@ impl Core {
     fn keep_key(&self, inst: &str, me: Id, key: &BackupKey) -> Result<()> {
         let kept = match key {
             BackupKey::Account(key) => self
-                .tokens()
-                .set(inst, &account_slot(me), &key.to_secret())
-                .map(|()| {
-                    let _ = self.tokens().delete(inst, &recovery_slot(me));
-                }),
-            BackupKey::Recovery(key) => self.tokens().set(inst, &recovery_slot(me), &key.to_text()),
+                .set_slot(inst, account_slot(me), &key.to_secret())
+                .map(|()| self.clear_slot(inst, recovery_slot(me))),
+            BackupKey::Recovery(key) => self.set_slot(inst, recovery_slot(me), &key.to_text()),
         };
         kept.map_err(|err| encryption(format!("could not keep the key of your backup: {err}")))
     }
 
     fn forget_key(&self, inst: &str, me: Id) {
-        for slot in [account_slot(me), recovery_slot(me)] {
-            let _ = self.tokens().delete(inst, &slot);
-        }
+        self.drop_backup_slots(inst, me);
         let backups = self.backups();
         backups.sent_at.lock_any().remove(inst);
         backups.failing.lock_any().remove(inst);
@@ -355,7 +420,102 @@ impl Core {
             recovery: Lock::Set(&key),
             ..Change::of(purpose)
         };
-        self.change_backup(inst, Some(&key), change).await
+        self.change_backup(inst, Some(&key), change).await?;
+        self.note_recovery_end(inst, &key);
+        Ok(())
+    }
+
+    /// Remembers how my recovery key ends, to ask for it now and then: a key that got lost
+    /// should be noticed while a device can still make a new one. Its last four characters say
+    /// next to nothing about the other 48.
+    fn note_recovery_end(&self, inst: &str, key: &RecoveryKey) {
+        let Some(keys) = self.account_keys(inst) else {
+            return;
+        };
+        let part = keys.ring.lock_any().account().cloned().unwrap_or_default();
+        let Some(lock) = part.recovery else {
+            return;
+        };
+        let text = key.to_text();
+        let end = text.rsplit('-').next().unwrap_or_default().to_owned();
+        self.keep_recovery_check(
+            inst,
+            keys.me,
+            &RecoveryCheck {
+                lock,
+                end,
+                ask_at: now_ms() + RECOVERY_CHECK_EVERY_MS,
+            },
+        );
+    }
+
+    fn keep_recovery_check(&self, inst: &str, me: Id, check: &RecoveryCheck) {
+        let kept = format!("{} {} {}", check.lock, check.end, check.ask_at);
+        if let Err(err) = self.set_slot(inst, check_slot(me), &kept) {
+            tracing::warn!("could not keep how the recovery key ends: {err}");
+        }
+    }
+
+    /// What this device knows of the recovery key in use; `None` for one made elsewhere.
+    fn recovery_check(&self, inst: &str) -> Option<(Id, RecoveryCheck)> {
+        let keys = self.account_keys(inst)?;
+        let check = RecoveryCheck::parse(&self.slot(inst, check_slot(keys.me))?)?;
+        let ring = keys.ring.lock_any();
+        // Replaced on another device: this one no longer knows how it ends.
+        let same = ring.account()?.recovery.as_deref() == Some(check.lock.as_str());
+        same.then_some((keys.me, check))
+    }
+
+    /// Whether it is time to ask if I still have my recovery key.
+    pub fn recovery_check_due(&self, inst: &str) -> bool {
+        self.key_status(inst).recovery
+            && self
+                .recovery_check(inst)
+                .is_some_and(|(_, check)| check.ask_at <= now_ms())
+    }
+
+    /// Whether `typed` is how my recovery key ends. Either answer to the question, also "not
+    /// now" (`None`), puts the next one off; a wrong one does not.
+    pub fn check_recovery_end(&self, inst: &str, typed: Option<&str>) -> bool {
+        let Some((me, mut check)) = self.recovery_check(inst) else {
+            return false;
+        };
+        let right = typed.is_some_and(|t| t.trim().to_uppercase() == check.end);
+        if right || typed.is_none() {
+            let wait = if right {
+                RECOVERY_CHECK_EVERY_MS
+            } else {
+                RECOVERY_CHECK_LATER_MS
+            };
+            check.ask_at = now_ms() + wait;
+            self.keep_recovery_check(inst, me, &check);
+        }
+        right
+    }
+
+    /// Whether my older messages can be read on this device only: nothing on the server opens
+    /// them with what I have, and no other device of mine is signed in. `None` until the server
+    /// said.
+    pub fn only_copy_here(&self, inst: &str) -> Option<bool> {
+        let status = self.key_status(inst);
+        if status.backup? && status.here && (status.easy || status.recovery) {
+            return Some(false);
+        }
+        let keys = self.account_keys(inst)?;
+        let inbox = keys
+            .ring
+            .lock_any()
+            .account()
+            .and_then(|part| part.inbox.clone());
+        let others = keys
+            .directory
+            .lock_any()
+            .live_devices(keys.me)
+            .iter()
+            .any(|d| {
+                d.device_id != keys.identity.device_id() && Some(&d.device_id) != inbox.as_ref()
+            });
+        Some(!others)
     }
 
     /// Makes a change the person asked for. [`CoreError::BackupExists`] if this device cannot
@@ -595,7 +755,10 @@ impl Core {
             .send_backup(inst, &keys, openers, Change::of(Purpose::Follow), &mut new)
             .await;
         match sent {
-            Ok(Sent::UpToDate) => Ok(new),
+            Ok(Sent::UpToDate) => {
+                self.note_recovery_end(inst, &key);
+                Ok(new)
+            }
             Ok(Sent::Gone) => Err(encryption("There is no backup of your keys on this server")),
             Ok(Sent::Locked) => Err(encryption("That recovery key does not open your backup")),
             // The keys came; this device's own join the backup later.

@@ -12,8 +12,8 @@ use std::time::Duration;
 use hermes_proto::ErrorCode;
 use hermes_proto::compat::features;
 use hermes_proto::e2ee::{
-    EpochCheck, HeldKeys, KeyHandover, KeyPolicy, KeyPolicyOverride, KeyRequest, MAX_CHANNEL_KEYS,
-    RequestAllKeysRequest, RequestKeysRequest, SealedChannelKey,
+    DeclineKeyRequest, EpochCheck, HeldKeys, KeyHandover, KeyPolicy, KeyPolicyOverride, KeyRequest,
+    MAX_CHANNEL_KEYS, RequestAllKeysRequest, RequestKeysRequest, SealedChannelKey,
 };
 use hermes_proto::id::Id;
 use hermes_proto::permissions::Permissions;
@@ -43,6 +43,9 @@ pub const WAITING_FOR_KEYS: &str =
 /// The channel needs someone who manages the server to approve each new device.
 pub const WAITING_FOR_APPROVAL: &str =
     "Encrypted. This will show once someone who manages the server approves this device.";
+/// The same channel, where that person said no.
+pub const TURNED_DOWN: &str =
+    "Encrypted. Someone who manages the server turned this device's request down.";
 /// The channel does not give new devices what was written before them: it never shows.
 pub const HISTORY_HIDDEN: &str =
     "Written before this device could read the channel, and it doesn't share earlier messages.";
@@ -425,6 +428,8 @@ pub(crate) struct ChannelState {
     current: u32,
     rotate_needed: bool,
     policy: KeyPolicy,
+    /// This device asked and was turned down.
+    declined: bool,
 }
 
 /// What became of a key handed to this device.
@@ -520,7 +525,8 @@ impl Core {
         }
         if !wrong.is_empty() && self.has_key_safety(inst) {
             // Turned down once: the server then keeps them from me, and takes another's.
-            self.ask_for_keys_of(inst, keys, channel, wrong).await;
+            self.ask_for_keys_of(inst, keys, channel, wrong, false)
+                .await;
         }
         self.look_in_inbox(inst, keys, channel, response.current_epoch, response.policy)
             .await;
@@ -538,6 +544,7 @@ impl Core {
             current: response.current_epoch,
             rotate_needed: response.rotate_needed,
             policy,
+            declined: response.declined,
         };
         keys.channels.lock_any().states.insert(channel, state);
         Ok(state)
@@ -897,10 +904,15 @@ impl Core {
         inst: &str,
         keys: &AccountKeys,
         channel: Id,
+        epoch: u32,
     ) -> &'static str {
         let max_age = self.inner.channel_state_max_age_ms;
         match self.channel_state(inst, keys, channel, max_age).await {
-            Ok(state) if !state.policy.new_members_read_history => HISTORY_HIDDEN,
+            // The current key still comes; only what is older than that stays closed.
+            Ok(state) if !state.policy.new_members_read_history && epoch < state.current => {
+                HISTORY_HIDDEN
+            }
+            Ok(state) if state.declined => TURNED_DOWN,
             Ok(state) if state.policy.handover == KeyHandover::Approved => WAITING_FOR_APPROVAL,
             _ => WAITING_FOR_KEYS,
         }
@@ -920,7 +932,17 @@ impl Core {
             }
             cache.asked_at.insert(channel, now);
         }
-        self.ask_for_keys_of(inst, keys, channel, Vec::new()).await;
+        self.ask_for_keys_of(inst, keys, channel, Vec::new(), false)
+            .await;
+    }
+
+    /// Asks once more for a channel's keys after someone turned this device down.
+    pub async fn ask_for_channel_keys_again(&self, inst: &str, channel: Id) -> Result<()> {
+        let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
+        self.ask_for_keys_of(inst, &keys, channel, Vec::new(), true)
+            .await;
+        self.keys_delivered(inst, channel);
+        Ok(())
     }
 
     /// Asks for the keys of a channel this device lacks, and turns down `rejected` ones.
@@ -930,6 +952,7 @@ impl Core {
         keys: &AccountKeys,
         channel: Id,
         rejected: Vec<u32>,
+        again: bool,
     ) {
         let Ok(rest) = self.rest(inst) else {
             return;
@@ -938,6 +961,7 @@ impl Core {
             device: keys.identity.device_id().to_owned(),
             held: keys.ring.lock_any().epochs(channel),
             rejected,
+            again,
         };
         if let Err(err) = rest.request_channel_keys(channel, &request).await {
             tracing::warn!("could not ask for the keys of channel {channel}: {err}");
@@ -987,7 +1011,8 @@ impl Core {
         });
     }
 
-    /// New keys wait for this device: takes them and opens what could not be read.
+    /// New keys wait for this device, or someone turned it down: takes them and opens what
+    /// could not be read, or says why it stays closed.
     pub(crate) fn keys_delivered(&self, inst: &str, channel: Id) {
         let (core, inst) = (self.clone(), inst.to_owned());
         tokio::spawn(async move {
@@ -1030,6 +1055,11 @@ impl Core {
                 return false;
             }
         };
+        // Answered or turned down by someone else meanwhile.
+        keys.channels
+            .lock_any()
+            .waiting
+            .retain(|w| requests.iter().any(|r| r.same_device(w)));
         let mut all = true;
         for request in requests {
             if let Err(err) = self.serve_request(inst, keys, &request).await {
@@ -1221,15 +1251,25 @@ impl Core {
         Ok(())
     }
 
-    /// Turns a request down for now: it disappears here until the person asks again.
-    pub fn dismiss_key_request(&self, inst: &str, request: &KeyRequest) {
-        if let Some(keys) = self.account_keys(inst) {
-            keys.channels
-                .lock_any()
-                .waiting
-                .retain(|r| !r.same_device(request));
+    /// Turns a request down: the person is told, and it shows again only if they ask again.
+    pub async fn decline_key_request(&self, inst: &str, request: &KeyRequest) -> Result<()> {
+        let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
+        // An older server can't tell them; it is only put away here then.
+        if self.has_key_safety(inst) {
+            let decline = DeclineKeyRequest {
+                user_id: request.user_id,
+                device: request.device.clone(),
+            };
+            self.rest(inst)?
+                .decline_key_request(request.channel_id, &decline)
+                .await?;
         }
+        keys.channels
+            .lock_any()
+            .waiting
+            .retain(|r| !r.same_device(request));
         self.changed(inst, [Changed::Channel(request.channel_id)]);
+        Ok(())
     }
 
     pub async fn space_key_policy(&self, inst: &str, space: Id) -> Result<KeyPolicy> {

@@ -18,8 +18,8 @@ use hermes_proto::api::{
 };
 use hermes_proto::compat::Lenient;
 use hermes_proto::e2ee::{
-    ChannelKeysResponse, DeliverKeysRequest, DeviceQuery, EpochCheck, KeyBackup, KeyLink,
-    KeyLinkStep, KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, PutKeyBackup,
+    ChannelKeysResponse, DeclineKeyRequest, DeliverKeysRequest, DeviceQuery, EpochCheck, KeyBackup,
+    KeyLink, KeyLinkStep, KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, PutKeyBackup,
     RegisterDeviceRequest, RequestAllKeysRequest, RequestKeysRequest, SealedChannelKey,
     StartEpochRequest, StartKeyLink, UserDevices,
 };
@@ -485,6 +485,16 @@ impl Rest {
         self.empty(
             Method::POST,
             &format!("/channels/{channel}/keys/requests"),
+            Some(req),
+        )
+        .await
+    }
+
+    /// Turns a waiting device down, for someone who may approve.
+    pub async fn decline_key_request(&self, channel: Id, req: &DeclineKeyRequest) -> Result<()> {
+        self.empty(
+            Method::POST,
+            &format!("/channels/{channel}/keys/requests/decline"),
             Some(req),
         )
         .await

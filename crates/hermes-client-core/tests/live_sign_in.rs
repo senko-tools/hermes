@@ -439,3 +439,35 @@ async fn weak_passwords_are_refused_and_unknown_names_look_like_real_ones() {
     assert_eq!(one, two);
     assert!(password::derive(PASSWORD, &one).await.is_ok());
 }
+
+#[tokio::test]
+async fn a_recovery_key_is_asked_for_now_and_then_by_how_it_ends() {
+    let server = start_with("sign-in-check", true).await;
+    let (alice, _events, a) = sign_up(&server, "alice", &server.setup_code).await;
+    assert_eq!(
+        alice.only_copy_here(&a),
+        Some(false),
+        "the password opens them"
+    );
+    assert!(!alice.check_recovery_end(&a, Some("ABCD")), "no key yet");
+
+    let first = Core::new_recovery_key();
+    alice.turn_on_recovery_key(&a, &first).await.unwrap();
+    assert!(
+        !alice.recovery_check_due(&a),
+        "it was only just written down"
+    );
+    let end = first[first.len() - 4..].to_lowercase();
+    assert!(alice.check_recovery_end(&a, Some(&end)));
+    assert!(!alice.check_recovery_end(&a, Some("....")));
+
+    let second = Core::new_recovery_key();
+    alice.turn_on_recovery_key(&a, &second).await.unwrap();
+    assert!(alice.check_recovery_end(&a, Some(&second[second.len() - 4..])));
+    alice.turn_off_recovery_key(&a).await.unwrap();
+    assert!(!alice.check_recovery_end(&a, Some(&second[second.len() - 4..])));
+
+    alice.turn_off_easy_sign_in(&a).await.unwrap();
+    until(&alice, &a, "no backup", |s| s.backup == Some(false)).await;
+    assert_eq!(alice.only_copy_here(&a), Some(true));
+}

@@ -1647,6 +1647,9 @@ impl Core {
                         ServerEvent::ChannelKeysDelivered { channel_id } => {
                             self.keys_delivered(&inst, *channel_id);
                         }
+                        ServerEvent::ChannelKeyDeclined { channel_id, .. } => {
+                            self.keys_delivered(&inst, *channel_id);
+                        }
                         ServerEvent::ChannelKeyEpoch { channel_id, .. } => {
                             self.key_epoch_changed(&inst, *channel_id);
                         }

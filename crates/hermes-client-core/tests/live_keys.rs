@@ -5,6 +5,7 @@ mod common;
 
 use std::time::Duration;
 
+use hermes_client_core::channel_keys::{HISTORY_HIDDEN, TURNED_DOWN, WAITING_FOR_APPROVAL};
 use hermes_client_core::proto::api::CreateChannelRequest;
 use hermes_client_core::proto::e2ee::{KeyHandover, KeyPolicy, KeyRequest};
 use hermes_client_core::proto::id::Id;
@@ -325,4 +326,61 @@ async fn my_own_message_opens_before_my_device_is_listed() {
     let (_, channel) = common::general(&alice, &a);
     alice.open_channel(&a, channel).await.unwrap();
     say(&alice, &a, channel, "my first words").await;
+}
+
+/// How many messages in the open channel stay closed, and the reason the last one gives.
+fn closed(core: &Core, inst: &str, channel: Id) -> Option<String> {
+    let store = core.store();
+    let window = store.instance(inst)?.window(channel)?;
+    let last = window
+        .messages
+        .iter()
+        .rfind(|m| m.lock == hermes_client_core::proto::e2ee::MessageLock::NotForThisDevice)?;
+    Some(last.content.clone())
+}
+
+async fn wait_reason(core: &Core, inst: &str, channel: Id, why: &str) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while closed(core, inst, channel).as_deref() != Some(why) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "never said {why:?}: {:?}",
+            closed(core, inst, channel)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Problem 9: the current key is on its way, so "it doesn't share earlier messages" is wrong.
+#[tokio::test]
+async fn a_channel_that_hides_its_past_still_says_when_its_key_is_coming() {
+    let server = start_with("keys-reason", true).await;
+    let (alice, _ae, a, _, channel, invite) = approved(&server, false).await;
+    say(&alice, &a, channel, "before bob").await;
+    let (bob, _be, b) = join(&server, &invite).await;
+    bob.open_channel(&b, channel).await.unwrap();
+    wait_reason(&bob, &b, channel, WAITING_FOR_APPROVAL).await;
+    let request = wait_request(&alice, &a, channel, me(&bob, &b)).await;
+    alice.approve_key_request(&a, &request).await.unwrap();
+    wait_reason(&bob, &b, channel, HISTORY_HIDDEN).await;
+}
+
+#[tokio::test]
+async fn someone_turned_down_is_told_and_can_ask_again() {
+    let server = start_with("keys-turned-down", true).await;
+    let (alice, _ae, a, _, channel, invite) = approved(&server, true).await;
+    say(&alice, &a, channel, "for members").await;
+    let (bob, _be, b) = join(&server, &invite).await;
+    bob.open_channel(&b, channel).await.unwrap();
+    let request = wait_request(&alice, &a, channel, me(&bob, &b)).await;
+    assert!(request.asked_at > 0);
+    alice.decline_key_request(&a, &request).await.unwrap();
+    assert!(alice.key_requests(&a).is_empty());
+    wait_reason(&bob, &b, channel, TURNED_DOWN).await;
+
+    bob.ask_for_channel_keys_again(&b, channel).await.unwrap();
+    let request = wait_request(&alice, &a, channel, me(&bob, &b)).await;
+    wait_reason(&bob, &b, channel, WAITING_FOR_APPROVAL).await;
+    alice.approve_key_request(&a, &request).await.unwrap();
+    wait_for_window(&bob, &b, channel, "for members").await;
 }
