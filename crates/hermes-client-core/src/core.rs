@@ -851,7 +851,7 @@ impl Core {
         Ok(self.handle_or_err(inst)?.rest.clone())
     }
 
-    fn trust(&self, host: &HostPort) -> Trust {
+    pub(crate) fn trust(&self, host: &HostPort) -> Trust {
         match self.inner.known_hosts.lock_any().get(host) {
             Some(fp) => Trust::Pinned(fp),
             None => Trust::Ca,
@@ -1010,7 +1010,7 @@ impl Core {
     }
 
     /// What the host is; fails unless its certificate is trusted (CA-valid or pinned).
-    async fn check_trusted(&self, host: &HostPort) -> Result<InstanceResponse> {
+    pub(crate) async fn check_trusted(&self, host: &HostPort) -> Result<InstanceResponse> {
         let probe = self.probe_instance(host).await?;
         match probe.cert {
             CertStatus::Trusted | CertStatus::Pinned => Ok(probe.info),
@@ -1130,12 +1130,13 @@ impl Core {
         password: &str,
         invite: Option<&str>,
     ) -> Result<InstanceId> {
-        self.register_with(host, username, password, invite, true)
+        self.register_with(host, username, password, invite, true, None)
             .await
     }
 
     /// [`Core::register`]; without `easy`, the password only signs in, and a new device needs a
-    /// recovery key or another device to read older messages.
+    /// recovery key or another device to read older messages. `email` is an address with the code
+    /// mailed to it ([`Core::mail_register_code`]).
     pub async fn register_with(
         &self,
         host: &HostPort,
@@ -1143,6 +1144,7 @@ impl Core {
         password: &str,
         invite: Option<&str>,
         easy: bool,
+        email: Option<(&str, &str)>,
     ) -> Result<InstanceId> {
         let info = self.check_trusted(host).await?;
         let rest = Rest::new(host, self.trust(host))?;
@@ -1154,6 +1156,8 @@ impl Core {
             device: self.device_details(),
             kdf: None,
             password_lock: None,
+            email: email.map(|(address, _)| address.trim().to_owned()),
+            email_code: email.map(|(_, code)| code.trim().to_owned()),
         };
         let mut unlock = None;
         if has_feature(&info.features, features::EASY_SIGN_IN) {

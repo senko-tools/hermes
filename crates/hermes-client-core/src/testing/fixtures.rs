@@ -162,6 +162,7 @@ pub fn store() -> InstanceStore {
                 .map(|f| (*f).to_owned())
                 .collect(),
             deletion_grace_days: 0,
+            email: Default::default(),
         },
     };
     let mut store = InstanceStore::default();

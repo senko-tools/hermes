@@ -102,7 +102,7 @@ pub(super) async fn sign_up(
     core.trust_fingerprint(&server.host, server.fingerprint)
         .unwrap();
     let inst = core
-        .register_with(&server.host, username, "correct horse", invite, false)
+        .register_with(&server.host, username, "correct horse", invite, false, None)
         .await
         .unwrap();
     wait_status(events, &inst, ConnStatus::Connected).await;

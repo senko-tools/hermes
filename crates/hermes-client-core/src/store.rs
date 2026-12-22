@@ -1533,6 +1533,7 @@ pub(crate) mod tests {
                 limits: InstanceLimits::default(),
                 features: Vec::new(),
                 deletion_grace_days: 0,
+                email: Default::default(),
             },
         }
     }

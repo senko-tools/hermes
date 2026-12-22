@@ -13,6 +13,7 @@ pub mod crash;
 pub mod device;
 pub mod diagnostics;
 pub mod e2ee;
+pub mod email;
 pub mod files;
 pub mod gateway;
 pub mod key_backup;

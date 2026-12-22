@@ -756,6 +756,59 @@ impl Rest {
         .await
     }
 
+    pub async fn mail_register_code(
+        &self,
+        req: &hermes_proto::api::EmailCodeRequest,
+    ) -> Result<()> {
+        self.empty(Method::POST, "/auth/email-code", Some(req))
+            .await
+    }
+
+    pub async fn ask_password_reset(&self, req: &hermes_proto::api::ResetRequest) -> Result<()> {
+        self.empty(Method::POST, "/auth/reset", Some(req)).await
+    }
+
+    pub async fn finish_password_reset(
+        &self,
+        req: &hermes_proto::api::ResetPasswordRequest,
+    ) -> Result<hermes_proto::api::ResetResponse> {
+        self.call(Method::POST, "/auth/reset/finish", Some(req))
+            .await
+    }
+
+    pub async fn email(&self) -> Result<hermes_proto::api::EmailAddress> {
+        self.get("/users/@me/email").await
+    }
+
+    pub async fn set_email(&self, email: String, password: String) -> Result<()> {
+        let req = hermes_proto::api::SetEmailRequest { email, password };
+        self.empty(Method::POST, "/users/@me/email", Some(&req))
+            .await
+    }
+
+    pub async fn confirm_email(&self, code: String) -> Result<()> {
+        let req = hermes_proto::api::TwoFactorCode { code };
+        self.call::<_, hermes_proto::api::EmailAddress>(
+            Method::POST,
+            "/users/@me/email/confirm",
+            Some(&req),
+        )
+        .await
+        .map(drop)
+    }
+
+    pub async fn remove_email(&self, password: String) -> Result<()> {
+        let req = hermes_proto::api::RemoveEmailRequest { password };
+        self.empty(Method::POST, "/users/@me/email/remove", Some(&req))
+            .await
+    }
+
+    pub async fn admin_test_email(&self, email: String) -> Result<()> {
+        let req = hermes_proto::api::AdminTestEmailRequest { email };
+        self.empty(Method::POST, "/admin/email/test", Some(&req))
+            .await
+    }
+
     pub async fn blocks(&self) -> Result<Vec<Id>> {
         self.get("/users/@me/blocks").await
     }

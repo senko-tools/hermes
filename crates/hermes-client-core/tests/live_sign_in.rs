@@ -356,6 +356,8 @@ async fn old_account(server: &TestServer) -> Rest {
             device: Default::default(),
             kdf: None,
             password_lock: None,
+            email: None,
+            email_code: None,
         })
         .await
         .unwrap();
