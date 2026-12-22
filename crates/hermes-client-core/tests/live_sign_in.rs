@@ -497,18 +497,24 @@ async fn the_accounts_own_key_alarms_nobody() {
         .change_password(&t.b, PASSWORD, "battery of staples", true)
         .await
         .unwrap();
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while listed(&t.alice, &t.a, bob_id).await < 3 {
-        assert!(tokio::time::Instant::now() < deadline, "no new account key");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let until_listed = async |count: usize, what: &str| {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while listed(&t.alice, &t.a, bob_id).await < count {
+            assert!(tokio::time::Instant::now() < deadline, "{what}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    until_listed(3, "no new account key").await;
     t.alice.conversation_keys(&t.a, t.dm).await.unwrap();
     t.bob.conversation_keys(&t.b, t.dm).await.unwrap();
     assert!(t.alice.new_devices(&t.a, t.dm).is_empty(), "for Alice");
     assert!(t.bob.new_devices(&t.b, t.dm).is_empty(), "for Bob");
 
     // A real new device still is news, to both.
+    let before = listed(&t.alice, &t.a, bob_id).await;
     let (_laptop, _events, _l) = device(&server, "bob", "battery of staples").await.unwrap();
+    // It is signed in a moment before its key is listed.
+    until_listed(before + 1, "the laptop is not listed").await;
     t.alice.conversation_keys(&t.a, t.dm).await.unwrap();
     t.bob.conversation_keys(&t.b, t.dm).await.unwrap();
     assert_eq!(t.alice.new_devices(&t.a, t.dm), [bob_id]);
