@@ -2,6 +2,20 @@
 //! so they are cleaned before touching the disk, and only files that open in a viewer are ever
 //! opened automatically.
 
+use hermes_proto::models::Attachment;
+
+/// What a voice message's file is called: that is how it is told from other sounds.
+pub const VOICE_MESSAGE: &str = "Voice message.ogg";
+
+/// What stands for a message without text: what its files are.
+pub fn summary(files: &[Attachment]) -> String {
+    match files {
+        [one] if one.filename == VOICE_MESSAGE => "Voice message".into(),
+        [_] => "[1 file]".into(),
+        files => format!("[{} files]", files.len()),
+    }
+}
+
 /// Characters that reorder or hide text (bidirectional controls, zero-width marks). In a
 /// filename they make `invoice<U+202E>fdp.exe` look like `invoiceexe.pdf`.
 fn is_hidden_format(c: char) -> bool {
@@ -123,6 +137,25 @@ pub fn mark_downloaded(path: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_of_files_alone_says_what_they_are() {
+        let file = |name: &str| Attachment {
+            id: hermes_proto::id::Id::from_parts(1, 0, 0),
+            filename: name.into(),
+            content_type: "audio/ogg".into(),
+            size: 1,
+            width: None,
+            height: None,
+            has_thumb: false,
+            waveform: None,
+            duration_ms: None,
+            sealed: None,
+        };
+        assert_eq!(summary(&[file(VOICE_MESSAGE)]), "Voice message");
+        assert_eq!(summary(&[file("a.ogg")]), "[1 file]");
+        assert_eq!(summary(&[file("a.ogg"), file(VOICE_MESSAGE)]), "[2 files]");
+    }
 
     #[test]
     fn filenames_are_made_safe() {

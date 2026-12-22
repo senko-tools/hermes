@@ -442,6 +442,34 @@ impl Core {
         self.voice().engine.set_mic_test(on);
     }
 
+    /// Records a voice message. [`CoreEvent::InputLevel`] comes 50 times a second meanwhile, and a
+    /// call going on does not hear it.
+    pub fn start_voice_message(&self) {
+        self.voice().engine.start_recording();
+    }
+
+    /// Ends the recording at once; the result is the voice message, `None` if the microphone gave
+    /// no sound.
+    pub fn finish_voice_message(
+        &self,
+    ) -> impl Future<Output = Option<hermes_audio::Recording>> + Send + 'static {
+        let recording = self.voice().engine.finish_recording();
+        async move {
+            // Opening a device can keep the engine busy for a while.
+            let wait = move || {
+                recording
+                    .recv_timeout(Duration::from_secs(10))
+                    .ok()
+                    .flatten()
+            };
+            tokio::task::spawn_blocking(wait).await.ok().flatten()
+        }
+    }
+
+    pub fn cancel_voice_message(&self) {
+        self.voice().engine.cancel_recording();
+    }
+
     /// Emits [`CoreEvent::InputLevel`] 50 times a second while on (opens the microphone).
     pub fn set_level_meter(&self, on: bool) {
         self.voice().engine.set_level_meter(on);

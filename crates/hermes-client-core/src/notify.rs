@@ -126,7 +126,7 @@ pub fn check_with(
     // Plain text: names for mentions, no markup, spoilers stay hidden.
     let mut preview = crate::view::plain_text(store, space, &message.content, 140);
     if preview.is_empty() && !message.attachments.is_empty() {
-        preview = format!("[{} attachment(s)]", message.attachments.len());
+        preview = crate::files::summary(&message.attachments);
     }
     Some(Notification {
         channel_id: message.channel_id,
