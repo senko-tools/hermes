@@ -277,6 +277,31 @@ pub struct ReactionSummary {
     pub me: bool,
 }
 
+/// The poll of a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Poll {
+    /// Empty on the wire when the message is encrypted: they are inside its envelope then.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// Whether several options can be chosen.
+    pub multiple: bool,
+    /// Unix ms; no votes after it.
+    pub closes_at: Option<i64>,
+    /// How many chose each option.
+    pub votes: Vec<u32>,
+    /// How many people voted.
+    pub voters: u32,
+    /// The options the receiving user chose, from 0. Empty in broadcasts.
+    #[serde(default)]
+    pub mine: Vec<u8>,
+}
+
+impl Poll {
+    pub fn closed(&self, now: i64) -> bool {
+        self.closes_at.is_some_and(|at| at <= now)
+    }
+}
+
 /// Who a message mentions (from `markup::extract_mentions`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mentions {
@@ -307,6 +332,9 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     pub reactions: Vec<ReactionSummary>,
     pub mentions: Mentions,
+    /// What can be voted on: `content` is the question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
     /// Only echoed to the author's sessions; omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
@@ -729,6 +757,7 @@ pub(crate) mod tests {
             attachments: vec![],
             reactions: vec![],
             mentions: Mentions::default(),
+            poll: None,
             nonce: None,
             e2ee: None,
             lock: Default::default(),

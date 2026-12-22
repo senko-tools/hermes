@@ -886,6 +886,37 @@ pub struct SendMessageRequest {
     /// Who an encrypted message mentions, since the server cannot read it to find out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mentions: Option<crate::models::Mentions>,
+    /// Makes the message a poll; it can't be edited then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<NewPoll>,
+}
+
+/// [`SendMessageRequest::poll`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPoll {
+    /// Empty when the message is encrypted: they are inside its envelope then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    pub count: u8,
+    #[serde(default)]
+    pub multiple: bool,
+    /// `None`: until someone ends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<u32>,
+}
+
+impl NewPoll {
+    pub const MIN_OPTIONS: usize = 2;
+    pub const MAX_OPTIONS: usize = 10;
+    pub const MAX_OPTION_CHARS: usize = 100;
+    pub const MAX_DURATION_SECS: u32 = 366 * 24 * 60 * 60;
+}
+
+/// `PUT /channels/{id}/messages/{mid}/poll/votes`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoteRequest {
+    /// All my choices, from 0; empty takes my vote back.
+    pub choices: Vec<u8>,
 }
 
 impl SendMessageRequest {

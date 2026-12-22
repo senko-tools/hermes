@@ -96,8 +96,8 @@ fn newer_server_fields_and_values_are_read_around() {
 #[test]
 fn newer_message_kinds_show_their_content() {
     let mut value = sample("1.2.0", "message_create.json");
-    value["d"]["kind"] = json!("poll");
-    value["d"]["poll"] = json!({ "question": "?" });
+    value["d"]["kind"] = json!("quiz");
+    value["d"]["quiz"] = json!({ "question": "?" });
     let msg: ServerMessage = serde_json::from_value(value).unwrap();
     let ServerEvent::MessageCreate(m) = msg.event else {
         panic!("not a message");
@@ -110,7 +110,7 @@ fn newer_message_kinds_show_their_content() {
 fn newer_ops_and_codes_are_skipped_or_softened() {
     // Unknown ops fail to decode as a whole; the gateway client skips such frames.
     assert!(
-        serde_json::from_value::<ServerMessage>(json!({ "op": "poll_vote", "s": 9, "d": {} }))
+        serde_json::from_value::<ServerMessage>(json!({ "op": "quiz_answer", "s": 9, "d": {} }))
             .is_err()
     );
     let body: ErrorBody = serde_json::from_value(json!({

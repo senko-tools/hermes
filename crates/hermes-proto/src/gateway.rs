@@ -289,6 +289,19 @@ pub struct ReactionEvent {
     pub user_id: Id,
 }
 
+/// Someone voted in a poll, or it ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollUpdate {
+    pub message_id: Id,
+    pub channel_id: Id,
+    pub votes: Vec<u32>,
+    pub voters: u32,
+    pub closes_at: Option<i64>,
+    /// What the receiving user chose; only sent to the one who voted or ended it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mine: Option<Vec<u8>>,
+}
+
 /// Everything the server sends: control ops (no sequence) and dispatch events (with sequence).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", content = "d", rename_all = "snake_case")]
@@ -319,6 +332,7 @@ pub enum ServerEvent {
     },
     ReactionAdd(ReactionEvent),
     ReactionRemove(ReactionEvent),
+    PollUpdate(PollUpdate),
     /// Clients show the indicator for 10 s.
     TypingStart {
         channel_id: Id,

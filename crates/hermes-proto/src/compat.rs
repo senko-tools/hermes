@@ -49,6 +49,12 @@ pub mod features {
     /// with it (`KeyLocks`).
     pub const EASY_SIGN_IN: &str = "easy_sign_in";
 
+    /// Servers' own emoji (`/spaces/{id}/emojis`).
+    pub const CUSTOM_EMOJI: &str = "custom_emoji";
+
+    /// Messages can be polls (`SendMessageRequest::poll`).
+    pub const POLLS: &str = "polls";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
@@ -60,6 +66,8 @@ pub mod features {
         SERVER_HEALTH,
         KEY_SAFETY,
         EASY_SIGN_IN,
+        CUSTOM_EMOJI,
+        POLLS,
     ];
 }
 
@@ -158,6 +166,6 @@ mod tests {
     fn features_are_looked_up() {
         let list = vec!["bio".to_owned()];
         assert!(has_feature(&list, "bio"));
-        assert!(!has_feature(&list, "polls"));
+        assert!(!has_feature(&list, "quizzes"));
     }
 }
