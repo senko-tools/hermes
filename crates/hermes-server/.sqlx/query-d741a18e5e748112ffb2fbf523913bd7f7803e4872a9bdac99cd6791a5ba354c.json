@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT message_id, count, options, multiple AS \"multiple: bool\", closes_at\n           FROM polls WHERE message_id IN (SELECT value FROM json_each(?))",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "polls",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "count",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "polls",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "name": "options",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "polls",
+            "name": "options"
+          }
+        }
+      },
+      {
+        "name": "multiple: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "polls",
+            "name": "multiple"
+          }
+        }
+      },
+      {
+        "name": "closes_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "polls",
+            "name": "closes_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "d741a18e5e748112ffb2fbf523913bd7f7803e4872a9bdac99cd6791a5ba354c"
+}

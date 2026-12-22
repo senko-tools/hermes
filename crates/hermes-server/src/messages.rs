@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use hermes_proto::id::Id;
 use hermes_proto::models::{
-    Attachment, Mentions, Message, MessageRef, ReactionSummary, Status, User,
+    Attachment, Mentions, Message, MessageRef, Poll, ReactionSummary, Status, User,
 };
 use hermes_proto::permissions::Permissions;
 
@@ -105,6 +105,12 @@ pub async fn to_wire(
         .into_iter()
         .collect();
 
+    let mut polls: HashMap<Id, Poll> = {
+        let mut conn = db.acquire().await?;
+        let found = db::polls::of_messages(&mut conn, &ids, viewer).await?;
+        found.into_iter().collect()
+    };
+
     let cache = state.cache();
     Ok(rows
         .into_iter()
@@ -132,6 +138,7 @@ pub async fn to_wire(
             attachments: attachments.remove(&r.id).unwrap_or_default(),
             reactions: reactions.remove(&r.id).unwrap_or_default(),
             mentions: mentions.remove(&r.id).unwrap_or_default(),
+            poll: polls.remove(&r.id),
             nonce: None,
             e2ee: e2ee_of(r.e2ee.as_deref()),
             lock: MessageLock::Plain,
@@ -153,6 +160,9 @@ pub fn broadcast_copy(message: &Message) -> Message {
     message.nonce = None;
     for reaction in &mut message.reactions {
         reaction.me = false;
+    }
+    if let Some(poll) = &mut message.poll {
+        poll.mine.clear();
     }
     message
 }

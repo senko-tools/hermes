@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM poll_votes WHERE message_id = ? AND user_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "fe17f9acbd40a5435e970c107ccb654c6a80d3aabd3e36d7fc26a62dcb2dc712"
+}

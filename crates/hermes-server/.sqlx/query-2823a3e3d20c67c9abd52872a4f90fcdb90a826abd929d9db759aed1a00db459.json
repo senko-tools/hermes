@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT message_id AS \"message_id!\", COUNT(DISTINCT user_id) AS \"count!: i64\"\n           FROM poll_votes WHERE message_id IN (SELECT value FROM json_each(?))\n           GROUP BY message_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "poll_votes",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "count!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "2823a3e3d20c67c9abd52872a4f90fcdb90a826abd929d9db759aed1a00db459"
+}

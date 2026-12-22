@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO polls (message_id, count, options, multiple, closes_at) VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "7252f682d716bbdd221dd2a0ca23f9612689a56db7c058ce0c28dfa45a91a262"
+}

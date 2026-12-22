@@ -25,6 +25,7 @@ mod members;
 mod mentions_inbox;
 mod messages;
 mod pages;
+mod polls;
 mod reactions;
 mod roles;
 mod spaces;

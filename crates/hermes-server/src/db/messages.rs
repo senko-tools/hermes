@@ -640,7 +640,7 @@ pub async fn clear_deleted_extras_of(
     )
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    super::polls::remove(conn, message_ids).await
 }
 
 /// After a soft delete: removes the message's reactions and mentions and unlinks its attachments
@@ -662,7 +662,7 @@ pub async fn clear_deleted_extras(
     )
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    super::polls::remove(conn, &[message_id]).await
 }
 
 /// How many messages of a channel are pinned.

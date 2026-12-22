@@ -1,0 +1,52 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT message_id AS \"message_id!\", choice AS \"choice!\", COUNT(*) AS \"count!: i64\", MAX(user_id = ?) AS \"me!: bool\"\n           FROM poll_votes WHERE message_id IN (SELECT value FROM json_each(?))\n           GROUP BY message_id, choice ORDER BY message_id, choice",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "poll_votes",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "choice!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "poll_votes",
+            "name": "choice"
+          }
+        }
+      },
+      {
+        "name": "count!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "me!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "b5477e36a66bf4de4a2fcc0c68b5764871d4a09dabf15c125a6fe9d8ce86b172"
+}

@@ -30,7 +30,7 @@ use crate::time::now_ms;
 
 /// What the handlers need to know about a message channel and the caller's permissions in it.
 #[derive(Debug, Clone, Copy)]
-struct Target {
+pub(super) struct Target {
     perms: Permissions,
     space_id: Option<Id>,
     kind: ChannelKind,
@@ -38,7 +38,7 @@ struct Target {
 }
 
 impl Target {
-    fn require(&self, perm: Permissions) -> ApiResult<()> {
+    pub(super) fn require(&self, perm: Permissions) -> ApiResult<()> {
         if self.perms.contains(perm) {
             Ok(())
         } else {
@@ -48,7 +48,12 @@ impl Target {
 }
 
 /// A channel with messages where the caller has `VIEW_CHANNEL` (else `NOT_FOUND`) and `perm`.
-fn target(cache: &Cache, channel_id: Id, user_id: Id, perm: Permissions) -> ApiResult<Target> {
+pub(super) fn target(
+    cache: &Cache,
+    channel_id: Id,
+    user_id: Id,
+    perm: Permissions,
+) -> ApiResult<Target> {
     let access = perms::require_channel(cache, channel_id, user_id, perm)?;
     let channel = access.channel;
     if !channel.kind.has_messages() {
@@ -75,7 +80,7 @@ fn no_voice_text(kind: ChannelKind) -> ApiResult<()> {
 /// message check it with their write transaction, so a concurrent delete cannot slip in between
 /// (the write pool has a single connection): otherwise an edit could restore a deleted message's
 /// content, or a pin or reaction land on its tombstone.
-async fn live_message(
+pub(super) async fn live_message(
     e: impl SqliteExecutor<'_>,
     channel_id: Id,
     message_id: Id,
@@ -90,7 +95,7 @@ async fn live_message(
 /// database's write lock at once (`BEGIN IMMEDIATE`): a deferred one would fail with
 /// `SQLITE_BUSY_SNAPSHOT`, which the busy timeout does not retry, if another process (the
 /// `hermes-server user` commands) wrote between the read and the write.
-async fn checking_tx(state: &AppState) -> ApiResult<Transaction<'static, Sqlite>> {
+pub(super) async fn checking_tx(state: &AppState) -> ApiResult<Transaction<'static, Sqlite>> {
     Ok(state.db.write.begin_with("BEGIN IMMEDIATE").await?)
 }
 
@@ -312,8 +317,20 @@ pub async fn send(
     if req.content.trim().is_empty() && attachment_ids.is_empty() && req.e2ee.is_none() {
         fields.add("content", "must not be empty");
     }
+    if req.poll.is_some() {
+        if !attachment_ids.is_empty() {
+            fields.add("poll", "can't have files");
+        }
+        if req.content.trim().is_empty() && req.e2ee.is_none() {
+            fields.add("content", "must be the poll's question");
+        }
+    }
     fields.finish()?;
     let e2ee = sealed_form(req.e2ee.as_ref(), &req.content)?;
+    let poll = match &req.poll {
+        Some(poll) => Some(super::polls::new_poll(poll, e2ee.is_some())?),
+        None => None,
+    };
 
     let (resolved, slowmode, kind) = {
         let cache = state.cache();
@@ -405,6 +422,9 @@ pub async fn send(
     }
     db::messages::insert(&mut tx, &row).await?;
     db::messages::remember_nonce(&mut *tx, &row, &req.nonce, now).await?;
+    if let Some(poll) = &poll {
+        db::polls::insert(&mut *tx, row.id, poll).await?;
+    }
     for &attachment_id in &attachment_ids {
         if !db::messages::link_attachment(&mut tx, row.id, attachment_id, auth.user_id).await? {
             return Err(validate::field_error(
@@ -475,6 +495,10 @@ pub async fn edit(
     let mut row = live_message(&mut *tx, channel_id, message_id).await?;
     if row.author_id != auth.user_id || row.kind != MessageKind::Default {
         return Err(Error::forbidden("You can only edit your own messages"));
+    }
+    if db::polls::exists(&mut *tx, message_id).await? {
+        // The votes were for what it said.
+        return Err(Error::bad_request("A poll can't be edited"));
     }
     if req.content.trim().is_empty()
         && e2ee.is_none()

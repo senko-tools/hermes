@@ -20,6 +20,7 @@ pub(crate) mod members;
 mod messages;
 pub mod pages;
 mod perms;
+mod polls;
 mod reports;
 mod roles;
 mod search;
@@ -260,6 +261,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/channels/{id}/messages/{mid}/reactions/{emoji}/{uid}",
             delete(messages::remove_reaction),
+        )
+        .route("/channels/{id}/messages/{mid}/poll/votes", put(polls::vote))
+        .route(
+            "/channels/{id}/messages/{mid}/poll/close",
+            post(polls::close),
         )
         .route("/channels/{id}/typing", post(messages::typing))
         .route("/channels/{id}/ack", post(messages::ack))
