@@ -429,10 +429,10 @@ impl Shell {
         else {
             return div().into_any_element();
         };
-        let glyph = if kind == ChannelKind::Voice {
-            assets::VOLUME
-        } else {
-            assets::POUND
+        let glyph = match kind {
+            ChannelKind::Voice => assets::VOLUME,
+            ChannelKind::Feed => assets::FEED,
+            _ => assets::POUND,
         };
         let target = Target::Channel(inst.clone(), id);
         let window_inst = inst.clone();

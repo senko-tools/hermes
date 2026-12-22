@@ -107,6 +107,10 @@ Spaces and channels you cannot see answer `NOT_FOUND`; missing permissions on vi
 | `POST /channels/{id}/messages/{mid}/thread` | `{channel, messages}` | the message's thread, started if there is none (starting one needs `SEND_MESSAGES`); only in a server's text channels (feature `threads`) |
 | `GET /channels/{id}/threads` | `[{thread, root}]` | the channel's threads with the messages they start from, those written in last first, 100 at most |
 | `GET /threads/{id}` | `{channel, messages}` | one thread, by its ID |
+| `GET /channels/{id}/webhooks` | `[{id, channel_id, name, created_by, created_at, last_used_at?}]` | a feed channel's webhooks (`MANAGE_CHANNELS`, feature `webhooks`) |
+| `POST /channels/{id}/webhooks` `{name}` | `{webhook, token}` | the only time the token shows; 20 per channel at most |
+| `DELETE /channels/{id}/webhooks/{wid}` | 204 | what it posted stays |
+| `POST /webhooks/{wid}/{token}` `{content, username?}` | 204 | a post from another program, without an account; see "Feed channels" |
 
 ### DM endpoints
 
@@ -361,6 +365,14 @@ channel keys are those of `parent_id`; a thread can't be changed or deleted by i
 older clients never see them. `message.thread` is `{messages, last_message_id}` on a message with replies. Having a read
 mark in a thread means following it: its first author, who started it, who wrote or was mentioned in it, and who read
 it.
+
+## Feed channels
+
+A channel of `kind: feed` holds what webhooks post, and people only read it. It is never encrypted, since the server gets
+the posts in clear, so a channel is made a feed or not and never changes. `POST /webhooks/{id}/{token}` takes
+`{content, username?}` as JSON (`text` works for `content`), 30 a minute per webhook. Posts mention nobody. Their
+messages have `webhook: true`, and `author` is the webhook, with its ID and the name it posted under. A wrong token
+answers 404. The server keeps only a hash of the token, and leaves tokens out of its request log.
 
 ## Channel keys
 

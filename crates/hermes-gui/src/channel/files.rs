@@ -11,6 +11,11 @@ impl Shell {
         name: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let feed = (self.core.store().instance(&key.0)).is_some_and(|s| s.is_feed(key.1));
+        if feed {
+            self.info("Only webhooks post here.", cx);
+            return;
+        }
         let file = NewUpload {
             path,
             name,

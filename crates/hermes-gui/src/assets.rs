@@ -42,6 +42,8 @@ pub const FILE: &str = "file-outline";
 pub const DOWNLOAD: &str = "download";
 pub const SEND: &str = "send";
 pub const POLL: &str = "poll";
+/// A channel only webhooks post in.
+pub const FEED: &str = "rss";
 pub const MIC: &str = "microphone";
 pub const MIC_OFF: &str = "microphone-off";
 pub const HEADPHONES: &str = "headphones";

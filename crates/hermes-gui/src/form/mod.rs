@@ -125,6 +125,15 @@ pub enum Purpose {
         user: Id,
     },
     Poll(crate::shell::ChannelKey),
+    NewWebhook {
+        inst: InstanceId,
+        channel: Id,
+    },
+    DeleteWebhook {
+        inst: InstanceId,
+        channel: Id,
+        webhook: Id,
+    },
     RenameEmoji {
         inst: InstanceId,
         space: Id,

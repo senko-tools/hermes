@@ -58,6 +58,8 @@ impl Shell {
                 })
                 .unwrap_or_default()
         };
+        let feeds = (self.core.store().instance(&inst))
+            .is_some_and(|s| s.has_feature(hermes_client_core::proto::compat::features::WEBHOOKS));
         let form = Form::new(
             Purpose::CreateChannel {
                 inst,
@@ -72,8 +74,17 @@ impl Shell {
             .text("Name", "e.g. general", "")
             .choice(
                 "Kind",
-                "Voice channels also have a text chat.",
-                &["Text", "Voice"],
+                if feeds {
+                    "In a feed only webhooks post, like news from other programs. It is never \
+                     encrypted."
+                } else {
+                    ""
+                },
+                if feeds {
+                    &["Text", "Voice", "Feed"]
+                } else {
+                    &["Text", "Voice"]
+                },
                 "Text",
             )
             .check(
@@ -140,7 +151,10 @@ impl Shell {
             ChannelKind::GroupDm => "Rename group",
             _ => "Edit channel",
         };
-        let categories = if matches!(c.kind, ChannelKind::Text | ChannelKind::Voice) {
+        let categories = if matches!(
+            c.kind,
+            ChannelKind::Text | ChannelKind::Voice | ChannelKind::Feed
+        ) {
             self.categories_of(&inst, channel)
         } else {
             Vec::new()
@@ -161,6 +175,13 @@ impl Shell {
         );
         let mut fields =
             Self::fields(form, window, cx).text("Name", "", c.name.clone().unwrap_or_default());
+        if c.kind == ChannelKind::Feed {
+            fields = fields.text(
+                "Topic",
+                "What is this channel about?",
+                c.topic.clone().unwrap_or_default(),
+            );
+        }
         if matches!(c.kind, ChannelKind::Text | ChannelKind::Voice) {
             let slow = SLOWMODE
                 .iter()
@@ -194,7 +215,10 @@ impl Shell {
                         .map_or_else(|| "64".to_owned(), |b| (b / 1000).to_string()),
                 );
         }
-        if matches!(c.kind, ChannelKind::Text | ChannelKind::Voice) {
+        if matches!(
+            c.kind,
+            ChannelKind::Text | ChannelKind::Voice | ChannelKind::Feed
+        ) {
             // Option 0 is "None", then the categories.
             let current = categories
                 .iter()
@@ -321,6 +345,47 @@ impl Shell {
             .and_then(|s| s.emojis.iter().find(|e| e.id == emoji))
             .map(|e| e.name.clone())
             .unwrap_or_default()
+    }
+
+    pub fn open_form_new_webhook(
+        &mut self,
+        inst: InstanceId,
+        channel: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = Form::new(
+            Purpose::NewWebhook { inst, channel },
+            "New webhook",
+            "Create",
+        )
+        .text(
+            "You get an address for the other program. What it posts is not end-to-end encrypted: \
+             the server can read it.",
+        );
+        let fields = Self::fields(form, window, cx).text("Name", "e.g. Builds", "");
+        self.finish(fields);
+    }
+
+    pub fn open_form_delete_webhook(
+        &mut self,
+        inst: InstanceId,
+        channel: Id,
+        webhook: Id,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let purpose = Purpose::DeleteWebhook {
+            inst,
+            channel,
+            webhook,
+        };
+        let form = Form::new(purpose, "Delete webhook", "Delete").text(format!(
+            "The address of {name} stops working for good. What it posted stays."
+        ));
+        let fields = Self::fields(form, window, cx);
+        self.finish(fields);
     }
 
     pub fn open_form_rename_emoji(

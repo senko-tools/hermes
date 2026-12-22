@@ -56,6 +56,11 @@ A poll's question and options are inside its envelope. The server counts votes f
 which number, and that some people chose alike, but not what the options say. Other people get only the numbers.
 A dishonest server could count wrongly.
 
+Feed channels are the one kind of channel in a server that is not encrypted: other programs post there through the
+server, which reads everything they send. Clients mark them as not encrypted, never send anything there, and keep what
+kind a channel is once they know it. If a server passed an encrypted channel off as a feed after a restart, its new
+messages in clear would show as "not encrypted by its author", and nothing written by people would go out.
+
 A thread uses the keys of its channel, so whoever can read the channel can read it. The server knows which message a
 thread belongs to, who writes in it and when. It can't move a thread to another channel: clients refuse one whose
 channel changed, and envelopes name the thread they were written for.

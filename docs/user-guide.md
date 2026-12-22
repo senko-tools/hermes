@@ -107,6 +107,17 @@ The *Mentions* page (in the command bar) lists every message that mentions you.
 - Drag the pane's edge to resize it. Escape or its cross closes it, and what you were writing is kept.
 - Threads are as encrypted as their channel, and the same people can read them.
 
+## Feeds and webhooks
+- A **feed** channel is where other programs post: build results, alerts, news. Choose *Feed* when you make the channel.
+  People read and react there, but only webhooks write.
+- *Server settings → Channels & permissions → the feed → New webhook* gives an address. Copy it then: it isn't shown
+  again. Whoever has it can post, so delete the webhook if it gets out.
+- Give the address to a program that can post to a webhook, or try it yourself:
+  `curl -H "Content-Type: application/json" -d '{"content":"Soup is ready"}' <address>`. Add `"username"` to post under
+  another name.
+- Feeds are **not end-to-end encrypted**, because the posts reach the server in clear. Hermes says so in the channel. An
+  existing channel can't be turned into a feed.
+
 ## Your server's own emoji
 - *Server settings → Emoji* (needs *Manage Server*): add PNG, JPEG, WebP or GIF pictures. Each gets its
   file's name; rename it there. Still pictures are made small for you; animated ones may have 512 kB.

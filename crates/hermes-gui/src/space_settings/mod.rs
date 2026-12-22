@@ -39,6 +39,7 @@ mod lists;
 mod members;
 mod overview;
 mod roles;
+mod webhooks;
 
 /// How many members the list shows at first, and how many more each "Show more" adds.
 const MEMBER_PAGE: usize = 50;
@@ -118,6 +119,7 @@ pub struct SpacePage {
     pub audit_more: bool,
     /// The Encryption tab.
     pub keys: crate::key_settings::KeySettings,
+    webhooks: webhooks::Webhooks,
     _inputs: Vec<Subscription>,
 }
 
@@ -213,6 +215,7 @@ impl Shell {
                     audit: Remote::Idle,
                     audit_more: false,
                     keys: Default::default(),
+                    webhooks: Default::default(),
                     _inputs: inputs,
                 },
             );

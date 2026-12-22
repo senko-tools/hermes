@@ -797,6 +797,7 @@ mod tests {
             mentions: Default::default(),
             poll: None,
             thread: None,
+            webhook: false,
             nonce: None,
             e2ee: None,
             lock: Default::default(),

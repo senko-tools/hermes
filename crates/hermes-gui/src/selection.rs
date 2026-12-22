@@ -759,7 +759,7 @@ impl Shell {
             parts.push((REPLY, excerpt, Vec::new()));
         }
         if !m.grouped {
-            parts.push((AUTHOR, s.display_name(space, msg.author.id), Vec::new()));
+            parts.push((AUTHOR, s.author_name(space, msg), Vec::new()));
             let time_text = time::format(
                 msg.created_at() as i64,
                 &self.config.buffer.timestamp_format,

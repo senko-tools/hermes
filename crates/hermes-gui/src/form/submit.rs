@@ -133,6 +133,8 @@ impl Shell {
             | Purpose::CreateSpace(_)
             | Purpose::CreateInvite { .. }
             | Purpose::Nickname { .. }
+            | Purpose::NewWebhook { .. }
+            | Purpose::DeleteWebhook { .. }
             | Purpose::RenameEmoji { .. }
             | Purpose::RemoveEmoji { .. }
             | Purpose::ViewAsRoles { .. }) => self.submit_server_form(form, purpose, window, cx),
@@ -228,6 +230,45 @@ impl Shell {
                     let space = core.rest(&inst)?.create_space(&name).await?;
                     Ok(format!("Created {}", space.space.name))
                 });
+            }
+            Purpose::NewWebhook { inst, channel } => {
+                let name = form.required(0, "a name", cx)?;
+                let from = inst.clone();
+                self.run(
+                    cx,
+                    async move {
+                        let made = core.rest(&from)?.create_webhook(channel, &name).await?;
+                        Ok::<_, CoreError>(made)
+                    },
+                    move |this, result, _, cx| match result {
+                        Ok(made) => {
+                            this.webhook_made(inst, made, cx);
+                            this.form_done(Ok("Webhook made: copy its address".into()), cx);
+                        }
+                        Err(err) => this.form_done(Err(err.to_string()), cx),
+                    },
+                );
+            }
+            Purpose::DeleteWebhook {
+                inst,
+                channel,
+                webhook,
+            } => {
+                let from = inst.clone();
+                self.run(
+                    cx,
+                    async move {
+                        core.rest(&from)?.delete_webhook(channel, webhook).await?;
+                        Ok::<_, CoreError>(())
+                    },
+                    move |this, result, _, cx| {
+                        if result.is_ok() {
+                            this.webhook_deleted(inst, channel, webhook, cx);
+                        }
+                        let said = result.map(|()| "Webhook deleted".to_owned());
+                        this.form_done(said.map_err(|e| e.to_string()), cx);
+                    },
+                );
             }
             Purpose::RenameEmoji { inst, space, emoji } => {
                 let typed = form.value(0, cx);
@@ -342,10 +383,10 @@ impl Shell {
             } => {
                 let voice = form.selected(1) == "Voice";
                 let name = channel_name(&form.required(0, "a name", cx)?, voice);
-                let kind = if voice {
-                    ChannelKind::Voice
-                } else {
-                    ChannelKind::Text
+                let kind = match form.selected(1) {
+                    "Voice" => ChannelKind::Voice,
+                    "Feed" => ChannelKind::Feed,
+                    _ => ChannelKind::Text,
                 };
                 let private = form.checked(2);
                 // The roles ticked for a private channel: the checkboxes are the roles as the
@@ -428,10 +469,15 @@ impl Shell {
             }),
             ..UpdateChannelRequest::default()
         };
-        if matches!(kind, ChannelKind::Text | ChannelKind::Voice) {
+        if matches!(
+            kind,
+            ChannelKind::Text | ChannelKind::Voice | ChannelKind::Feed
+        ) {
             let topic = form.value(1, cx);
             req.topic = Some((!topic.is_empty()).then_some(topic));
-            req.slowmode_secs = lookup(&SLOWMODE, form.selected(2));
+            if kind != ChannelKind::Feed {
+                req.slowmode_secs = lookup(&SLOWMODE, form.selected(2));
+            }
         }
         if kind == ChannelKind::Voice {
             let limit: u32 = form
@@ -448,8 +494,15 @@ impl Shell {
             }
             req.bitrate = Some(kbit * 1000);
         }
-        if matches!(kind, ChannelKind::Text | ChannelKind::Voice) {
-            let at = if kind == ChannelKind::Voice { 5 } else { 3 };
+        if matches!(
+            kind,
+            ChannelKind::Text | ChannelKind::Voice | ChannelKind::Feed
+        ) {
+            let at = match kind {
+                ChannelKind::Voice => 5,
+                ChannelKind::Feed => 2,
+                _ => 3,
+            };
             // Sent only when it changed, so saving the topic does not move a channel
             // someone else moved meanwhile.
             let chosen = chosen_category(form.selected_index(at), categories);

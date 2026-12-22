@@ -113,7 +113,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (s, inst, channel, msg, space, id) = (d.s, d.inst, d.channel, d.msg, d.space, d.id);
-        let name = s.display_name(space, msg.author.id);
+        let name = s.author_name(space, msg);
         let color = space
             .and_then(|sp| view::role_color(s, sp, msg.author.id))
             .map_or(theme::role_default(), theme::rgb_u32);
@@ -127,7 +127,31 @@ impl Shell {
             d.time_text.clone(),
             vec![],
         );
-        let author = if d.hidden {
+        let author = if msg.webhook {
+            // Nobody's: no profile, no menu, and it says so.
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .relative()
+                        .text_size(theme::body_size())
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(name)
+                        .child(name_record),
+                )
+                .child(
+                    div()
+                        .px(px(4.))
+                        .rounded(theme::radius_small())
+                        .bg(theme::selected())
+                        .text_size(theme::caption_size())
+                        .text_color(theme::text_secondary())
+                        .child("webhook"),
+                )
+                .into_any_element()
+        } else if d.hidden {
             div()
                 .text_size(theme::body_size())
                 .font_weight(FontWeight::MEDIUM)
@@ -206,6 +230,9 @@ impl Shell {
     fn message_avatar(&self, d: &MessageDraw, size: f32, cx: &mut Context<Self>) -> AnyElement {
         if d.hidden {
             return self.avatar(d.inst, None, size);
+        }
+        if d.msg.webhook {
+            return self.avatar(d.inst, Some(&d.msg.author), size);
         }
         // The user's current picture (the message keeps the one from when it was sent).
         let user = d.s.user(d.msg.author.id).unwrap_or(&d.msg.author);

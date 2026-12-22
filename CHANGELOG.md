@@ -18,6 +18,7 @@ How to write it:
 - A file that failed to upload can be tried again
 - Polls: the bars button beside the paperclip. The question and options are encrypted like any message
 - Threads: *Reply in thread* in a message's menu opens the replies beside the chat, encrypted like the channel. A *Threads* button lists them, and only threads you take part in notify you
+- Feed channels and webhooks: let other programs post into a channel of its own. Feeds are always marked as not encrypted, and your other channels stay as they are
 - Servers can have emoji of their own: add pictures in the server's settings under *Emoji*, then use them with `:name:` or the emoji picker, in messages and as reactions. They also work in your other chats on the same instance
 - Setup: on the first start Hermes walks you through picking a server, making an account, choosing how you open your messages on a new device, and a few first choices. Run it again from Settings, Account
 - Messages this device can't read now say why, with a button where something helps: bring your keys, get them from another device, or ask again

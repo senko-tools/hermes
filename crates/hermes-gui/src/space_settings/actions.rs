@@ -317,6 +317,16 @@ impl Shell {
             page.override_role = Some(current);
             page.override_select = Some((state, events));
         }
+        let feed = {
+            let store = self.core.store();
+            let s = store.instance(&inst);
+            s.is_some_and(|s| {
+                s.is_feed(channel) && view::can(s, channel, Permissions::MANAGE_CHANNELS)
+            })
+        };
+        if feed {
+            self.load_webhooks(inst, channel, cx);
+        }
         cx.notify();
     }
 

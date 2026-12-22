@@ -298,7 +298,7 @@ impl Shell {
                 .channel(from)
                 .map(|c| view::channel_title(s, c))
                 .unwrap_or_default();
-            let author = s.display_name(s.space_of(from), m.author.id);
+            let author = s.author_name(s.space_of(from), m);
             forwarded_text(
                 &m.content,
                 &author,

@@ -322,11 +322,12 @@ impl Shell {
         }
         let selected_count = view.selected.len();
         let can_send = s.is_some_and(|s| view::can(s, channel, Permissions::SEND_MESSAGES));
+        let feed = s.is_some_and(|s| s.is_feed(channel));
         let reply_name = view.reply_to.map(|id| {
             s.and_then(|s| {
                 s.window(channel)?
                     .get(id)
-                    .map(|m| s.display_name(s.space_of(channel), m.author.id))
+                    .map(|m| s.author_name(s.space_of(channel), m))
             })
             .unwrap_or_else(|| "a message".into())
         });
@@ -366,7 +367,11 @@ impl Shell {
                 .text_size(theme::secondary_size())
                 .text_color(theme::text_tertiary())
                 .child(icon(assets::LOCK, 14., theme::text_tertiary()))
-                .child("You cannot send messages in this channel.")
+                .child(if feed {
+                    "Only webhooks post here."
+                } else {
+                    "You cannot send messages in this channel."
+                })
                 .into_any_element()
         } else {
             self.render_composer(&key, reply_name, cx)

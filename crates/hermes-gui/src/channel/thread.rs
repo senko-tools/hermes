@@ -256,7 +256,7 @@ impl Shell {
                     text
                 }
             };
-            Some((s.display_name(space, m.author.id), text))
+            Some((s.author_name(space, m), text))
         });
         let parent = s.map_or(id, |s| s.ruling_channel(id));
         let jump = inst.clone();

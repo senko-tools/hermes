@@ -38,7 +38,7 @@ impl Shell {
                             channel,
                             message,
                             saved_at: hermes_client_core::now_ms(),
-                            author: s.display_name(space, m.author.id),
+                            author: s.author_name(space, m),
                             text: if text.is_empty() && !m.attachments.is_empty() {
                                 hermes_client_core::files::summary(&m.attachments)
                             } else {

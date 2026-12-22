@@ -72,6 +72,14 @@ pub fn describe(s: &InstanceStore, space: Id, entry: &AuditEntry) -> (String, St
             "removed the emoji :{}:",
             detail_name.clone().unwrap_or_default()
         ),
+        A::WebhookCreate => format!(
+            "made the webhook {} in {t}",
+            detail_name.clone().unwrap_or_default()
+        ),
+        A::WebhookDelete => format!(
+            "deleted the webhook {} in {t}",
+            detail_name.clone().unwrap_or_default()
+        ),
         A::Unknown => format!("did something this version of Hermes doesn't know ({t})"),
     };
     let details = match entry.details.as_object() {

@@ -40,6 +40,7 @@ impl Shell {
                 let glyph = match c.kind {
                     ChannelKind::Category => assets::CHEVRON_DOWN,
                     ChannelKind::Voice => assets::VOLUME,
+                    ChannelKind::Feed => assets::FEED,
                     _ => assets::POUND,
                 };
                 let category = c.kind == ChannelKind::Category;
@@ -172,11 +173,13 @@ impl Shell {
         let kind = match channel.kind {
             ChannelKind::Category => "Category",
             ChannelKind::Voice => "Voice channel",
+            ChannelKind::Feed => "Feed channel, not encrypted",
             _ => "Text channel",
         };
         let glyph = match channel.kind {
             ChannelKind::Category => assets::CHEVRON_DOWN,
             ChannelKind::Voice => assets::VOLUME,
+            ChannelKind::Feed => assets::FEED,
             _ => assets::POUND,
         };
         let title = div()
@@ -294,6 +297,9 @@ impl Shell {
         // Every role can be picked from the dropdown; the ones with overrides here are named
         // under it.
         let current = page.override_role;
+        if channel.kind == ChannelKind::Feed && manage_here {
+            col.push(self.webhook_section(page, s, id, cx));
+        }
         let with_overrides: Vec<String> = st
             .roles
             .iter()
@@ -353,7 +359,7 @@ impl Shell {
                     .filter(|i| i.group == permission_group && i.channel)
                     // Text channels do not use voice bits, voice channels no message bits.
                     .filter(|i| match channel.kind {
-                        ChannelKind::Text => i.group != PermissionGroup::Voice,
+                        ChannelKind::Text | ChannelKind::Feed => i.group != PermissionGroup::Voice,
                         ChannelKind::Voice => i.group != PermissionGroup::Text,
                         _ => true,
                     })

@@ -547,7 +547,7 @@ impl Shell {
                     inst: inst.clone(),
                     channel: m.channel_id,
                     message: m.id,
-                    author: s.display_name(space, m.author.id),
+                    author: s.author_name(space, m),
                     when: time::format(m.created_at() as i64, "%Y-%m-%d %H:%M", self.utc_offset),
                     place,
                     text,
