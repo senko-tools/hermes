@@ -5,11 +5,13 @@ name: release
 #   - hermes-server for x86_64 and aarch64 Linux (static musl) and x86_64 Windows
 #   - the Docker image ghcr.io/senko-tools/hermes-server (amd64 + arm64)
 #   - Hermes-Setup-<version>.exe (Inno Setup installer with hermes:// links, from
-#     crates/hermes-gui/installer.iss), Hermes-<version>-portable.zip (GUI + TUI for Windows), both
+#     crates/hermes-gui/installer.iss), Hermes-<version>-portable.zip (the GUI for Windows), both
 #     with an LGPL FFmpeg for sound and video files, and hermes-tui for Windows and Linux
 #   - Hermes-<version>-x86_64-linux.tar.gz (the GUI for Linux with crates/hermes-gui/linux/install.sh;
 #     FFmpeg comes from the system there)
-#   - install.sh, hermes.service, egg-hermes.json and SHA256SUMS
+#   - install.sh, hermes.service, egg-hermes.json, and SHA256SUMS with its signature
+# The files for small in-app updates are not part of the release: they go to the update stores of
+# HERMES_UPDATE_ORIGINS, before the release is made (docs/update-hosting.md).
 # macOS builds are left out for now.
 #
 # To release: bump the version in Cargo.toml, rename `## Unreleased` in CHANGELOG.md to
@@ -18,6 +20,9 @@ name: release
 # dev -f version=1.3.0`). The workflow tags the commit `v<version>` itself. Running on `dev` lets
 # the builds use the Rust caches of earlier `dev` runs; a tag push still releases too, but GitHub
 # gives a tag run no caches from `dev`, so everything is compiled from scratch.
+#
+# FFmpeg stays the one of the last release, so updates don't carry it each time. Every few releases,
+# and when FFmpeg fixes a security problem, add `-f refresh_ffmpeg=true` to take its newest build.
 #
 # Anything else is a dry run: everything is built and uploaded as workflow artifacts, but no
 # release is created and no image is pushed. A dry run starts when this workflow or the release
@@ -35,6 +40,10 @@ on:
         description: "Version to release, e.g. 1.3.0 (must match Cargo.toml); empty for a dry run"
         required: false
         default: ""
+      refresh_ffmpeg:
+        description: "Take FFmpeg's newest build instead of the last release's"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -174,6 +183,9 @@ jobs:
       HERMES_UPDATE_PUBLIC_KEY: ${{ vars.HERMES_UPDATE_PUBLIC_KEY }}
       # The update stores the app asks, besides GitHub (docs/update-hosting.md).
       HERMES_UPDATE_SOURCES: ${{ vars.HERMES_UPDATE_SOURCES }}
+      HERMES_UPDATE_DOWNLOADS: ${{ vars.HERMES_UPDATE_DOWNLOADS }}
+      # New versions and full downloads come from the releases of the repository this runs in.
+      HERMES_UPDATE_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -218,18 +230,32 @@ jobs:
           fi
       - name: FFmpeg
         # Plays sound and video files in the chat; the installer and the portable zip carry it next
-        # to hermes.exe. BtbN's LGPL build with shared libraries (ffmpeg.exe and ffprobe.exe share
+        # to hermes.exe. It is taken from the last release's portable zip, so that updates need not
+        # bring it again; `refresh_ffmpeg` (or no such release) gets the newest: BtbN's LGPL build with shared libraries (ffmpeg.exe and ffprobe.exe share
         # one set of DLLs). Only an LGPL build may ship with Hermes.
         env:
           GH_TOKEN: ${{ github.token }}
           FFMPEG_ZIP: ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip
+          REFRESH: ${{ inputs.refresh_ffmpeg }}
         run: |
-          gh release download latest --repo BtbN/FFmpeg-Builds --pattern "$FFMPEG_ZIP" --dir ffdl
-          7z x -bso0 "ffdl/$FFMPEG_ZIP" -offdl
-          src=$(echo ffdl/ffmpeg-*/)
-          mkdir -p target/ffmpeg
-          cp "$src"bin/ffmpeg.exe "$src"bin/ffprobe.exe "$src"bin/*.dll target/ffmpeg/
-          cp "$src"LICENSE.txt target/ffmpeg/FFMPEG-LICENSE.txt
+          mkdir -p target/ffmpeg last
+          last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 10 --exclude-drafts \
+            --json tagName -q '.[].tagName' | grep -v "^v$VERSION$" | head -1 || true)
+          if [ "$REFRESH" != "true" ] && [ -n "$last" ] &&
+            gh release download "$last" --repo "$GITHUB_REPOSITORY" --dir last \
+              --pattern 'Hermes-*-portable.zip' --pattern SHA256SUMS; then
+            (cd last && grep -- '-portable.zip$' SHA256SUMS | sha256sum -c -)
+            7z x -bso0 last/Hermes-*-portable.zip -olast/files
+            cp last/files/ffmpeg.exe last/files/ffprobe.exe last/files/*.dll \
+              last/files/FFMPEG-LICENSE.txt target/ffmpeg/
+            echo "FFmpeg of $last"
+          else
+            gh release download latest --repo BtbN/FFmpeg-Builds --pattern "$FFMPEG_ZIP" --dir ffdl
+            7z x -bso0 "ffdl/$FFMPEG_ZIP" -offdl
+            src=$(echo ffdl/ffmpeg-*/)
+            cp "$src"bin/ffmpeg.exe "$src"bin/ffprobe.exe "$src"bin/*.dll target/ffmpeg/
+            cp "$src"LICENSE.txt target/ffmpeg/FFMPEG-LICENSE.txt
+          fi
           version=$(target/ffmpeg/ffmpeg.exe -hide_banner -version)
           echo "$version" | head -1
           if echo "$version" | grep -q -- "--enable-gpl"; then
@@ -241,7 +267,7 @@ jobs:
         run: |
           mkdir -p dist stage/portable stage/tui
           r=target/release
-          cp "$r/hermes.exe" "$r/hermes-tui.exe" LICENSE-GPL-3.0 target/ffmpeg/* stage/portable/
+          cp "$r/hermes.exe" LICENSE-GPL-3.0 target/ffmpeg/* stage/portable/
           cp "$r/hermes-tui.exe" LICENSE-GPL-3.0 stage/tui/
           (cd stage/portable && 7z a -tzip -bso0 "../../dist/Hermes-$VERSION-portable.zip" .)
           # The zip alone gets the portable marker (the same as a portable install writes): in
@@ -301,33 +327,34 @@ jobs:
           Say "done"
           Get-Item "dist\Hermes-Setup-$env:VERSION.exe"
       - name: Update files
-        # What the app's updater downloads (crates/hermes-client-core/src/updater.rs): every file
-        # of the portable folder compressed, patches from the last three releases' files, and
-        # the manifest signed with UPDATE_SIGNING_KEY (a secret; `make-update keygen` makes it).
-        # make-update was built in the Build step and compresses on every core.
+        # What the update stores get (docs/update-hosting.md): every file of the portable folder
+        # compressed, patches from the last six releases' files, and the manifest. make-update was
+        # built in the Build step and compresses on every core.
         env:
           GH_TOKEN: ${{ github.token }}
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          if [ -z "$UPDATE_SIGNING_KEY" ]; then
-            echo "::notice::UPDATE_SIGNING_KEY is not set: no update files, the app will only link to the release"
-            exit 0
-          fi
           previous=()
-          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 10 --exclude-drafts               --json tagName -q '.[].tagName' | grep -v "^v$VERSION$" | head -3); do
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 20 --exclude-drafts \
+            --exclude-pre-releases --json tagName -q '.[].tagName' | grep -v "^v$VERSION$" | head -6); do
             mkdir -p "prev/$tag"
-            if gh release download "$tag" --repo "$GITHUB_REPOSITORY"                 --pattern 'Hermes-*-portable.zip' --dir "prev/$tag"; then
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+              --pattern 'Hermes-*-portable.zip' --dir "prev/$tag"; then
               7z x -bso0 "prev/$tag"/*.zip -o"prev/$tag/files"
               previous+=(--previous "prev/$tag/files")
             fi
           done
-          target/release/make-update.exe build --dir stage/portable --version "$VERSION"             --out update "${previous[@]}"
-          cp update/* dist/
+          target/release/make-update.exe build --dir stage/portable --version "$VERSION" \
+            --out update "${previous[@]}"
           ls -l update
       - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: update-windows
+          path: update/
           if-no-files-found: error
 
   tui-linux:
@@ -369,6 +396,9 @@ jobs:
       HERMES_UPDATE_PUBLIC_KEY: ${{ vars.HERMES_UPDATE_PUBLIC_KEY }}
       # The update stores the app asks, besides GitHub (docs/update-hosting.md).
       HERMES_UPDATE_SOURCES: ${{ vars.HERMES_UPDATE_SOURCES }}
+      HERMES_UPDATE_DOWNLOADS: ${{ vars.HERMES_UPDATE_DOWNLOADS }}
+      # New versions and full downloads come from the releases of the repository this runs in.
+      HERMES_UPDATE_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -421,33 +451,36 @@ jobs:
           chmod 755 "stage/$name/hermes" "stage/$name/install.sh"
           tar -czf "dist/$name.tar.gz" -C stage "$name"
       - name: Update files
-        # Linux's own signed manifest (update-manifest-linux.json, assets linux-*) beside
-        # Windows': the program is the one file install.sh puts in its folder, so it is the one
-        # file updated, with patches from the last three releases' Linux programs.
+        # As on Windows. The program is the one file install.sh puts in its folder, so it is the
+        # one file updated.
         env:
           GH_TOKEN: ${{ github.token }}
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          if [ -z "$UPDATE_SIGNING_KEY" ]; then
-            echo "::notice::UPDATE_SIGNING_KEY is not set: no Linux update files"
-            exit 0
-          fi
           mkdir -p update-src
           cp target/release/hermes update-src/
           previous=()
-          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 10 --exclude-drafts               --json tagName -q '.[].tagName' | grep -v "^v$VERSION$" | head -3); do
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 20 --exclude-drafts \
+            --exclude-pre-releases --json tagName -q '.[].tagName' | grep -v "^v$VERSION$" | head -6); do
             mkdir -p "prev/$tag/files"
-            if gh release download "$tag" --repo "$GITHUB_REPOSITORY"                 --pattern 'Hermes-*-x86_64-linux.tar.gz' --dir "prev/$tag"; then
-              tar -xzf "prev/$tag"/*.tar.gz -C "prev/$tag" &&                 cp "prev/$tag"/Hermes-*/hermes "prev/$tag/files/" &&                 previous+=(--previous "prev/$tag/files")
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+              --pattern 'Hermes-*-x86_64-linux.tar.gz' --dir "prev/$tag"; then
+              tar -xzf "prev/$tag"/*.tar.gz -C "prev/$tag"
+              cp "prev/$tag"/Hermes-*/hermes "prev/$tag/files/"
+              previous+=(--previous "prev/$tag/files")
             fi
           done
-          target/release/make-update build --platform linux --dir update-src --version "$VERSION"             --out update "${previous[@]}"
-          cp update/* dist/
+          target/release/make-update build --platform linux --dir update-src --version "$VERSION" \
+            --out update "${previous[@]}"
           ls -l update
       - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: update-linux
+          path: update/
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
@@ -503,9 +536,54 @@ jobs:
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.licenses=AGPL-3.0-or-later
 
-  release:
+  update-store:
+    name: update stores
+    # Puts the files for small updates into the stores of HERMES_UPDATE_ORIGINS
+    # (docs/update-hosting.md). Before the release: apps that see a release no store has yet would
+    # download all of Hermes. When it fails the release still comes out, and this job can be run
+    # again on its own (it takes the same files).
     needs: [version, server-linux, server-windows, windows, linux, tui-linux, docker]
-    runs-on: ubuntu-latest
+    if: needs.version.outputs.publish == 'true' && vars.HERMES_UPDATE_ORIGINS != '' && !contains(needs.version.outputs.version, '-')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: update-*
+          path: update
+          merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: make-update
+          path: bin
+      - name: Publish
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
+          ORIGINS: ${{ vars.HERMES_UPDATE_ORIGINS }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y libasound2
+          chmod +x bin/make-update
+          to=()
+          for origin in ${ORIGINS//,/ }; do to+=(--to "$origin"); done
+          bin/make-update publish --dir update --version "$VERSION" "${to[@]}" \
+            --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
+      - name: Say so when it failed
+        if: failure()
+        run: |
+          echo "::error title=No small updates::The update stores did not get $VERSION: apps download all of Hermes instead. Run this job again once the store answers."
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+
+  release:
+    needs: [version, server-linux, server-windows, windows, linux, tui-linux, docker, update-store]
+    # Also when the update stores could not be reached or there are none.
+    if: >-
+      !cancelled() && needs.docker.result == 'success' && needs.windows.result == 'success' &&
+      needs.linux.result == 'success' && needs.server-linux.result == 'success' &&
+      needs.server-windows.result == 'success' && needs.tui-linux.result == 'success'
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
       # Only the release files (the Docker job uploads a build record artifact too).
@@ -536,6 +614,23 @@ jobs:
           cp ../deploy/systemd/hermes.service ../deploy/install.sh ../deploy/pterodactyl/egg-hermes.json .
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
+      - uses: actions/download-artifact@v7
+        with:
+          name: make-update
+          path: bin
+      - name: Sign the checksums
+        # For apps that no update store could help: they download the whole app from this release.
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::notice::UPDATE_SIGNING_KEY is not set: apps can only link to the release"
+            exit 0
+          fi
+          sudo apt-get update && sudo apt-get install -y libasound2
+          chmod +x bin/make-update
+          bin/make-update sign --file dist/SHA256SUMS
+          ls -l dist
       # The release text, from CHANGELOG.md (a dry run shows what `## Unreleased` would give).
       - name: Release notes
         env:
@@ -565,37 +660,3 @@ jobs:
           # On a dispatch run this also creates the tag, on the commit that was built.
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Hermes $TAG" --notes-file notes.md $flags
-
-  update-store:
-    name: update stores
-    # Puts the update files into the servers of HERMES_UPDATE_ORIGINS (docs/update-hosting.md). After
-    # the release: its page is what the app links to, and without a store the app uses its files.
-    needs: [version, windows, linux, release]
-    if: needs.version.outputs.publish == 'true' && vars.HERMES_UPDATE_ORIGINS != '' && !contains(needs.version.outputs.version, '-')
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
-        with:
-          name: windows
-          path: update
-      - uses: actions/download-artifact@v7
-        with:
-          name: linux
-          path: update
-      - uses: actions/download-artifact@v7
-        with:
-          name: make-update
-          path: bin
-      - name: Publish
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-          VERSION: ${{ needs.version.outputs.version }}
-          ORIGINS: ${{ vars.HERMES_UPDATE_ORIGINS }}
-        run: |
-          sudo apt-get update && sudo apt-get install -y libasound2
-          chmod +x bin/make-update
-          to=()
-          for origin in ${ORIGINS//,/ }; do to+=(--to "$origin"); done
-          bin/make-update publish --dir update --version "$VERSION" "${to[@]}" \
-            --url "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
