@@ -51,6 +51,8 @@ How to write it:
 - Settings, Privacy says when your account has a recovery key made on another device, and when a backup has not worked
 
 ### Fixed
+- Linux: after an update the new version starts, not the old one once more
+- A new version that can't start is no longer tried over and over with automatic updates on. Hermes goes back to the old version, says so, and waits for the next start
 - Setting up a recovery key on a second device could replace the good backup of your keys with a nearly empty one. Hermes now asks for the recovery key you already have, and only replaces it if you say you lost it
 - Your devices no longer overwrite each other's keys in the backup, and a device with an old recovery key can't put it back: the key you saved last always opens your backup
 - A key backup that fails is tried again until it works
