@@ -963,6 +963,7 @@ impl Core {
             return;
         };
         request.account = true;
+        request.vouch = Some(keys.identity.vouch(keys.me, &request.device_id));
         if let Ok(rest) = self.rest(inst)
             && let Err(err) = rest.register_device(&request).await
         {

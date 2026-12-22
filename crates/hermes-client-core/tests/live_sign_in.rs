@@ -473,3 +473,44 @@ async fn a_recovery_key_is_asked_for_now_and_then_by_how_it_ends() {
     until(&alice, &a, "no backup", |s| s.backup == Some(false)).await;
     assert_eq!(alice.only_copy_here(&a), Some(true));
 }
+
+/// The account's own key pair is listed like a device. It is no stranger on the device that made
+/// it, nor for the people I write to: their warning is for devices nobody stands for.
+#[tokio::test]
+async fn the_accounts_own_key_alarms_nobody() {
+    let server = start_with("easy-no-alarm", true).await;
+    let t = two(&server).await;
+    let listed = |core: &Core, inst: &str, user: Id| {
+        let (core, inst) = (core.clone(), inst.to_owned());
+        async move {
+            let found = core.rest(&inst).unwrap().query_devices(&[user]).await;
+            found.unwrap()[0].devices.len()
+        }
+    };
+    let bob_id = t.bob.store().instance(&t.b).unwrap().me_id().unwrap();
+    t.alice.conversation_keys(&t.a, t.dm).await.unwrap();
+    assert!(t.alice.new_devices(&t.a, t.channel).is_empty());
+    assert!(t.alice.new_devices(&t.a, t.dm).is_empty());
+
+    // Another account key, as after "Someone may know my old password".
+    t.bob
+        .change_password(&t.b, PASSWORD, "battery of staples", true)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while listed(&t.alice, &t.a, bob_id).await < 3 {
+        assert!(tokio::time::Instant::now() < deadline, "no new account key");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    t.alice.conversation_keys(&t.a, t.dm).await.unwrap();
+    t.bob.conversation_keys(&t.b, t.dm).await.unwrap();
+    assert!(t.alice.new_devices(&t.a, t.dm).is_empty(), "for Alice");
+    assert!(t.bob.new_devices(&t.b, t.dm).is_empty(), "for Bob");
+
+    // A real new device still is news, to both.
+    let (_laptop, _events, _l) = device(&server, "bob", "battery of staples").await.unwrap();
+    t.alice.conversation_keys(&t.a, t.dm).await.unwrap();
+    t.bob.conversation_keys(&t.b, t.dm).await.unwrap();
+    assert_eq!(t.alice.new_devices(&t.a, t.dm), [bob_id]);
+    assert_eq!(t.bob.new_devices(&t.b, t.dm), [bob_id]);
+}

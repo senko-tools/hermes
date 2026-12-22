@@ -24,7 +24,7 @@ use chacha20poly1305::{ChaCha20Poly1305, XChaCha20Poly1305};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
 use hermes_proto::e2ee::{
     DeviceKeys, Envelope, EpochCheck, RegisterDeviceRequest, SealedChannelKey, VERSION, VoiceKey,
-    WrappedKey,
+    Vouch, WrappedKey,
 };
 use hermes_proto::id::Id;
 use hermes_proto::voice::{AudioHeader, AudioKind, HEADER_LEN, MAX_DATAGRAM, VIDEO_HEADER_LEN};
@@ -42,6 +42,7 @@ const MESSAGE_SIG: &[u8] = b"hermes-e2ee/v1/message";
 const MESSAGE_AAD: &[u8] = b"hermes-e2ee/v1/message-aad";
 const VOICE_SIG: &[u8] = b"hermes-e2ee/v1/voice-key";
 const DEVICE_SIG: &[u8] = b"hermes-e2ee/v1/device";
+const VOUCH_SIG: &[u8] = b"hermes-e2ee/v1/vouch";
 const SAFETY: &[u8] = b"hermes-e2ee/v1/safety-number";
 const FILE_AAD: &[u8] = b"hermes-e2ee/v1/file";
 const FILE_CHUNK_AAD: &[u8] = b"hermes-e2ee/v1/file-chunk";
@@ -202,6 +203,16 @@ impl Identity {
             dh_key: b64(&dh_key),
             signature: b64(&signature.to_bytes()),
             revoked: false,
+            vouch: None,
+        }
+    }
+
+    /// Says that `device` is `user`'s too.
+    pub fn vouch(&self, user: Id, device: &str) -> Vouch {
+        let signed = transcript(VOUCH_SIG, &[&user.0.to_be_bytes(), device.as_bytes()]);
+        Vouch {
+            by: self.device_id.clone(),
+            signature: b64(&self.sign.sign(&signed).to_bytes()),
         }
     }
 
@@ -213,6 +224,7 @@ impl Identity {
             dh_key: keys.dh_key,
             signature: keys.signature,
             account: false,
+            vouch: None,
         }
     }
 
@@ -1133,6 +1145,23 @@ struct KnownUser {
     revoked_at: BTreeMap<String, i64>,
 }
 
+impl KnownUser {
+    /// Whether a device I know, in use and not itself waiting to be shown, vouches for `device`.
+    fn stands_for(&self, user: Id, device: &DeviceKeys) -> bool {
+        let Some(vouch) = &device.vouch else {
+            return false;
+        };
+        let signed = transcript(
+            VOUCH_SIG,
+            &[&user.0.to_be_bytes(), device.device_id.as_bytes()],
+        );
+        self.devices
+            .get(&vouch.by)
+            .filter(|by| !by.revoked && !self.unseen.contains(&by.device_id))
+            .is_some_and(|by| verify(by, &signed, &vouch.signature).is_ok())
+    }
+}
+
 /// The keys seen for each user on one instance (trust on first use), kept in a file so a server that
 /// changes someone's keys later is noticed. Public keys only.
 #[derive(Debug, Default)]
@@ -1308,6 +1337,16 @@ impl Directory {
                 }
             }
         }
+        // Someone's account key that a device I know of theirs stands for is no stranger.
+        let vouched: Vec<String> = devices
+            .iter()
+            .filter(|d| entry.unseen.contains(&d.device_id) && entry.stands_for(user, d))
+            .map(|d| d.device_id.clone())
+            .collect();
+        for id in vouched {
+            entry.unseen.remove(&id);
+            changed = true;
+        }
         if changed {
             self.revision += 1;
             self.save();
@@ -1340,6 +1379,10 @@ impl Directory {
     /// New devices of `user` I have not been told about yet.
     pub fn unseen(&self, user: Id) -> usize {
         self.users.get(&user).map_or(0, |u| u.unseen.len())
+    }
+
+    pub fn unseen_ids(&self, user: Id) -> Vec<String> {
+        (self.users.get(&user)).map_or_else(Vec::new, |u| u.unseen.iter().cloned().collect())
     }
 
     /// I have been told about `user`'s new devices.
@@ -2517,6 +2560,58 @@ mod trust_tests {
         directory.update(Id(1), vec![a, b.clone()], 30);
         assert_eq!(directory.unseen(Id(1)), 0);
         assert!(!directory.revoked_before(Id(1), &b.device_id, 40));
+    }
+
+    #[test]
+    fn a_known_device_can_stand_for_an_account_key() {
+        let (user, other) = (Id(1), Id(2));
+        let (known, stranger) = (Identity::generate(), Identity::generate());
+        let start = || {
+            let mut directory = Directory::load(None);
+            directory.update(user, vec![known.public(user)], 0);
+            directory
+        };
+        let account = Identity::generate().public(user);
+        let vouched = |vouch| DeviceKeys {
+            vouch: Some(vouch),
+            ..account.clone()
+        };
+        let good = vouched(known.vouch(user, &account.device_id));
+        let mut directory = start();
+        directory.update(user, vec![known.public(user), good.clone()], 1);
+        assert_eq!(directory.unseen(user), 0);
+
+        let gone = DeviceKeys {
+            revoked: true,
+            ..known.public(user)
+        };
+        for (why, devices) in [
+            ("no word", vec![known.public(user), account.clone()]),
+            (
+                "from a device that is new itself",
+                vec![
+                    known.public(user),
+                    stranger.public(user),
+                    vouched(stranger.vouch(user, &account.device_id)),
+                ],
+            ),
+            (
+                "about another device",
+                vec![known.public(user), vouched(known.vouch(user, "abcd"))],
+            ),
+            (
+                "about another person",
+                vec![
+                    known.public(user),
+                    vouched(known.vouch(other, &account.device_id)),
+                ],
+            ),
+            ("from one that is signed out", vec![gone, good]),
+        ] {
+            let mut directory = start();
+            directory.update(user, devices, 1);
+            assert!(directory.unseen(user) > 0, "{why}");
+        }
     }
 
     #[test]

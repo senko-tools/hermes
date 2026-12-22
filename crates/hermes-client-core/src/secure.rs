@@ -732,10 +732,25 @@ impl Core {
             return Vec::new();
         };
         let users = self.recipients(inst, channel, keys.me);
-        let directory = keys.directory.lock_any();
-        users
+        let (mine, others): (Vec<String>, Vec<Id>) = {
+            let directory = keys.directory.lock_any();
+            let others = users
+                .iter()
+                .copied()
+                .filter(|user| *user != keys.me && directory.unseen(*user) > 0)
+                .collect();
+            (directory.unseen_ids(keys.me), others)
+        };
+        // One of mine whose secret keys are here is no stranger. Without them, I am the one who
+        // can tell whether it is mine, whatever another device of mine says of it.
+        let stranger = !mine.is_empty() && users.contains(&keys.me) && {
+            let ring = keys.ring.lock_any();
+            mine.iter()
+                .any(|id| id != keys.identity.device_id() && !ring.holds_device(id))
+        };
+        others
             .into_iter()
-            .filter(|user| directory.unseen(*user) > 0)
+            .chain(stranger.then_some(keys.me))
             .collect()
     }
 

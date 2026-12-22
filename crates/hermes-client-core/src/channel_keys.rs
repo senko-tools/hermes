@@ -182,6 +182,11 @@ impl KeyRing {
         self.earlier.iter().find(|i| i.device_id() == device)
     }
 
+    /// Whether the secret keys of `device` are here.
+    pub(crate) fn holds_device(&self, device: &str) -> bool {
+        self.identity(device).is_some()
+    }
+
     /// The account's own key pair.
     pub(crate) fn inbox(&self) -> Option<&e2ee::Identity> {
         self.identity(self.account.as_ref()?.inbox.as_ref()?)
