@@ -387,6 +387,11 @@ pub enum ServerEvent {
     ChannelKeysDelivered {
         channel_id: Id,
     },
+    /// Someone who may approve turned down one of my devices. Own sessions only.
+    ChannelKeyDeclined {
+        channel_id: Id,
+        device: String,
+    },
     /// This channel moved to a new key.
     ChannelKeyEpoch {
         channel_id: Id,

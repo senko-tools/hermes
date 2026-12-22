@@ -170,6 +170,9 @@ pub struct ChannelKeysResponse {
     /// What those keys must be, for epochs whose maker said so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<EpochCheck>,
+    /// Someone who may approve turned this device's request down.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declined: bool,
 }
 
 /// `GET /channels/{id}/keys/members`.
@@ -209,6 +212,17 @@ pub struct RequestKeysRequest {
     /// Epochs whose key was handed over but is not the right one: someone else may replace it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rejected: Vec<u32>,
+    /// Asks once more after the request was turned down.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+}
+
+/// `POST /channels/{id}/keys/requests/decline`: by someone who may approve. The device is told,
+/// and its request no longer shows until it asks again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeclineKeyRequest {
+    pub user_id: Id,
+    pub device: String,
 }
 
 /// `POST /users/@me/key-requests`: asks for every key a device lacks, in all channels that share
@@ -236,6 +250,9 @@ pub struct KeyRequest {
     /// The epochs whose key it has already: only the others are missing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<u32>,
+    /// When it first asked, Unix milliseconds; 0 if the server does not say.
+    #[serde(default)]
+    pub asked_at: i64,
 }
 
 impl KeyRequest {
