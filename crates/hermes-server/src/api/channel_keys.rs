@@ -9,9 +9,9 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use hermes_proto::ErrorCode;
 use hermes_proto::e2ee::{
-    ChannelKeysQuery, ChannelKeysResponse, DeliverKeysRequest, KeyHandover, KeyMembers, KeyPolicy,
-    KeyPolicyOverride, KeyRequest, MAX_CHANNEL_KEYS, RequestAllKeysRequest, RequestKeysRequest,
-    SealedChannelKey, StartEpochRequest,
+    ChannelKeysQuery, ChannelKeysResponse, DeclineKeyRequest, DeliverKeysRequest, KeyHandover,
+    KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, MAX_CHANNEL_KEYS, RequestAllKeysRequest,
+    RequestKeysRequest, SealedChannelKey, StartEpochRequest,
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
@@ -112,12 +112,15 @@ pub async fn get(
         })
     };
     let checks = db::channel_keys::checks(&state.db.read, channel).await?;
+    let (me, device) = (auth.user_id, query.device.as_str());
+    let declined = db::channel_keys::is_declined(&state.db.read, channel, me, device).await?;
     Ok(Json(ChannelKeysResponse {
         current_epoch,
         rotate_needed,
         policy,
         keys,
         checks,
+        declined,
     }))
 }
 
@@ -283,8 +286,12 @@ pub async fn request(
     if !req.rejected.is_empty() {
         db::channel_keys::reject(&mut tx, channel, user, device, &req.rejected).await?;
     }
-    let new =
-        db::channel_keys::add_request(&mut tx, channel, user, device, &req.held, now_ms()).await?;
+    let now = now_ms();
+    let mut new =
+        db::channel_keys::add_request(&mut tx, channel, user, device, &req.held, now).await?;
+    if req.again {
+        new |= db::channel_keys::set_declined(&mut tx, channel, user, device, false).await?;
+    }
     tx.commit().await?;
     if new || !req.rejected.is_empty() {
         publish_request(
@@ -294,7 +301,37 @@ pub async fn request(
                 user_id: auth.user_id,
                 device: req.device,
                 held: req.held,
+                asked_at: now,
             },
+        );
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Turns a device's request down: it is told, and stops waiting in front of the others who may
+/// approve. Only its own next "ask again" brings it back.
+pub async fn decline(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path(channel): Path<Id>,
+    Json(req): Json<DeclineKeyRequest>,
+) -> ApiResult<StatusCode> {
+    {
+        let cache = state.cache();
+        let space = space_of(&cache, channel, auth.user_id)?;
+        perms::require_space(&cache, space, auth.user_id, Permissions::MANAGE_SPACE)?;
+    }
+    let mut tx = state.db.write.begin().await?;
+    let changed =
+        db::channel_keys::set_declined(&mut tx, channel, req.user_id, &req.device, true).await?;
+    tx.commit().await?;
+    if changed {
+        state.publish(
+            ServerEvent::ChannelKeyDeclined {
+                channel_id: channel,
+                device: req.device,
+            },
+            Audience::User(req.user_id),
         );
     }
     Ok(StatusCode::NO_CONTENT)
@@ -367,6 +404,7 @@ pub async fn request_all(
                 user_id: auth.user_id,
                 device: req.device.clone(),
                 held,
+                asked_at: now_ms(),
             });
         }
     }

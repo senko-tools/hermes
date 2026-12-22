@@ -135,6 +135,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/channels/{id}/keys/requests", post(channel_keys::request))
         .route(
+            "/channels/{id}/keys/requests/decline",
+            post(channel_keys::decline),
+        )
+        .route(
             "/channels/{id}/key-policy",
             get(channel_keys::channel_policy).put(channel_keys::set_channel_policy),
         )

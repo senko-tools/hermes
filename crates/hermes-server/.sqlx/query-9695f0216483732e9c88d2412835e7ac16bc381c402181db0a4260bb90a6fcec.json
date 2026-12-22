@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT declined FROM channel_key_requests\n         WHERE channel_id = ? AND user_id = ? AND device_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "declined",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channel_key_requests",
+            "name": "declined"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9695f0216483732e9c88d2412835e7ac16bc381c402181db0a4260bb90a6fcec"
+}

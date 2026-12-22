@@ -688,3 +688,52 @@ async fn a_key_turned_down_is_replaced_by_another_device_only() {
         .ok();
     assert_eq!(waiting, json!([]));
 }
+
+#[tokio::test]
+async fn a_request_turned_down_is_said_and_waits_until_it_is_asked_again() {
+    let server = server("keys-declined").await;
+    let (owner, owner_id, space) = server.owner().await;
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
+    let (bob, _) = server.member(&owner, &space, "bob").await;
+    let general = server.channel_id(&space, "general");
+    let device = "0000000000000000000000000000abcd";
+    publish_device(&server, &alice, device).await;
+    let first = json!([key(1, &owner_id, "d", &owner_id)]);
+    start_epoch(&server, &owner, &general, 1, first).await;
+    let (mut owner_ws, _) = server.identify(&owner).await;
+    let (mut alice_ws, _) = server.identify(&alice).await;
+
+    let request = format!("/channels/{general}/keys/requests");
+    let ask = json!({ "device": device });
+    server.post(&request, Some(&alice), ask.clone()).await.ok();
+    owner_ws.recv_op("channel_key_request").await;
+
+    let decline = format!("{request}/decline");
+    let which = json!({ "user_id": alice_id, "device": device });
+    server
+        .post(&decline, Some(&bob), which.clone())
+        .await
+        .err(403, "MISSING_PERMISSION");
+    server.post(&decline, Some(&owner), which).await.ok();
+    let event = alice_ws.recv_op("channel_key_declined").await;
+    assert_eq!(event["d"]["channel_id"], general);
+    assert_eq!(event["d"]["device"], device);
+    let state = keys_of(&server, &alice, &general, device).await;
+    assert_eq!(state["declined"], true);
+
+    let waiting = async || {
+        let list = server.get("/users/@me/key-requests", Some(&owner)).await;
+        list.ok().as_array().unwrap().len()
+    };
+    assert_eq!(waiting().await, 0);
+    // What a device sends by itself at every start does not bring it back; a person does.
+    server.post(&request, Some(&alice), ask).await.ok();
+    assert_eq!(waiting().await, 0);
+    let again = json!({ "device": device, "again": true });
+    server.post(&request, Some(&alice), again).await.ok();
+    assert_eq!(waiting().await, 1);
+    let event = owner_ws.recv_op("channel_key_request").await;
+    assert!(event["d"]["asked_at"].as_i64().unwrap() > 0);
+    let state = keys_of(&server, &alice, &general, device).await;
+    assert!(state.get("declined").is_none(), "{state}");
+}

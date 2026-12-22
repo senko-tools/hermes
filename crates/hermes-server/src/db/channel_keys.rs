@@ -383,6 +383,48 @@ pub async fn add_request(
     Ok(false)
 }
 
+/// Turns a waiting request down, or takes that back. Whether it was the other way before.
+pub async fn set_declined(
+    conn: &mut SqliteConnection,
+    channel: Id,
+    user: Id,
+    device: &str,
+    declined: bool,
+) -> Result<bool, sqlx::Error> {
+    let (channel, user) = (channel.to_i64(), user.to_i64());
+    let done = sqlx::query!(
+        "UPDATE channel_key_requests SET declined = ?1
+         WHERE channel_id = ?2 AND user_id = ?3 AND device_id = ?4 AND declined <> ?1",
+        declined,
+        channel,
+        user,
+        device
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Whether this device asked and was turned down.
+pub async fn is_declined(
+    pool: &SqlitePool,
+    channel: Id,
+    user: Id,
+    device: &str,
+) -> Result<bool, sqlx::Error> {
+    let (channel, user) = (channel.to_i64(), user.to_i64());
+    let found = sqlx::query_scalar!(
+        "SELECT declined FROM channel_key_requests
+         WHERE channel_id = ? AND user_id = ? AND device_id = ?",
+        channel,
+        user,
+        device
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(found == Some(1))
+}
+
 /// The devices waiting for keys of these channels, oldest first, with what each has already.
 pub async fn requests_in(
     pool: &SqlitePool,
@@ -390,12 +432,12 @@ pub async fn requests_in(
 ) -> Result<Vec<KeyRequest>, sqlx::Error> {
     let ids = super::id_list(channels);
     let rows = sqlx::query!(
-        r#"SELECT r.channel_id, r.user_id, r.device_id, r.held,
+        r#"SELECT r.channel_id, r.user_id, r.device_id, r.held, r.created_at,
                   (SELECT json_group_array(k.epoch) FROM channel_keys k
                    WHERE k.channel_id = r.channel_id AND k.user_id = r.user_id
                      AND k.device_id = r.device_id AND k.rejected = 0) AS "delivered!: String"
            FROM channel_key_requests r
-           WHERE r.channel_id IN (SELECT value FROM json_each(?))
+           WHERE r.channel_id IN (SELECT value FROM json_each(?)) AND r.declined = 0
            ORDER BY r.created_at"#,
         ids
     )
@@ -412,6 +454,7 @@ pub async fn requests_in(
                 user_id: Id::from_i64(r.user_id),
                 device: r.device_id,
                 held: held.into_iter().collect(),
+                asked_at: r.created_at,
             }
         })
         .collect())

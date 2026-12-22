@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT r.channel_id, r.user_id, r.device_id, r.held,\n                  (SELECT json_group_array(k.epoch) FROM channel_keys k\n                   WHERE k.channel_id = r.channel_id AND k.user_id = r.user_id\n                     AND k.device_id = r.device_id AND k.rejected = 0) AS \"delivered!: String\"\n           FROM channel_key_requests r\n           WHERE r.channel_id IN (SELECT value FROM json_each(?))\n           ORDER BY r.created_at",
+  "query": "SELECT r.channel_id, r.user_id, r.device_id, r.held, r.created_at,\n                  (SELECT json_group_array(k.epoch) FROM channel_keys k\n                   WHERE k.channel_id = r.channel_id AND k.user_id = r.user_id\n                     AND k.device_id = r.device_id AND k.rejected = 0) AS \"delivered!: String\"\n           FROM channel_key_requests r\n           WHERE r.channel_id IN (SELECT value FROM json_each(?)) AND r.declined = 0\n           ORDER BY r.created_at",
   "describe": {
     "columns": [
       {
@@ -48,8 +48,19 @@
         }
       },
       {
-        "name": "delivered!: String",
+        "name": "created_at",
         "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "channel_key_requests",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "delivered!: String",
+        "ordinal": 5,
         "type_info": "Null",
         "origin": "Expression"
       }
@@ -62,8 +73,9 @@
       false,
       false,
       false,
+      false,
       true
     ]
   },
-  "hash": "59c5221345f9664fdfa364ddb647aacde84415a7dc7ce21254478ae9e0cd1d5b"
+  "hash": "6cd6ae8c91d735769a5fdec66d746a11ea4268c9707debad3ff9388e3587fd9a"
 }
