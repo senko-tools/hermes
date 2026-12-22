@@ -334,6 +334,8 @@ pub struct Shell {
     pub system_reduce_motion: bool,
     /// A newer release, if the update check found one.
     pub update: Option<hermes_client_core::update::Update>,
+    /// The notice about it was closed: later checks don't bring it back.
+    pub update_dismissed: bool,
     /// The "what's new" popup of [`Shell::update`] is open.
     pub update_notes_open: bool,
     /// Where "Check for updates" on the About page is.

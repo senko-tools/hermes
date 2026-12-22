@@ -136,6 +136,7 @@ impl Shell {
             last_message_sound: None,
             system_reduce_motion: false,
             update: None,
+            update_dismissed: false,
             update_notes_open: false,
             update_check: UpdateCheck::Idle,
             time_codes_open: false,
@@ -236,7 +237,7 @@ impl Shell {
         window.set_rem_size(gpui_kit::px(16. * crate::theme::scale()));
         this.start_theme_watcher(cx);
         this.start_idle_watch(cx);
-        this.check_for_update(cx);
+        this.watch_for_updates(cx);
         this.offer_crash_report(cx);
         if let Some(warning) = key_warnings.into_iter().next() {
             this.warn(warning, cx);

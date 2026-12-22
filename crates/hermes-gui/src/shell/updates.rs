@@ -12,11 +12,13 @@ pub enum UpdateCheck {
     Failed,
 }
 
+/// How often a running Hermes looks for a new version: it can stay in the tray for days.
+const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
 /// How long "Up to date" shows on the About page.
 pub(super) const UP_TO_DATE_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Shell {
-    /// Asks GitHub for a newer release (`general.check_for_updates`).
     /// Asks now, and says what came of it.
     pub fn check_for_update_now(&mut self, cx: &mut Context<Self>) {
         if self.update_check == UpdateCheck::Checking {
@@ -31,6 +33,7 @@ impl Shell {
                 match result {
                     Ok(Some(update)) => {
                         this.update_check = UpdateCheck::Idle;
+                        this.update_dismissed = false;
                         this.update = Some(update);
                     }
                     Ok(None) => {
@@ -68,24 +71,48 @@ impl Shell {
             .is_some_and(|page| page.tab == crate::settings::Tab::About)
     }
 
-    pub(super) fn check_for_update(&mut self, cx: &mut Context<Self>) {
+    /// Looks for a new version now and every [`CHECK_EVERY`] (`general.check_for_updates`).
+    pub(super) fn watch_for_updates(&mut self, cx: &mut Context<Self>) {
+        self.check_for_update(true, cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CHECK_EVERY).await;
+                let checked = this.update(cx, |this, cx| {
+                    // Not over a check or an update that is going on.
+                    if this.updater.is_none() && this.update_check != UpdateCheck::Checking {
+                        this.check_for_update(false, cx);
+                    }
+                });
+                if checked.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn check_for_update(&mut self, on_start: bool, cx: &mut Context<Self>) {
         if !self.config.general.check_for_updates {
             return;
         }
         self.run(
             cx,
             hermes_client_core::update::check(env!("CARGO_PKG_VERSION")),
-            |this, result, window, cx| match result {
+            move |this, result, window, cx| match result {
                 Ok(update) => {
                     // Installed right away when that is wanted and this build can: like Steam,
-                    // Hermes opens into the updater.
+                    // Hermes opens into the updater. Never later on: it would interrupt.
                     if let Some(found) = &update
+                        && on_start
                         && this.config.general.auto_update
                         && hermes_client_core::updater::available()
                     {
                         this.start_update(found.version.clone(), found.url.clone(), window, cx);
                     }
-                    this.update = update;
+                    if update.is_some() && !this.update_dismissed {
+                        this.update = update;
+                        cx.notify();
+                    }
                 }
                 Err(err) => tracing::info!("update check failed: {err}"),
             },
@@ -133,6 +160,8 @@ impl Shell {
                     crate::ui::tip_button(self, "update-dismiss", assets::CLOSE, "Not now", cx)
                         .occlude()
                         .on_click(cx.listener(|this, _, _, cx| {
+                            // Until Hermes starts again, or someone asks.
+                            this.update_dismissed = true;
                             this.close_later("update-notice", |s| s.update = None, cx);
                         })),
                 )
