@@ -43,6 +43,7 @@ pub mod time;
 pub mod tls;
 pub mod tokens;
 pub mod update;
+pub mod update_store;
 pub mod updater;
 pub mod view;
 pub mod voice;

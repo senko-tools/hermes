@@ -9,6 +9,12 @@
 //!     with UPDATE_SIGNING_KEY set: every file of the app compressed, patches from the same files
 //!     in each previous release's folder, and the signed update-manifest.json (Linux:
 //!     update-manifest-linux.json, its assets named linux-*, beside Windows' in one release)
+//! make-update publish --dir <folder> --version <1.3.0> --url <release page> --to <store>...
+//!                     [--changelog CHANGELOG.md]
+//!     with UPDATE_SIGNING_KEY set: puts what `build` left in the folder (Windows' and Linux'
+//!     may be together) into update stores (https://chat.example.org/updates), and live
+//! make-update copy --from <store> --to <store>
+//!     copies the newest release from one store to another; needs no key
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -33,8 +39,11 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("keygen") => keygen(),
         Some("build") => build(&args[1..]),
+        Some("publish") => publish(&args[1..]),
+        Some("copy") => copy(&args[1..]),
         _ => Err(
-            "usage: make-update keygen | build --dir D --version V --out O [--previous P]..."
+            "usage: make-update keygen | build --dir D --version V --out O [--previous P]... | \
+             publish --dir D --version V --url U --to S... | copy --from S --to S"
                 .into(),
         ),
     };
@@ -57,6 +66,77 @@ fn keygen() -> Result<(), String> {
         "HERMES_UPDATE_PUBLIC_KEY={}",
         b64.encode(key.verifying_key().to_bytes())
     );
+    Ok(())
+}
+
+fn signing_key() -> Result<SigningKey, String> {
+    let seed = std::env::var("UPDATE_SIGNING_KEY").map_err(|_| "UPDATE_SIGNING_KEY is not set")?;
+    let seed: [u8; 32] = base64::engine::general_purpose::STANDARD
+        .decode(seed.trim())
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or("UPDATE_SIGNING_KEY is not a base64 key of 32 bytes")?;
+    Ok(SigningKey::from_bytes(&seed))
+}
+
+/// `--name value` pairs, each name one of `known`.
+fn options(args: &[String], known: &[&str]) -> Result<Vec<(String, String)>, String> {
+    args.chunks(2)
+        .map(|pair| match pair {
+            [name, value] if known.contains(&name.as_str()) => Ok((name.clone(), value.clone())),
+            [name, ..] => Err(format!("{name}: not known, or without a value")),
+            [] => Err(String::new()),
+        })
+        .collect()
+}
+
+fn option(options: &[(String, String)], name: &str) -> Result<String, String> {
+    (options.iter().find(|(n, _)| n == name))
+        .map(|(_, value)| value.trim_end_matches('/').to_owned())
+        .ok_or_else(|| format!("{name} is missing"))
+}
+
+/// Runs `work` with a client that checks certificates like the app does.
+fn online<F: Future<Output = Result<(), String>>>(
+    work: impl FnOnce(reqwest::Client) -> F,
+) -> Result<(), String> {
+    let http = hermes_client_core::updater::http()?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(work(http))
+}
+
+fn publish(args: &[String]) -> Result<(), String> {
+    let known = ["--dir", "--version", "--url", "--to", "--changelog"];
+    let given = options(args, &known)?;
+    let version = option(&given, "--version")?;
+    let changelog = option(&given, "--changelog").unwrap_or_else(|_| "CHANGELOG.md".into());
+    let changelog = std::fs::read_to_string(&changelog).map_err(|e| format!("{changelog}: {e}"))?;
+    option(&given, "--to")?;
+    let release = hermes_client_core::update_store::release(
+        Path::new(&option(&given, "--dir")?),
+        version.trim_start_matches('v'),
+        &option(&given, "--url")?,
+        &changelog,
+        &signing_key()?,
+    )?;
+    online(async |http| {
+        for (_, to) in given.iter().filter(|(name, _)| name == "--to") {
+            let to = to.trim_end_matches('/');
+            hermes_client_core::update_store::publish(&http, &release, to).await?;
+            eprintln!("{version} is live at {to}");
+        }
+        Ok(())
+    })
+}
+
+fn copy(args: &[String]) -> Result<(), String> {
+    let given = options(args, &["--from", "--to"])?;
+    let (from, to) = (option(&given, "--from")?, option(&given, "--to")?);
+    online(async |http| hermes_client_core::update_store::copy(&http, &from, &to).await)?;
+    eprintln!("{to} has what {from} has");
     Ok(())
 }
 
@@ -115,13 +195,7 @@ fn build(args: &[String]) -> Result<(), String> {
         version.ok_or("--version is missing")?,
         out.ok_or("--out is missing")?,
     );
-    let seed = std::env::var("UPDATE_SIGNING_KEY").map_err(|_| "UPDATE_SIGNING_KEY is not set")?;
-    let seed: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(seed.trim())
-        .ok()
-        .and_then(|b| b.try_into().ok())
-        .ok_or("UPDATE_SIGNING_KEY is not a base64 key of 32 bytes")?;
-    let key = SigningKey::from_bytes(&seed);
+    let key = signing_key()?;
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
 
     if linux {

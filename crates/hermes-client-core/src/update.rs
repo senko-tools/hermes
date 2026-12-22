@@ -2,9 +2,9 @@
 //! version exists, and what changed on the way to it (each release's notes, written in
 //! CHANGELOG.md; see `.github/release-notes.sh`). Nothing is downloaded or installed here.
 
-use std::cmp::Ordering;
 use std::time::Duration;
 
+pub use hermes_proto::updates::Version;
 use serde::Deserialize;
 
 /// Where releases are published.
@@ -129,72 +129,6 @@ struct Release {
     published_at: Option<String>,
 }
 
-/// `major.minor.patch` and an optional pre-release part (`1.0.0-alpha.6`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Version {
-    pub numbers: [u64; 3],
-    pub pre: Option<String>,
-}
-
-impl Version {
-    pub fn parse(text: &str) -> Option<Version> {
-        let text = text.trim().trim_start_matches('v');
-        // Build metadata (`+…`) plays no part in the order.
-        let text = text.split_once('+').map_or(text, |(version, _)| version);
-        let (core, pre) = match text.split_once('-') {
-            Some((core, pre)) => (core, Some(pre.to_owned())),
-            None => (text, None),
-        };
-        let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
-        let numbers = [parts.next()??, parts.next()??, parts.next()??];
-        if parts.next().is_some() {
-            return None;
-        }
-        Some(Version { numbers, pre })
-    }
-}
-
-impl PartialOrd for Version {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Version {
-    /// Semver order: numbers first; a pre-release is older than its release; pre-release parts
-    /// compare numerically when both are numbers, and a number comes before a word.
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.numbers
-            .cmp(&other.numbers)
-            .then_with(|| match (&self.pre, &other.pre) {
-                (None, None) => Ordering::Equal,
-                (None, Some(_)) => Ordering::Greater,
-                (Some(_), None) => Ordering::Less,
-                (Some(a), Some(b)) => {
-                    let (mut a, mut b) = (a.split('.'), b.split('.'));
-                    loop {
-                        match (a.next(), b.next()) {
-                            (None, None) => return Ordering::Equal,
-                            (None, Some(_)) => return Ordering::Less,
-                            (Some(_), None) => return Ordering::Greater,
-                            (Some(x), Some(y)) => {
-                                let o = match (x.parse::<u64>(), y.parse::<u64>()) {
-                                    (Ok(x), Ok(y)) => x.cmp(&y),
-                                    (Ok(_), Err(_)) => Ordering::Less,
-                                    (Err(_), Ok(_)) => Ordering::Greater,
-                                    (Err(_), Err(_)) => x.cmp(y),
-                                };
-                                if o != Ordering::Equal {
-                                    return o;
-                                }
-                            }
-                        }
-                    }
-                }
-            })
-    }
-}
-
 /// The newest release newer than `current`, from a releases API answer, with the notes of every
 /// release on the way to it. Pre-releases count only when `current` is one itself.
 fn newest(current: &str, releases: Vec<Release>) -> Option<Update> {
@@ -226,12 +160,26 @@ fn newest(current: &str, releases: Vec<Release>) -> Option<Update> {
     })
 }
 
-/// Asks GitHub (or the update test server, see `updater::TESTING`); `Ok(None)` when this is the
-/// newest version.
+/// Asks the update stores and GitHub (or the update test server, see `updater::TESTING`), and
+/// takes the newest answer, the stores' if they are as new. `Ok(None)` when this is the newest
+/// version.
 pub async fn check(current: &str) -> Result<Option<Update>, String> {
     if let Some(result) = crate::updater::test_check(current).await {
         return result;
     }
+    let (stores, github) = tokio::join!(crate::updater::check_stores(current), ask_github(current));
+    let Some(ours) = stores else {
+        return github;
+    };
+    Ok(Some(match github {
+        Ok(Some(theirs)) if Version::parse(&theirs.version) > Version::parse(&ours.version) => {
+            theirs
+        }
+        _ => ours,
+    }))
+}
+
+async fn ask_github(current: &str) -> Result<Option<Update>, String> {
     let config =
         crate::tls::client_config(crate::tls::Trust::Ca, true).map_err(|e| e.to_string())?;
     let http = reqwest::Client::builder()

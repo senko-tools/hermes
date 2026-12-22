@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
-use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
-use serde::{Deserialize, Serialize};
+use ed25519_dalek::{Signature, VerifyingKey};
+use hermes_proto::updates::{Envelope, LATEST, Latest, OBJECTS, Version};
+pub use hermes_proto::updates::{FileEntry, Manifest, PatchEntry};
 use sha2::{Digest as _, Sha256};
 
 /// The manifest's name in a release, and its signature's: Windows'.
@@ -40,58 +41,41 @@ fn manifest_names() -> (&'static str, &'static str) {
 /// Where a release's files are downloaded from: `{base}/v{version}/{asset}`.
 pub const DOWNLOADS: &str = "https://github.com/senko-tools/hermes/releases/download";
 
-/// The key releases are signed with (base64), built in by the release workflow. Without it the
-/// app cannot update itself and only says that a new version exists.
-pub fn public_key() -> Option<VerifyingKey> {
-    let key = option_env!("HERMES_UPDATE_PUBLIC_KEY")?;
-    let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(key.trim())
-        .ok()?
-        .try_into()
-        .ok()?;
-    VerifyingKey::from_bytes(&bytes).ok()
+/// The keys releases may be signed with (base64, with commas between them), built in by the
+/// release workflow. Without one the app cannot update itself and only says that a new version
+/// exists. A second one, kept offline, is for the day the first has to be replaced.
+fn public_keys(text: &str) -> Vec<VerifyingKey> {
+    text.split(',')
+        .filter_map(|key| {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(key.trim())
+                .ok()?;
+            VerifyingKey::from_bytes(&bytes.try_into().ok()?).ok()
+        })
+        .collect()
 }
 
-/// One file of the app.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileEntry {
-    /// Relative to the app's folder, with `/`.
-    pub path: String,
-    pub size: u64,
-    /// SHA-256, lower-case hex.
-    pub sha256: String,
-    /// The release asset holding the whole file, zstd-compressed, and its size.
-    pub full: String,
-    pub full_size: u64,
+/// Whether one of `keys` made `signature` (base64) for `bytes`.
+fn signed(bytes: &[u8], signature: &str, keys: &[VerifyingKey]) -> bool {
+    base64::engine::general_purpose::STANDARD
+        .decode(signature.trim())
+        .ok()
+        .and_then(|bytes| Signature::from_slice(&bytes).ok())
+        .is_some_and(|signature| {
+            (keys.iter()).any(|key| key.verify_strict(bytes, &signature).is_ok())
+        })
 }
 
-/// A patch that makes `path` from the file whose SHA-256 is `from`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PatchEntry {
-    pub path: String,
-    pub from: String,
-    pub asset: String,
-    pub size: u64,
+/// Reads a manifest after checking its signature against `keys`.
+pub fn verify(json: &[u8], signature: &[u8], keys: &[VerifyingKey]) -> Result<Manifest, String> {
+    if !signed(json, &String::from_utf8_lossy(signature), keys) {
+        return Err("the update is not signed by Hermes' release key".to_owned());
+    }
+    read_manifest(json)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Manifest {
-    /// Without the `v`.
-    pub version: String,
-    pub files: Vec<FileEntry>,
-    #[serde(default)]
-    pub patches: Vec<PatchEntry>,
-}
-
-/// Reads a manifest after checking its signature against `key`.
-pub fn verify(json: &[u8], signature: &[u8], key: &VerifyingKey) -> Result<Manifest, String> {
-    let signature = base64::engine::general_purpose::STANDARD
-        .decode(String::from_utf8_lossy(signature).trim())
-        .map_err(|_| "the update's signature is not readable".to_owned())?;
-    let signature = Signature::from_slice(&signature)
-        .map_err(|_| "the update's signature is not readable".to_owned())?;
-    key.verify(json, &signature)
-        .map_err(|_| "the update is not signed by Hermes' release key".to_owned())?;
+/// Reads a manifest that is known to be signed.
+fn read_manifest(json: &[u8]) -> Result<Manifest, String> {
     let manifest: Manifest =
         serde_json::from_slice(json).map_err(|e| format!("the update list is broken: {e}"))?;
     for f in &manifest.files {
@@ -160,6 +144,8 @@ impl How {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub version: String,
+    /// Where the downloads are; all of these have the same.
+    pub sources: Vec<String>,
     pub steps: Vec<(FileEntry, How)>,
 }
 
@@ -208,6 +194,7 @@ pub fn plan(manifest: &Manifest, have: impl Fn(&str) -> Option<String>) -> Plan 
         .collect();
     Plan {
         version: manifest.version.clone(),
+        sources: Vec::new(),
         steps,
     }
 }
@@ -295,7 +282,8 @@ pub fn install_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn http() -> Result<reqwest::Client, String> {
+/// For downloads, and for `make-update` to publish with.
+pub fn http() -> Result<reqwest::Client, String> {
     let config =
         crate::tls::client_config(crate::tls::Trust::Ca, true).map_err(|e| e.to_string())?;
     reqwest::Client::builder()
@@ -336,12 +324,12 @@ pub async fn test_check(current: &str) -> Option<Result<Option<crate::update::Up
     let base = test_url()?;
     Some(
         async {
-            let key = key().ok_or("HERMES_UPDATE_KEY is not a base64 public key")?;
+            let keys = keys();
             let http = http()?;
             let (manifest_name, signature_name) = manifest_names();
             let json = get_all(&http, &format!("{base}/{manifest_name}")).await?;
             let signature = get_all(&http, &format!("{base}/{signature_name}")).await?;
-            let manifest = verify(&json, &signature, &key)?;
+            let manifest = verify(&json, &signature, &keys)?;
             let newer = match (
                 crate::update::Version::parse(&manifest.version),
                 crate::update::Version::parse(current),
@@ -364,17 +352,132 @@ pub async fn test_check(current: &str) -> Option<Result<Option<crate::update::Up
     )
 }
 
-/// The key to check with: `HERMES_UPDATE_KEY` (base64) when [`TESTING`], else the built-in one.
-fn key() -> Option<VerifyingKey> {
+/// The keys to check with: `HERMES_UPDATE_KEY` when [`TESTING`], else the built-in ones.
+fn keys() -> Vec<VerifyingKey> {
     if TESTING && let Ok(text) = std::env::var("HERMES_UPDATE_KEY") {
-        let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-            .decode(text.trim())
-            .ok()?
-            .try_into()
-            .ok()?;
-        return VerifyingKey::from_bytes(&bytes).ok();
+        return public_keys(&text);
     }
-    public_key()
+    public_keys(option_env!("HERMES_UPDATE_PUBLIC_KEY").unwrap_or_default())
+}
+
+/// The update stores to ask (`https://chat.example.org/updates`, with commas between them),
+/// built in like the keys; `HERMES_UPDATE_SOURCES` when [`TESTING`]. They need not be trusted:
+/// what they give is checked against the keys.
+fn sources() -> Vec<String> {
+    let list = (TESTING.then(|| std::env::var("HERMES_UPDATE_SOURCES").ok()))
+        .flatten()
+        .unwrap_or_else(|| {
+            let built_in = option_env!("HERMES_UPDATE_SOURCES");
+            built_in.unwrap_or_default().to_owned()
+        });
+    list.split(',')
+        .map(|s| s.trim().trim_end_matches('/').to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// This system's name in [`Latest::manifests`].
+const SYSTEM: &str = if cfg!(target_os = "linux") {
+    "linux"
+} else {
+    "windows"
+};
+
+/// What each store has, of those that answer with something signed.
+async fn ask_stores(
+    http: &reqwest::Client,
+    sources: Vec<String>,
+    keys: &[VerifyingKey],
+) -> Vec<(String, Latest)> {
+    let asked = sources.into_iter().map(async |source| {
+        let url = format!("{source}/{LATEST}");
+        let latest = async {
+            let ask = tokio::time::timeout(STORE_PATIENCE, get_all(http, &url));
+            let bytes = ask.await.map_err(|_| "no answer".to_owned())??;
+            let envelope: Envelope = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            envelope.open(|text, signature| signed(text, signature, keys))
+        };
+        match latest.await {
+            Ok(latest) => Some((source, latest)),
+            Err(why) => {
+                tracing::info!("update store {source}: {why}");
+                None
+            }
+        }
+    });
+    let answers = futures_util::future::join_all(asked).await;
+    answers.into_iter().flatten().collect()
+}
+
+/// How long a store may take to say what it has.
+const STORE_PATIENCE: Duration = Duration::from_secs(15);
+
+/// The newest release for this system the update stores have, if it is newer than `current`. A
+/// store that is behind, or holds releases back, does not matter while another one is not.
+pub async fn check_stores(current: &str) -> Option<crate::update::Update> {
+    let (sources, keys) = (sources(), keys());
+    if sources.is_empty() || keys.is_empty() {
+        return None;
+    }
+    let answers = ask_stores(&http().ok()?, sources, &keys).await;
+    newest(answers, current)
+}
+
+fn newest(answers: Vec<(String, Latest)>, current: &str) -> Option<crate::update::Update> {
+    let current = Version::parse(current)?;
+    let (version, latest) = answers
+        .into_iter()
+        .filter(|(_, latest)| latest.manifests.contains_key(SYSTEM))
+        .filter_map(|(_, latest)| Some((Version::parse(&latest.version)?, latest)))
+        .filter(|(version, _)| {
+            *version > current && (version.pre.is_none() || current.pre.is_some())
+        })
+        .max_by(|(a, _), (b, _)| a.cmp(b))?;
+    let notes = latest
+        .notes
+        .iter()
+        .filter(|n| Version::parse(&n.version).is_some_and(|v| v > current && v <= version))
+        .map(|n| crate::update::ReleaseNotes {
+            version: n.version.clone(),
+            date: None,
+            lines: crate::update::parse_notes(&n.text),
+        })
+        .collect();
+    Some(crate::update::Update {
+        version: latest.version,
+        url: latest.url,
+        notes,
+    })
+}
+
+/// `version`'s manifest from the stores that have it, and those stores.
+async fn from_stores(
+    http: &reqwest::Client,
+    sources: Vec<String>,
+    version: &str,
+    keys: &[VerifyingKey],
+) -> Option<(Manifest, Vec<String>)> {
+    let mut answers = ask_stores(http, sources, keys).await;
+    answers.retain(|(_, latest)| latest.version == version);
+    let named = answers.first()?.1.manifests.get(SYSTEM)?.clone();
+    answers.retain(|(_, latest)| latest.manifests.get(SYSTEM) == Some(&named));
+    let sources: Vec<String> = answers.into_iter().map(|(source, _)| source).collect();
+    for source in &sources {
+        let Ok(json) = get_all(http, &format!("{source}/{OBJECTS}{}", named.hash)).await else {
+            continue;
+        };
+        if sha256_hex(&json) != named.hash {
+            tracing::warn!("update store {source}: the manifest is not the one signed");
+            continue;
+        }
+        match read_manifest(&json) {
+            Ok(manifest) if manifest.version == version && manifest.objects().is_some() => {
+                return Some((manifest, sources));
+            }
+            _ => tracing::warn!("update {version}: its manifest does not fit"),
+        }
+    }
+    None
 }
 
 /// Whether this build can update itself: it has a release key and knows its folder, on Windows,
@@ -397,7 +500,7 @@ fn check_available() -> bool {
     } else {
         false
     };
-    platform && key().is_some()
+    platform && !keys().is_empty()
 }
 
 /// Linux: the app's folder is its own to change. Not under the system's folders, not in a
@@ -432,17 +535,98 @@ pub async fn prepare(version: &str) -> Result<Plan, String> {
     if !available() {
         return Err("this copy of Hermes cannot update itself".into());
     }
-    let key = key().ok_or("this build has no release key")?;
+    let keys = keys();
     let dir = install_dir().ok_or("the app's folder is unknown")?;
     let http = http()?;
-    let base = base_url(version);
-    let (manifest_name, signature_name) = manifest_names();
-    let json = get_all(&http, &format!("{base}/{manifest_name}")).await?;
-    let signature = get_all(&http, &format!("{base}/{signature_name}")).await?;
-    let manifest = verify(&json, &signature, &key)?;
-    tokio::task::spawn_blocking(move || plan(&manifest, |path| file_sha256(&dir.join(path))))
+    let (manifest, sources) = match from_stores(&http, sources(), version, &keys).await {
+        Some(found) => found,
+        None => {
+            let base = base_url(version);
+            let (manifest_name, signature_name) = manifest_names();
+            let json = get_all(&http, &format!("{base}/{manifest_name}")).await?;
+            let signature = get_all(&http, &format!("{base}/{signature_name}")).await?;
+            (verify(&json, &signature, &keys)?, vec![base])
+        }
+    };
+    let have = move |path: &str| file_sha256(&dir.join(path));
+    let mut plan = tokio::task::spawn_blocking(move || plan(&manifest, have))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    plan.sources = sources;
+    Ok(plan)
+}
+
+/// Fetches `asset` into `part`, from where an earlier try stopped, from the first of the
+/// sources that gives all of it. `got` hears how much of it is there.
+async fn fetch(
+    http: &reqwest::Client,
+    sources: &[String],
+    asset: &str,
+    size: u64,
+    part: &Path,
+    got: impl Fn(u64),
+) -> Result<(), String> {
+    let mut why = "there is nowhere to download it from".to_owned();
+    for source in sources {
+        match fetch_from(http, source, asset, size, part, &got).await {
+            Ok(()) if is_the_object(asset, part) => return Ok(()),
+            Ok(()) => {
+                // Not to be gone on with from the next source.
+                let _ = std::fs::remove_file(part);
+                why = format!("{asset} is not the file the release has");
+            }
+            Err(err) => why = err,
+        }
+        tracing::warn!("update: {source}: {why}");
+    }
+    Err(why)
+}
+
+/// A store's file is named by its hash; one of a GitHub release is checked once unpacked.
+fn is_the_object(asset: &str, part: &Path) -> bool {
+    asset
+        .strip_prefix(OBJECTS)
+        .is_none_or(|hash| file_sha256(part).as_deref() == Some(hash))
+}
+
+async fn fetch_from(
+    http: &reqwest::Client,
+    source: &str,
+    asset: &str,
+    size: u64,
+    part: &Path,
+    report: &impl Fn(u64),
+) -> Result<(), String> {
+    let mut got = std::fs::metadata(part).map_or(0, |m| m.len()).min(size);
+    report(got);
+    if got == size {
+        return Ok(());
+    }
+    let mut req = http.get(format!("{source}/{asset}"));
+    if got > 0 {
+        req = req.header("Range", format!("bytes={got}-"));
+    }
+    let mut res = req.send().await.map_err(|e| e.to_string())?;
+    let resumed = res.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    if !res.status().is_success() {
+        return Err(format!("{asset}: the server answered {}", res.status()));
+    }
+    let mut out = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(part)
+        .map_err(|e| e.to_string())?;
+    if !resumed {
+        got = 0;
+    }
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        out.write_all(&chunk).map_err(|e| e.to_string())?;
+        got += chunk.len() as u64;
+        report(got.min(size));
+    }
+    Ok(())
 }
 
 /// Downloads what `plan` needs into its staging folder and rebuilds every changed file there,
@@ -454,9 +638,19 @@ pub async fn download(
 ) -> Result<PathBuf, String> {
     let staging = staging_dir(&plan.version).ok_or("no place to keep the download")?;
     let install = install_dir().ok_or("the app's folder is unknown")?;
-    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
-    let http = http()?;
-    let base = base_url(&plan.version);
+    download_into(&http()?, plan, &install, &staging, progress).await?;
+    Ok(staging)
+}
+
+/// [`download`] for the app in `install`, with the new files going to `staging`.
+async fn download_into(
+    http: &reqwest::Client,
+    plan: &Plan,
+    install: &Path,
+    staging: &Path,
+    progress: impl Fn(Stage) + Send + Sync,
+) -> Result<(), String> {
+    std::fs::create_dir_all(staging).map_err(|e| e.to_string())?;
     let total = plan.total();
     let mut done = 0u64;
     let report = |done: u64| {
@@ -471,37 +665,10 @@ pub async fn download(
         let asset = match how {
             How::Patch { asset, .. } | How::Full { asset, .. } => asset,
         };
-        let part = staging.join(format!("{asset}.part"));
-        let have = std::fs::metadata(&part).map_or(0, |m| m.len());
+        let part = staging.join(format!("{}.part", asset.replace('/', "-")));
         let start = done;
-        let mut got = have.min(how.size());
-        report(start + got);
-        if got < how.size() {
-            let mut req = http.get(format!("{base}/{asset}"));
-            if got > 0 {
-                req = req.header("Range", format!("bytes={got}-"));
-            }
-            let mut res = req.send().await.map_err(|e| e.to_string())?;
-            let resumed = res.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-            if !res.status().is_success() {
-                return Err(format!("{asset}: the server answered {}", res.status()));
-            }
-            let mut out = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .append(resumed)
-                .truncate(!resumed)
-                .open(&part)
-                .map_err(|e| e.to_string())?;
-            if !resumed {
-                got = 0;
-            }
-            while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
-                out.write_all(&chunk).map_err(|e| e.to_string())?;
-                got += chunk.len() as u64;
-                report(start + got.min(how.size()));
-            }
-        }
+        let got = |got| report(start + got);
+        fetch(http, &plan.sources, asset, how.size(), &part, got).await?;
         done = start + how.size();
         progress(Stage::Patching {
             file: file.path.clone(),
@@ -534,7 +701,7 @@ pub async fn download(
             return Err(format!("{} changed after it was downloaded", file.path));
         }
     }
-    Ok(staging)
+    Ok(())
 }
 
 /// Unix: the new file gets the old one's permissions (above all, a program stays runnable); a
@@ -839,12 +1006,12 @@ mod tests {
         };
         let json = serde_json::to_vec(&manifest).unwrap();
         let sig = base64::engine::general_purpose::STANDARD.encode(signing.sign(&json).to_bytes());
-        let key = signing.verifying_key();
+        let key = [signing.verifying_key()];
         assert_eq!(verify(&json, sig.as_bytes(), &key).unwrap(), manifest);
         let mut tampered = json.clone();
         tampered[5] ^= 1;
         assert!(verify(&tampered, sig.as_bytes(), &key).is_err());
-        let other = SigningKey::from_bytes(&[8; 32]).verifying_key();
+        let other = [SigningKey::from_bytes(&[8; 32]).verifying_key()];
         assert!(verify(&json, sig.as_bytes(), &other).is_err());
 
         let evil = Manifest {
@@ -870,5 +1037,152 @@ mod tests {
         );
         assert_eq!(human_progress(5 << 20, 45 << 20), "5.0 / 45.0 MB");
         assert_eq!(human_progress(9, 5), "5 / 5 B", "never past the total");
+    }
+
+    fn latest(version: &str, notes: &[&str]) -> Latest {
+        let manifest = hermes_proto::updates::Object {
+            hash: "00".repeat(32),
+            size: 1,
+        };
+        Latest {
+            version: version.into(),
+            url: format!("https://example.org/{version}"),
+            manifests: [(SYSTEM.to_owned(), manifest)].into(),
+            notes: (notes.iter())
+                .map(|v| hermes_proto::updates::Notes {
+                    version: (*v).into(),
+                    text: "- a".into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_store_that_is_behind_holds_nobody_back() {
+        let answers = || {
+            vec![
+                ("old".to_owned(), latest("1.1.0", &["1.1.0", "1.0.0"])),
+                (
+                    "new".to_owned(),
+                    latest("1.2.0", &["1.2.0", "1.1.0", "1.0.0"]),
+                ),
+                ("beta".to_owned(), latest("1.3.0-beta.1", &[])),
+            ]
+        };
+        let update = newest(answers(), "1.0.0").unwrap();
+        assert_eq!(update.version, "1.2.0");
+        let notes: Vec<_> = update.notes.iter().map(|n| n.version.as_str()).collect();
+        assert_eq!(notes, ["1.2.0", "1.1.0"]);
+        // Never back, and test versions only for those who have one.
+        assert_eq!(newest(answers(), "1.2.0"), None);
+        assert_eq!(
+            newest(answers(), "1.3.0-a").unwrap().version,
+            "1.3.0-beta.1"
+        );
+    }
+
+    /// Two servers host a release, the second copied from the first; the app is updated from
+    /// them, also when one of them has a file that is not the right one.
+    #[tokio::test]
+    async fn updates_come_from_stores_on_servers() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let keys = [key.verifying_key()];
+        let public = base64::engine::general_purpose::STANDARD.encode(keys[0].to_bytes());
+        let store = async |name: &str| {
+            let public = public.clone();
+            hermes_server::testing::spawn(name, false, |config| {
+                config.updates.enabled = true;
+                config.updates.accept_uploads = true;
+                config.updates.public_keys = vec![public];
+            })
+            .await
+        };
+        let (one, two) = (store("updates-one").await, store("updates-two").await);
+        let address = |server: &hermes_server::testing::TestServer| {
+            format!("https://{}/updates", server.host())
+        };
+        let http = reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .build()
+            .unwrap();
+
+        let (built, install) = (one.dir.join("built"), one.dir.join("app"));
+        let staging = one.dir.join("staging");
+        std::fs::create_dir_all(&built).unwrap();
+        std::fs::create_dir_all(&install).unwrap();
+        let old: Vec<u8> = (0..200_000u32)
+            .flat_map(|n| (n / 7).to_le_bytes())
+            .collect();
+        let mut new = old.clone();
+        new[1000] ^= 1;
+        let full = compress_full(&new, 3).unwrap();
+        let patch = make_patch(&old, &new, 3).unwrap();
+        let extra = compress_full(b"new in this version", 3).unwrap();
+        for (name, bytes) in [("a.zst", &full), ("a.patch", &patch), ("b.zst", &extra)] {
+            std::fs::write(built.join(name), bytes).unwrap();
+        }
+        let file = |path: &str, bytes: &[u8], full: &str, packed: &[u8]| FileEntry {
+            path: path.into(),
+            size: bytes.len() as u64,
+            sha256: sha256_hex(bytes),
+            full: full.into(),
+            full_size: packed.len() as u64,
+        };
+        let manifest = Manifest {
+            version: "2.0.0".into(),
+            files: vec![
+                file("hermes.exe", &new, "a.zst", &full),
+                file("extra.dll", b"new in this version", "b.zst", &extra),
+            ],
+            patches: vec![PatchEntry {
+                path: "hermes.exe".into(),
+                from: sha256_hex(&old),
+                asset: "a.patch".into(),
+                size: patch.len() as u64,
+            }],
+        };
+        let json = serde_json::to_vec(&manifest).unwrap();
+        std::fs::write(built.join(manifest_names().0), json).unwrap();
+        std::fs::write(install.join("hermes.exe"), &old).unwrap();
+
+        let release = |key: &SigningKey| {
+            crate::update_store::release(&built, "2.0.0", "", "## 2.0.0\n- better soup\n", key)
+                .unwrap()
+        };
+        let wrong = release(&SigningKey::from_bytes(&[8; 32]));
+        let refused = crate::update_store::publish(&http, &wrong, &address(&one)).await;
+        assert!(refused.unwrap_err().contains("403"));
+        crate::update_store::publish(&http, &release(&key), &address(&one))
+            .await
+            .unwrap();
+        crate::update_store::copy(&http, &address(&one), &address(&two))
+            .await
+            .unwrap();
+
+        // A server that is not there and one with a spoiled file do not matter.
+        let packed = object_file(&one, &extra);
+        std::fs::write(packed, vec![0; extra.len()]).unwrap();
+        let sources = vec![
+            "https://127.0.0.1:1/updates".into(),
+            address(&one),
+            address(&two),
+        ];
+        let answers = ask_stores(&http, sources.clone(), &keys).await;
+        assert_eq!(newest(answers, "1.0.0").unwrap().version, "2.0.0");
+        let (manifest, sources) = from_stores(&http, sources, "2.0.0", &keys).await.unwrap();
+        let mut plan = plan(&manifest, |path| file_sha256(&install.join(path)));
+        plan.sources = sources;
+        assert!(matches!(plan.steps[0].1, How::Patch { .. }));
+        download_into(&http, &plan, &install, &staging, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(staging.join("hermes.exe")).unwrap(), new);
+        let extra = std::fs::read(staging.join("extra.dll")).unwrap();
+        assert_eq!(extra, b"new in this version");
+    }
+
+    fn object_file(server: &hermes_server::testing::TestServer, bytes: &[u8]) -> PathBuf {
+        let store = server.state.config().storage.data_dir.join("updates");
+        store.join("objects").join(sha256_hex(bytes))
     }
 }
