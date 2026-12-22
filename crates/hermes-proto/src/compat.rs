@@ -55,6 +55,9 @@ pub mod features {
     /// Messages can be polls (`SendMessageRequest::poll`).
     pub const POLLS: &str = "polls";
 
+    /// Threads (`POST /channels/{id}/messages/{mid}/thread`).
+    pub const THREADS: &str = "threads";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
@@ -68,6 +71,7 @@ pub mod features {
         EASY_SIGN_IN,
         CUSTOM_EMOJI,
         POLLS,
+        THREADS,
     ];
 }
 

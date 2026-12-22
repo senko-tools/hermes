@@ -143,6 +143,9 @@ pub enum ChannelKind {
     Category,
     Dm,
     GroupDm,
+    /// The replies to one message of the text channel `parent_id`, whose ID it has. Never among
+    /// a server's channels: threads come as [`Thread`].
+    Thread,
     /// A kind from a newer server. Clients show it as a channel they can't open; servers never
     /// make one and refuse it in requests.
     #[serde(other)]
@@ -204,6 +207,27 @@ pub struct Channel {
     /// accepts it too). Absent (`false`) everywhere else.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub request: bool,
+}
+
+/// A thread. Its permissions, slow mode and keys are those of the channel it is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Thread {
+    pub channel: Channel,
+    pub messages: u32,
+}
+
+/// What a message says of the thread that starts from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadSummary {
+    pub messages: u32,
+    pub last_message_id: Option<Id>,
+}
+
+/// One of `GET /channels/{id}/threads`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadListing {
+    pub thread: Thread,
+    pub root: Message,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -335,6 +359,9 @@ pub struct Message {
     /// What can be voted on: `content` is the question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
+    /// The replies in its thread, once there are any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadSummary>,
     /// Only echoed to the author's sessions; omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
@@ -758,6 +785,7 @@ pub(crate) mod tests {
             reactions: vec![],
             mentions: Mentions::default(),
             poll: None,
+            thread: None,
             nonce: None,
             e2ee: None,
             lock: Default::default(),

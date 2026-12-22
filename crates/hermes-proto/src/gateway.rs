@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::id::Id;
 use crate::models::{
     Channel, CurrentUser, CustomEmoji, Member, Message, NotificationSetting, Presence,
-    PresenceStatus, PrivacySettings, ReadState, Relationship, Role, Space, User, VoiceState,
+    PresenceStatus, PrivacySettings, ReadState, Relationship, Role, Space, Thread, User,
+    VoiceState,
 };
 
 pub use crate::PROTOCOL_VERSION;
@@ -128,6 +129,10 @@ pub struct SpaceSnapshot {
     /// The server's own emoji, by name. Older servers send none.
     #[serde(default, deserialize_with = "crate::compat::lenient_vec")]
     pub emojis: Vec<CustomEmoji>,
+    /// Threads written in lately. Others come with [`ServerEvent::ThreadUpdate`] when someone
+    /// writes in them, or when they are opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<Thread>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,6 +346,8 @@ pub enum ServerEvent {
     },
     /// Own sessions only.
     ReadStateUpdate(ReadState),
+    /// A thread was started, or its messages changed. Comes before the message itself.
+    ThreadUpdate(Thread),
     ChannelCreate(Channel),
     ChannelUpdate(Channel),
     ChannelDelete {
@@ -755,6 +762,7 @@ mod tests {
                 members: vec![],
                 voice_states: vec![],
                 emojis: vec![],
+                threads: vec![],
             }],
             dms: vec![],
             read_states: vec![],

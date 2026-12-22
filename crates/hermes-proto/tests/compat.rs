@@ -69,7 +69,7 @@ fn newer_server_fields_and_values_are_read_around() {
     let space = &mut d["spaces"][0];
     space["space"]["banner_color"] = json!("#ff0000");
     let mut thread = space["channels"][0].clone();
-    thread["kind"] = json!("thread");
+    thread["kind"] = json!("stage");
     thread["id"] = json!("12");
     space["channels"].as_array_mut().unwrap().push(thread);
     // An item nothing can read: dropped, the rest kept.
