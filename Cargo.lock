@@ -4435,6 +4435,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hermes-bot"
+version = "1.5.1"
+dependencies = [
+ "clap",
+ "hermes-client-core",
+ "hermes-plugins",
+ "hermes-proto",
+ "hermes-server",
+ "rand 0.10.4",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "hermes-client-core"
 version = "1.5.1"
 dependencies = [
