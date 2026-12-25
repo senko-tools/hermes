@@ -43,6 +43,8 @@ struct State {
 }
 
 struct Shared {
+    /// Whether it has to answer in time.
+    watched: bool,
     state: Mutex<State>,
     changed: Condvar,
     child: Child,
@@ -102,12 +104,12 @@ impl Drop for Running {
 
 type Pipes = (Child, Box<dyn Write + Send>, Box<dyn Read + Send>);
 
-fn plain(mut command: std::process::Command) -> io::Result<Pipes> {
+fn plain(mut command: std::process::Command, errors: std::process::Stdio) -> io::Result<Pipes> {
     use std::process::Stdio;
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(errors);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -139,7 +141,7 @@ fn locked(exe: &Path, flags: &[&str]) -> io::Result<Pipes> {
     {
         let mut command = std::process::Command::new(exe);
         command.args(flags).env_clear().current_dir("/");
-        plain(command)
+        plain(command, std::process::Stdio::null())
     }
 }
 
@@ -155,7 +157,7 @@ pub fn start(
         Some(program) => {
             let mut command = std::process::Command::new(plugin.dir.join(program));
             command.current_dir(&plugin.dir);
-            plain(command)?
+            plain(command, std::process::Stdio::null())?
         }
         None => locked(hermes, &[crate::HOST_FLAG])?,
     };
@@ -172,30 +174,39 @@ pub fn start(
         storage: grants.storage(&plugin.manifest.id),
         bot: false,
     };
-    run(pipes, first)
+    run(pipes, first, true)
 }
 
 /// Starts the script of a bot in a locked process of `exe`, or `program`, which speaks the same
-/// messages and has every right of whoever runs it. `first` is a [`ToPlugin::Start`].
+/// messages and has every right of whoever runs it; that one may take as long as it wants. `first` is a [`ToPlugin::Start`].
 pub fn start_bot(
     exe: &Path,
     program: Option<std::process::Command>,
     first: ToPlugin,
 ) -> io::Result<(Running, mpsc::Receiver<Event>)> {
     let pipes = match program {
-        Some(program) => plain(program)?,
+        // Whoever wrote it reads what it complains about where they started it.
+        Some(program) => {
+            return run(
+                plain(program, std::process::Stdio::inherit())?,
+                first,
+                false,
+            );
+        }
         None => locked(exe, &[crate::HOST_FLAG])?,
     };
-    run(pipes, first)
+    run(pipes, first, true)
 }
 
 fn run(
     (child, mut input, output): Pipes,
     first: ToPlugin,
+    watched: bool,
 ) -> io::Result<(Running, mpsc::Receiver<Event>)> {
     let shared = Arc::new(Shared {
+        watched,
         state: Mutex::new(State {
-            expected: Some(Instant::now() + READY),
+            expected: watched.then(|| Instant::now() + READY),
             ..State::default()
         }),
         changed: Condvar::new(),
@@ -339,7 +350,7 @@ impl Caller {
                     data,
                     ms,
                 });
-                if state.expected.is_none() {
+                if self.shared.watched && state.expected.is_none() {
                     state.expected = Some(Instant::now() + ANSWERS);
                     let _ = self.lines.send(ToPlugin::Ping);
                 }

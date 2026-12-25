@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use hermes_bot::link::{Link, Writing};
 use hermes_bot::{folder, folder::Folder, run};
 
 /// Runs bots for Hermes. The guide is docs/bots.md.
@@ -21,6 +22,19 @@ enum Command {
     Run {
         #[arg(default_value = ".")]
         folder: PathBuf,
+        /// Runs this instead of the folder's Luau, like "python bot.py"; it is not locked in
+        #[arg(long)]
+        program: Option<String>,
+    },
+    /// Posts one message, encrypted: for scripts
+    Send {
+        /// "#general", "server/general" or the channel's ID
+        channel: String,
+        /// The message; "-" reads it from the input
+        text: String,
+        /// The bot's folder
+        #[arg(long, default_value = ".")]
+        bot: PathBuf,
     },
 }
 
@@ -38,7 +52,8 @@ fn main() -> ExitCode {
         .init();
     let result = match Args::parse().command {
         Command::New { folder } => new(&folder),
-        Command::Run { folder } => start(&folder),
+        Command::Run { folder, program } => start(&folder, program.as_deref()),
+        Command::Send { channel, text, bot } => send(&bot, &channel, text),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -76,12 +91,50 @@ fn new(dir: &std::path::Path) -> Result<(), String> {
 }
 
 #[tokio::main]
-async fn start(dir: &std::path::Path) -> Result<(), String> {
+async fn send(dir: &std::path::Path, channel: &str, mut text: String) -> Result<(), String> {
+    if text == "-" {
+        text = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+    }
+    let text = text.trim_end().to_owned();
+    if text.is_empty() {
+        return Err("there is nothing to send".into());
+    }
     let folder = Folder::read(dir)?;
-    folder.has_main()?;
+    let key = folder.key()?;
+    folder.make_data()?;
+    let link = Link::new(&key, folder.devices())?;
+    let place = link.channel(channel).await?;
+    let writing = Writing {
+        text,
+        ..Writing::default()
+    };
+    link.post(&place, writing).await.map(drop)
+}
+
+/// The words of a command line; "two words" in quotes go together.
+fn words(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, part) in line.split('"').enumerate() {
+        if i % 2 == 1 {
+            out.push(part.to_owned());
+        } else {
+            out.extend(part.split_whitespace().map(str::to_owned));
+        }
+    }
+    out
+}
+
+#[tokio::main]
+async fn start(dir: &std::path::Path, program: Option<&str>) -> Result<(), String> {
+    let program = match program.map(words) {
+        Some(program) if program.is_empty() => return Err("--program is empty".into()),
+        program => program.unwrap_or_default(),
+    };
+    let folder = Folder::read(dir)?;
     let key = folder.key()?;
     let options = run::Options {
         exe: std::env::current_exe().map_err(|e| e.to_string())?,
+        program,
     };
     tokio::select! {
         result = run::run(folder, key, options) => result,

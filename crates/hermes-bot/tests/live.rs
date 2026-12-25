@@ -11,6 +11,7 @@ use hermes_bot::folder::{self, Folder};
 use hermes_bot::run;
 use hermes_client_core::bot_key::BotKey;
 use hermes_client_core::bots::{self, AsideState};
+use hermes_client_core::proto::bots::{Control, Hears};
 use hermes_client_core::proto::id::Id;
 
 use hermes_client_core::proto::permissions::Permissions;
@@ -73,6 +74,7 @@ struct Kitchen {
 fn options() -> run::Options {
     run::Options {
         exe: env!("CARGO_BIN_EXE_hermes-bot").into(),
+        program: Vec::new(),
     }
 }
 
@@ -92,7 +94,7 @@ async fn kitchen_with(name: &str, script: &str) -> Kitchen {
     let (made, line) = alice.create_bot(&a, "abacus").await.unwrap();
     let bot = made.user.id;
     alice
-        .put_space_bot(&a, space, bot, Permissions::SEND_MESSAGES)
+        .put_space_bot(&a, space, bot, Permissions::SEND_MESSAGES, Hears::default())
         .await
         .unwrap();
     let dir = server.dir.join("bot");
@@ -120,6 +122,23 @@ impl Kitchen {
         tokio::spawn(run::run(folder, key, options()))
     }
 
+    /// The newest message of the bot that says `part`, and what is under it.
+    fn under(&self, core: &Core, inst: &str, part: &str) -> (Id, Vec<Control>) {
+        let store = core.store();
+        let window = store.instance(inst).unwrap().window(self.channel).unwrap();
+        let found = (window.messages.iter().rev())
+            .find(|m| m.author.id == self.bot && m.content.contains(part));
+        found.map(|m| (m.id, m.controls.clone())).unwrap()
+    }
+
+    async fn allow(&self, permissions: Permissions, joins: bool, moderation: bool) {
+        let hears = Hears { joins, moderation };
+        self.alice
+            .put_space_bot(&self.a, self.space, self.bot, permissions, hears)
+            .await
+            .unwrap();
+    }
+
     async fn known(&self, core: &Core, inst: &str) {
         eventually(core, "the bot's commands", |s| {
             s.instance(inst)
@@ -134,7 +153,7 @@ impl Kitchen {
             let s = store.instance(inst).unwrap();
             let (name, rest) = typed[1..].split_once(' ').unwrap_or((&typed[1..], ""));
             let (bot, command) = bots::find_command(s, channel, name)?.ok_or("no such command")?;
-            let options = bots::parse_options(command, rest)?;
+            let options = bots::options_for(s, channel, command, rest)?;
             (bot.user.id, command.name.clone(), options)
         };
         core.use_command(inst, channel, bot, &name, options, typed)
@@ -152,6 +171,15 @@ fn whispered<'a>(s: &'a Store, inst: &str, channel: Id) -> Vec<&'a str> {
             _ => None,
         })
         .collect()
+}
+
+/// Waits for a message that has `part` in it.
+async fn part_of(core: &Core, inst: &str, channel: Id, part: &str) {
+    eventually(core, part, |s| {
+        let window = s.instance(inst).and_then(|s| s.window(channel));
+        window.is_some_and(|w| w.messages.iter().any(|m| m.content.contains(part)))
+    })
+    .await;
 }
 
 async fn hears(core: &Core, inst: &str, channel: Id, part: &str) {
@@ -182,7 +210,7 @@ async fn a_bot_answers_in_an_encrypted_channel() {
             .unwrap()
             .asides
             .get(&k.channel)
-            .is_none_or(Vec::is_empty)
+            .is_none_or(|all| all.iter().all(|a| !a.shows()))
     })
     .await;
 
@@ -207,7 +235,7 @@ async fn a_bot_answers_in_an_encrypted_channel() {
 
     // A bot that may not write there answers whoever asked, and only them.
     k.alice
-        .put_space_bot(&k.a, k.space, k.bot, Permissions::empty())
+        .put_space_bot(&k.a, k.space, k.bot, Permissions::empty(), Hears::default())
         .await
         .unwrap();
     k.ask(&bob, &b, k.channel, "/add 40 2").await.unwrap();
@@ -255,11 +283,21 @@ async fn a_bot_reaches_only_what_its_folder_names() {
     for url in [format!("http://{other}/"), "file:///etc/passwd".into()] {
         ask(url).await;
     }
-    eventually(&k.alice, "two refusals", |s| {
-        let said = whispered(s, &k.a, k.channel);
-        said.iter().filter(|t| t.contains("allowed")).count() == 2
-    })
-    .await;
+    let two = async || {
+        eventually(&k.alice, "two refusals", |s| {
+            let said = whispered(s, &k.a, k.channel);
+            said.iter().filter(|t| t.contains("allowed")).count() == 2
+        })
+        .await;
+    };
+    // Failed once (2026-12-25) and never again: it says what there was instead.
+    if tokio::time::timeout(WAIT - Duration::from_secs(2), two())
+        .await
+        .is_err()
+    {
+        let store = k.alice.store();
+        panic!("{:?}", store.instance(&k.a).unwrap().asides);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -344,7 +382,7 @@ async fn the_example_bots_work() {
     hears(&k.alice, &k.a, k.channel, "Write the time like").await;
     say("/remind 1s tea is ready").await;
     hears(&k.alice, &k.a, k.channel, "in 1s").await;
-    wait_for_window(&k.alice, &k.a, k.channel, "alice: tea is ready").await;
+    part_of(&k.alice, &k.a, k.channel, " tea is ready").await;
     running.abort();
 
     // It may reach nothing here, which it says, and does not break on.
@@ -352,6 +390,255 @@ async fn the_example_bots_work() {
     say("/status").await;
     let said = "Website: **no answer**\nMedia server: **no answer**";
     wait_for_window(&k.alice, &k.a, k.channel, said).await;
+}
+
+const PRESSES: &str = r#"
+bot.command {
+	name = "ask", description = "Asks",
+	run = function(call)
+		call.reply("0 votes", { buttons = {
+			{ id = "vote:7", label = "Vote", style = "primary" },
+			{ id = "quiet", label = "Quiet", run = function() end },
+			{ id = "which", label = "Which", choices = { "red", "blue" }, run = function(press)
+				return `You took {press.choice}`
+			end },
+			{ label = "Look", url = "https://example.org/" },
+		} })
+	end,
+}
+bot.on_press("vote", function(press)
+	bot.storage.set("votes", (bot.storage.get("votes") or 0) + 1)
+	press.message.edit(`{bot.storage.get("votes")} votes for {press.value}, {press.user.name} last`)
+end)
+bot.command {
+	name = "bad",
+	run = function(call)
+		local ok, why = pcall(call.reply, "x", { buttons = { { label = "x", url = "file:///x" } } })
+		call.whisper(tostring(why))
+	end,
+}
+bot.on_mention(function(message)
+	return `heard "{message.text}" from {message.user.mention}`
+end)
+bot.command {
+	name = "own",
+	run = function(call)
+		local where = bot.channels()[1]
+		local made = bot.post(`{where.server.name}/{where.name}`, "by myself")
+		bot.message(made.channel, made.id).edit("by myself, changed")
+		local ok, why = pcall(bot.post, "nowhere", "x")
+		call.whisper(`{ok}: {why}`)
+	end,
+}
+bot.command { name = "touchy", needs = "ban_members", run = function() return "touched" end }
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn buttons_mentions_and_own_posts() {
+    let k = kitchen_with("bot-presses", PRESSES).await;
+    let (bob, mut _events, b) = join(&k.server, &k.invite).await;
+    wait_for_window(&bob, &b, k.channel, "before the bot").await;
+    let _running = k.run();
+    k.known(&bob, &b).await;
+
+    k.ask(&bob, &b, k.channel, "/ask").await.unwrap();
+    wait_for_window(&bob, &b, k.channel, "0 votes").await;
+    wait_for_window(&k.alice, &k.a, k.channel, "0 votes").await;
+    let (message, controls) = k.under(&k.alice, &k.a, "0 votes");
+    assert_eq!(controls.len(), 4);
+    k.alice
+        .press_bot(&k.a, k.channel, message, "vote:7", None)
+        .await
+        .unwrap();
+    wait_for_window(&bob, &b, k.channel, "1 votes for 7, alice last").await;
+    // Changed without them, its buttons are gone.
+    assert_eq!(k.under(&bob, &b, "1 votes").1, []);
+    assert!(
+        bob.press_bot(&b, k.channel, message, "vote:7", None)
+            .await
+            .is_err()
+    );
+
+    k.ask(&bob, &b, k.channel, "/ask").await.unwrap();
+    wait_for_window(&bob, &b, k.channel, "0 votes").await;
+    let (message, _) = k.under(&bob, &b, "0 votes");
+    let press = async |id: &str, choice: Option<&str>| {
+        bob.press_bot(&b, k.channel, message, id, choice.map(str::to_owned))
+            .await
+    };
+    press("which", Some("blue")).await.unwrap();
+    hears(&bob, &b, k.channel, "You took blue").await;
+    assert!(whispered(&k.alice.store(), &k.a, k.channel).is_empty());
+    assert!(press("which", Some("green")).await.is_err());
+    // One that only does something says that it is done.
+    press("quiet", None).await.unwrap();
+    eventually(&bob, "the press to be over", |s| {
+        !s.instance(&b)
+            .unwrap()
+            .is_pressed(k.channel, message, "quiet")
+    })
+    .await;
+
+    k.ask(&bob, &b, k.channel, "/bad").await.unwrap();
+    hears(&bob, &b, k.channel, "a link starts with https://").await;
+
+    // Only the message that names it comes to the bot.
+    say(&bob, &b, k.channel, "nothing for a bot").await;
+    say(&bob, &b, k.channel, &format!("<@{}> hello there", k.bot)).await;
+    part_of(&k.alice, &k.a, k.channel, "heard \"hello there\" from <@").await;
+    {
+        let store = bob.store();
+        let window = store.instance(&b).unwrap().window(k.channel).unwrap();
+        assert!(
+            window
+                .messages
+                .iter()
+                .all(|m| !m.content.contains("heard \"nothing"))
+        );
+    }
+
+    // By itself, also after the channel's key changed.
+    k.ask(&k.alice, &k.a, k.channel, "/own").await.unwrap();
+    wait_for_window(&bob, &b, k.channel, "by myself, changed").await;
+    hears(&k.alice, &k.a, k.channel, "false: ").await;
+    k.alice.restart_channel_key(&k.a, k.channel).await.unwrap();
+    say(&k.alice, &k.a, k.channel, "a new key").await;
+
+    // Bob may not ban, so the bot does nothing for him that needs it.
+    k.ask(&bob, &b, k.channel, "/touchy").await.unwrap();
+    hears(&bob, &b, k.channel, "it needs ban_members").await;
+    k.ask(&k.alice, &k.a, k.channel, "/touchy").await.unwrap();
+    wait_for_window(&bob, &b, k.channel, "touched").await;
+}
+
+/// The program for scripts, with a server that names a letterbox of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_message_from_a_script() {
+    let k = kitchen("bot-send").await;
+    let send = async |channel: &str, text: &str| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_hermes-bot"));
+        command.args(["send", channel, text, "--bot"]).arg(&k.dir);
+        let out = tokio::task::spawn_blocking(move || command.output())
+            .await
+            .unwrap()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(said)
+        }
+    };
+    send("#general", "Backup done").await.unwrap();
+    wait_for_window(&k.alice, &k.a, k.channel, "Backup done").await;
+    send(&k.channel.to_string(), "Second").await.unwrap();
+    wait_for_window(&k.alice, &k.a, k.channel, "Second").await;
+    let why = send("nowhere", "x").await.unwrap_err();
+    assert!(why.contains("may not write in a channel called"), "{why}");
+
+    let link = hermes_bot::link::Link::new(
+        &BotKey::parse(&k.line).unwrap(),
+        k.dir.join("data/other.json"),
+    )
+    .unwrap();
+    link.channel("general").await.unwrap();
+    let place = link.whereabouts().await.unwrap();
+    let mut signed = place.spaces[0].channels[0].letterbox.clone().unwrap();
+    let real = signed.letterbox.key.clone();
+    // Not what the member's device signed.
+    let mallory = hermes_client_core::e2ee::letterbox(&[7; 32], k.channel, signed.letterbox.epoch);
+    signed.letterbox = mallory;
+    let rest = k.alice.rest(&k.a).unwrap();
+    rest.put_letterbox(k.channel, &signed).await.unwrap();
+    let why = link.channel("general").await.unwrap_err();
+    assert!(why.contains("not confirmed by a member"), "{why}");
+    assert!(send("general", "secret").await.is_err());
+    signed.letterbox.key = real;
+    rest.put_letterbox(k.channel, &signed).await.unwrap();
+    send("general", "Third").await.unwrap();
+    wait_for_window(&k.alice, &k.a, k.channel, "Third").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_helper_greets_and_moderates_for_those_who_may() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bots/helper");
+    let helper = Folder::read(&dir).unwrap();
+    let k = kitchen_with("bot-helper", &helper.code["main.luau"]).await;
+    let all = Permissions::SEND_MESSAGES | Permissions::KICK_MEMBERS | Permissions::BAN_MEMBERS;
+    k.allow(all, true, true).await;
+    let _running = k.run();
+    k.known(&k.alice, &k.a).await;
+    k.ask(&k.alice, &k.a, k.channel, "/welcome-here")
+        .await
+        .unwrap();
+    hears(&k.alice, &k.a, k.channel, "greeted here").await;
+    let (bob, mut _events, b) = join(&k.server, &k.invite).await;
+    part_of(&k.alice, &k.a, k.channel, "Welcome, <@").await;
+    wait_for_window(&bob, &b, k.channel, "before the bot").await;
+    k.known(&bob, &b).await;
+
+    k.ask(&bob, &b, k.channel, "/ban @alice").await.unwrap();
+    hears(&bob, &b, k.channel, "it needs ban_members").await;
+    let nobody = k.ask(&k.alice, &k.a, k.channel, "/ban @nobody").await;
+    assert!(nobody.unwrap_err().contains("someone here"));
+    k.ask(&k.alice, &k.a, k.channel, "/ban @bob too loud")
+        .await
+        .unwrap();
+    part_of(&k.alice, &k.a, k.channel, "Ban bob (").await;
+    part_of(&bob, &b, k.channel, "Ban bob (").await;
+    let (message, controls) = k.under(&bob, &b, "Ban bob");
+    let Control::Button { id, .. } = &controls[0] else {
+        panic!("{controls:?}");
+    };
+    bob.press_bot(&b, k.channel, message, id, None)
+        .await
+        .unwrap();
+    hears(&bob, &b, k.channel, "Only someone who may ban").await;
+    k.alice
+        .press_bot(&k.a, k.channel, message, id, None)
+        .await
+        .unwrap();
+    wait_for_window(&k.alice, &k.a, k.channel, "Banned, as alice said.").await;
+    eventually(&bob, "the server to be gone", |s| {
+        !s.instance(&b).unwrap().spaces.contains_key(&k.space)
+    })
+    .await;
+}
+
+/// The same messages, spoken by a program in another language.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_in_python() {
+    let python = ["python3", "python"].into_iter().find(|name| {
+        let version = std::process::Command::new(name).arg("--version").output();
+        version.is_ok_and(|v| v.status.success())
+    });
+    let Some(python) = python else {
+        eprintln!("skipped: there is no Python here");
+        return;
+    };
+    let k = kitchen("bot-python").await;
+    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bots/python");
+    std::fs::copy(example.join("bot.py"), k.dir.join("bot.py")).unwrap();
+    let folder = Folder::read(&k.dir).unwrap();
+    let key = folder.key().unwrap();
+    let options = run::Options {
+        program: vec![python.into(), "bot.py".into()],
+        ..options()
+    };
+    let _running = tokio::spawn(run::run(folder, key, options));
+    k.known(&k.alice, &k.a).await;
+    k.ask(&k.alice, &k.a, k.channel, "/count zwei Füchse")
+        .await
+        .unwrap();
+    wait_for_window(&k.alice, &k.a, k.channel, "2 words, 11 characters").await;
+    let (message, _) = k.under(&k.alice, &k.a, "2 words");
+    k.alice
+        .press_bot(&k.a, k.channel, message, "again", None)
+        .await
+        .unwrap();
+    hears(&k.alice, &k.a, k.channel, "You're welcome, alice!").await;
+    say(&k.alice, &k.a, k.channel, &format!("<@{}> hello", k.bot)).await;
+    wait_for_window(&k.alice, &k.a, k.channel, "You said: hello").await;
 }
 
 /// The server hands out a key of its own for the bot, to read what people ask it: the app does

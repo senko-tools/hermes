@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hermes_client_core::bot_key::BotKey;
@@ -11,10 +12,12 @@ use hermes_client_core::rest::{self, Rest};
 use hermes_client_core::tls::Trust;
 use hermes_proto::ErrorCode;
 use hermes_proto::bots::{
-    BotCallEvent, BotEditRequest, BotReplyRequest, BotSendRequest, Call, CallBody, Reply, ReplyBody,
+    BotCallEvent, BotChannel, BotEditRequest, BotReplyRequest, BotSelf, BotSendRequest, Call,
+    CallBody, Control, Reply, ReplyBody,
 };
 use hermes_proto::e2ee::{DeviceKeys, Envelope, Letterbox};
 use hermes_proto::id::Id;
+use hermes_proto::markup::extract_mentions;
 use hermes_proto::models::Message;
 use tokio::sync::watch;
 
@@ -39,7 +42,8 @@ pub fn new_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Where an answer goes: a command somebody used, or a message somebody wrote to the bot.
+/// Where an answer goes: a command somebody used, a message somebody wrote to the bot, or a
+/// channel it writes in by itself.
 #[derive(Debug)]
 pub struct Place {
     pub channel: Id,
@@ -47,11 +51,24 @@ pub struct Place {
     /// Of a command.
     pub call: Option<String>,
     pub since: Instant,
+    /// Whether anything was answered yet.
+    pub answered: AtomicBool,
     /// Of the channel, as the asker's app said; none in a direct message.
     letterbox: watch::Sender<Option<Letterbox>>,
 }
 
 impl Place {
+    fn new(channel: Id, user: Id, call: Option<String>, letterbox: Option<Letterbox>) -> Place {
+        Place {
+            channel,
+            user,
+            call,
+            since: Instant::now(),
+            answered: AtomicBool::new(false),
+            letterbox: watch::Sender::new(letterbox),
+        }
+    }
+
     pub fn private(&self) -> bool {
         self.letterbox.borrow().is_none()
     }
@@ -62,6 +79,17 @@ pub enum Opened {
     Command {
         name: String,
         options: serde_json::Value,
+        place: Place,
+    },
+    Press {
+        message: Id,
+        id: String,
+        choice: Option<String>,
+        place: Place,
+    },
+    Mention {
+        message: Id,
+        text: String,
         place: Place,
     },
     /// Only the letterbox of a new key, for what is being answered there.
@@ -75,6 +103,13 @@ pub enum Opened {
 /// The calls answered already, and when each was made, oldest first.
 type Seen = (HashSet<String>, VecDeque<(i64, String)>);
 
+/// What is written: its text and what can be pressed under it.
+#[derive(Debug, Clone, Default)]
+pub struct Writing {
+    pub text: String,
+    pub controls: Vec<Control>,
+}
+
 pub struct Link {
     pub rest: Rest,
     pub me: Id,
@@ -82,6 +117,9 @@ pub struct Link {
     directory: Mutex<Directory>,
     /// The calls seen lately, so that none is done twice.
     seen: Mutex<Seen>,
+    /// The newest letterbox seen of each channel. The server cannot go back to an older one,
+    /// whose key somebody who left may have.
+    letterboxes: Mutex<HashMap<Id, Letterbox>>,
 }
 
 /// What went wrong, in words for whoever runs the bot.
@@ -107,6 +145,7 @@ impl Link {
                 .ok_or("the bot key is damaged: make a new one in Settings, Bots")?,
             directory: Mutex::new(Directory::load(Some(devices))),
             seen: Mutex::default(),
+            letterboxes: Mutex::default(),
         })
     }
 
@@ -203,17 +242,31 @@ impl Link {
         if !self.first_time(&body.call, now) {
             return Err("it was here before".into());
         }
+        let place =
+            |letterbox| Place::new(event.channel_id, user, Some(event.call.clone()), letterbox);
         match (body.what, body.letterbox) {
             (Call::Command { name, options }, letterbox) => Ok(Opened::Command {
                 name,
                 options: serde_json::to_value(options).unwrap_or_default(),
-                place: Place {
-                    channel: event.channel_id,
-                    user,
-                    call: Some(event.call.clone()),
-                    since: Instant::now(),
-                    letterbox: watch::Sender::new(letterbox),
+                place: place(letterbox),
+            }),
+            (
+                Call::Press {
+                    message,
+                    id,
+                    choice,
                 },
+                letterbox,
+            ) => Ok(Opened::Press {
+                message,
+                id,
+                choice,
+                place: place(letterbox),
+            }),
+            (Call::Mention { message, text }, letterbox) => Ok(Opened::Mention {
+                message,
+                text,
+                place: place(letterbox),
             }),
             (Call::Letterbox, Some(letterbox)) => Ok(Opened::Letterbox {
                 channel: event.channel_id,
@@ -234,14 +287,44 @@ impl Link {
         if e2ee::replayed(&inner, message.id, message.edited_at) {
             return Err("it does not match where the server put it".into());
         }
-        let place = Place {
-            channel: message.channel_id,
-            user,
-            call: None,
-            since: Instant::now(),
-            letterbox: watch::Sender::new(None),
-        };
-        Ok((inner.content, place))
+        Ok((
+            inner.content,
+            Place::new(message.channel_id, user, None, None),
+        ))
+    }
+
+    /// Where the bot is and may write.
+    pub async fn whereabouts(&self) -> Result<BotSelf> {
+        self.rest.bot_self().await.map_err(words)
+    }
+
+    /// A channel to write in without being asked: by its ID, `#name`, or `server/name`.
+    pub async fn channel(&self, wanted: &str) -> Result<Place> {
+        let all = self.whereabouts().await?;
+        let found = find_channel(&all, wanted)?;
+        let letterbox = self.letterbox_of(found).await?;
+        Ok(Place::new(found.id, self.me, None, Some(letterbox)))
+    }
+
+    /// The letterbox the server names, once a member's device stands for it. Nobody asked the
+    /// bot, so there is no app to say it: a server could make up a member (docs/e2ee.md).
+    async fn letterbox_of(&self, channel: &BotChannel) -> Result<Letterbox> {
+        let signed = (channel.letterbox.as_ref())
+            .filter(|l| l.user_id != self.me)
+            .ok_or("nobody has written in this channel yet, so it has no key to seal to")?;
+        let signer = self.sender(signed.user_id, &signed.device).await?;
+        if !e2ee::letterbox_is_signed(channel.id, signed, &signer) {
+            return Err("the channel's key is not confirmed by a member".into());
+        }
+        let mut all = lock(&self.letterboxes);
+        let known = all.entry(channel.id).or_insert(signed.letterbox.clone());
+        if known.epoch > signed.letterbox.epoch
+            || (known.epoch == signed.letterbox.epoch && known.key != signed.letterbox.key)
+        {
+            return Err("the server named an older or another key than before".into());
+        }
+        *known = signed.letterbox.clone();
+        Ok(known.clone())
     }
 
     pub fn new_letterbox(place: &Place, letterbox: Letterbox) {
@@ -273,6 +356,9 @@ impl Link {
     /// Posts or changes a message, waiting out rate limits, and once for the letterbox of a new
     /// key when the channel got one meanwhile. `None`: the bot may not write there.
     async fn write(&self, place: &Place, inner: Inner) -> Result<Option<Message>> {
+        place.answered.store(true, Ordering::Relaxed);
+        // Of the people it names, the server only learns who: to tell them.
+        let named = (!place.private()).then(|| extract_mentions(&inner.content));
         let nonce = new_id();
         let until = Instant::now() + PATIENCE;
         let mut asked = false;
@@ -288,7 +374,7 @@ impl Link {
                         nonce: nonce.clone(),
                         e2ee,
                         reply_to_id: None,
-                        mentions: None,
+                        mentions: named.clone(),
                     };
                     self.rest.bot_send(place.channel, &req).await
                 }
@@ -300,7 +386,14 @@ impl Link {
                 }
                 Err(rest::Error::Api(err)) if err.code == ErrorCode::Conflict && !asked => {
                     asked = true;
-                    self.ask_letterbox(place).await?;
+                    if place.call.is_some() {
+                        self.ask_letterbox(place).await?;
+                    } else {
+                        let newer = self.channel(&place.channel.to_string()).await?;
+                        if let Some(letterbox) = newer.letterbox.borrow().clone() {
+                            Self::new_letterbox(place, letterbox);
+                        }
+                    }
                 }
                 Err(err) => wait_out(err, until).await?,
             }
@@ -308,30 +401,27 @@ impl Link {
     }
 
     /// `None` when the bot was not allowed to write there: only whoever asked has the answer then.
-    pub async fn post(&self, place: &Place, text: &str) -> Result<Option<Message>> {
-        let sent = self.write(place, inner(text, None)).await?;
+    pub async fn post(&self, place: &Place, what: Writing) -> Result<Option<Message>> {
+        let text = what.text.clone();
+        let sent = self.write(place, inner(what, None)).await?;
         if sent.is_none() {
-            if place.private() {
+            if place.call.is_none() {
                 return Err("the bot is not allowed to write there".into());
             }
-            let text = text.to_owned();
             self.reply(place, Reply::Text { text }).await?;
         }
         Ok(sent)
     }
 
-    pub async fn edit(&self, place: &Place, message: Id, text: &str) -> Result<()> {
-        match self.write(place, inner(text, Some(message))).await? {
+    pub async fn edit(&self, place: &Place, message: Id, what: Writing) -> Result<()> {
+        match self.write(place, inner(what, Some(message))).await? {
             Some(_) => Ok(()),
             None => Err("the bot is not allowed to write there".into()),
         }
     }
 
-    pub async fn delete(&self, place: &Place, message: Id) -> Result<()> {
-        self.rest
-            .bot_delete(place.channel, message)
-            .await
-            .map_err(words)
+    pub async fn delete(&self, channel: Id, message: Id) -> Result<()> {
+        self.rest.bot_delete(channel, message).await.map_err(words)
     }
 
     /// Has the asker's app send the letterbox of the channel's new key.
@@ -375,17 +465,64 @@ impl Link {
 
     /// An answer only whoever asked sees. In a direct message everything is that.
     pub async fn whisper(&self, place: &Place, text: &str) -> Result<()> {
-        if place.call.is_none() {
-            return self.post(place, text).await.map(drop);
-        }
         let text = text.to_owned();
+        if place.call.is_none() {
+            let controls = Vec::new();
+            return self.post(place, Writing { text, controls }).await.map(drop);
+        }
+        place.answered.store(true, Ordering::Relaxed);
         self.reply(place, Reply::Text { text }).await
+    }
+
+    /// The bot is done with a call. Whoever asked is told if nothing else was said.
+    pub async fn done(&self, place: &Place) -> Result<()> {
+        if place.call.is_none() || place.answered.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        self.reply(place, Reply::Done).await
     }
 }
 
-fn inner(text: &str, edits: Option<Id>) -> Inner {
+/// The one channel that `wanted` means.
+fn find_channel<'a>(all: &'a BotSelf, wanted: &str) -> Result<&'a BotChannel> {
+    let id = wanted.parse::<Id>().ok();
+    let name = wanted.trim_start_matches('#').to_lowercase();
+    let (server, name) = match name.split_once('/') {
+        Some((server, name)) => (Some(server), name.trim_start_matches('#')),
+        None => (None, name.as_str()),
+    };
+    let everywhere =
+        || (all.spaces.iter()).flat_map(|space| space.channels.iter().map(move |c| (space, c)));
+    if let Some((_, channel)) = everywhere().find(|(_, c)| Some(c.id) == id) {
+        return Ok(channel);
+    }
+    let found: Vec<_> = everywhere()
+        .filter(|(space, c)| {
+            c.name.to_lowercase() == name
+                && server.is_none_or(|server| space.name.to_lowercase() == server)
+        })
+        .collect();
+    match found.as_slice() {
+        [(_, one)] => Ok(one),
+        [] => Err(format!(
+            "the bot may not write in a channel called {wanted}, or is not there"
+        )),
+        several => {
+            let ways: Vec<String> = (several.iter())
+                .map(|(space, c)| format!("{}/{} ({})", space.name, c.name, c.id))
+                .collect();
+            Err(format!(
+                "several channels are called that: {}",
+                ways.join(", ")
+            ))
+        }
+    }
+}
+
+fn inner(what: Writing, edits: Option<Id>) -> Inner {
     Inner {
-        content: text.to_owned(),
+        content: what.text,
+        controls: what.controls,
         sent_at: Some(now_ms()),
         edits,
         ..Inner::default()
