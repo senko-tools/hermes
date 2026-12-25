@@ -3,7 +3,7 @@
 local emit, start, after, json = ...
 
 local commands, presses = {}, {}
-local heard = { message = {}, mention = {}, event = {} }
+local heard = { message = {}, mention = {}, event = {}, read = {}, deleted = {} }
 local storage = start.storage
 local request = 0
 
@@ -134,6 +134,12 @@ local bot = {
 	on_mention = function(run)
 		table.insert(heard.mention, callable(run, "on_mention"))
 	end,
+	on_read = function(run)
+		table.insert(heard.read, callable(run, "on_read"))
+	end,
+	on_deleted = function(run)
+		table.insert(heard.deleted, callable(run, "on_deleted"))
+	end,
 	on_event = function(run)
 		table.insert(heard.event, callable(run, "on_event"))
 	end,
@@ -220,12 +226,20 @@ local function dispatch(what, data)
 			press.whisper(said)
 		end
 	elseif heard[what] then
-		if what ~= "event" then
+		local answers = what ~= "event" and what ~= "deleted"
+		if answers then
 			answerable(data)
+		end
+		if what == "read" then
+			-- Everyone there would see it.
+			data.whisper = nil
+			data.delete = function()
+				ask("delete", { channel = data.channel, message = data.id })
+			end
 		end
 		for _, run in heard[what] do
 			local said = run(data)
-			if what ~= "event" then
+			if answers then
 				answered(data, said)
 			end
 		end

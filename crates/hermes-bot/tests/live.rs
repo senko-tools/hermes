@@ -690,3 +690,127 @@ fn a_new_bot_is_whole_and_starts_from_the_example() {
     assert!(Folder::read(&dir).unwrap_err().contains("website"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const READER: &str = r#"
+bot.command { name = "here", run = function() end }
+bot.on_read(function(message)
+	if message.edited then
+		return `edited to {message.text}`
+	end
+	local where = if message.thread_of then "in a thread" else "here"
+	return `{message.user.name} wrote {message.text} {where}`
+end)
+bot.on_deleted(function(message) bot.post(message.channel, "something is gone") end)
+"#;
+
+fn says(core: &Core, inst: &str, channel: Id, part: &str) -> bool {
+    let store = core.store();
+    let window = store.instance(inst).and_then(|s| s.window(channel));
+    window.is_some_and(|w| w.messages.iter().any(|m| m.content.contains(part)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_reads_a_channel_from_when_it_was_let_in() {
+    let k = kitchen_with("bot-reads", READER).await;
+    let (bob, mut _events, b) = join(&k.server, &k.invite).await;
+    wait_for_window(&bob, &b, k.channel, "before the bot").await;
+    let _running = k.run();
+    k.known(&bob, &b).await;
+    say(&bob, &b, k.channel, "still private").await;
+    // Not for Bob to decide.
+    let refused = bob.let_bot_read(&b, k.channel, k.bot).await;
+    assert!(refused.is_err(), "{refused:?}");
+    k.alice.let_bot_read(&k.a, k.channel, k.bot).await.unwrap();
+    for (core, inst) in [(&k.alice, &k.a), (&bob, &b)] {
+        eventually(core, "that a bot reads", |s| {
+            let readers = s.instance(inst).unwrap().readers(k.channel);
+            readers.iter().any(|r| r.user.id == k.bot)
+        })
+        .await;
+    }
+    say(&bob, &b, k.channel, "hello").await;
+    wait_for_window(&k.alice, &k.a, k.channel, "bob wrote hello here").await;
+    // Whoever makes the next key, the bot has it too: it holds the proof that it was let in.
+    k.alice.restart_channel_key(&k.a, k.channel).await.unwrap();
+    say(&bob, &b, k.channel, "still there?").await;
+    wait_for_window(&k.alice, &k.a, k.channel, "bob wrote still there? here").await;
+    assert!(!says(&k.alice, &k.a, k.channel, "wrote still private"));
+    assert!(!says(&k.alice, &k.a, k.channel, "wrote before the bot"));
+
+    // Taken back, a new key starts at once, and nothing reaches the bot.
+    k.alice
+        .stop_bot_reading(&k.a, k.channel, k.bot)
+        .await
+        .unwrap();
+    say(&bob, &b, k.channel, "between us").await;
+    wait_for_window(&k.alice, &k.a, k.channel, "between us").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!says(&k.alice, &k.a, k.channel, "wrote between us"));
+}
+
+/// A server that says a bot reads a channel gets it no key: whoever makes the next one wants to
+/// see that somebody who holds the current one let it in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_can_not_let_a_bot_read() {
+    let k = kitchen_with("bot-reads-hostile", READER).await;
+    let _running = k.run();
+    k.known(&k.alice, &k.a).await;
+    k.alice.let_bot_read(&k.a, k.channel, k.bot).await.unwrap();
+    say(&k.alice, &k.a, k.channel, "one").await;
+    wait_for_window(&k.alice, &k.a, k.channel, "alice wrote one here").await;
+    let state = &k.server;
+    state
+        ._server
+        .sql(format!(
+            "UPDATE channel_keys SET proof = 'made up' WHERE user_id = {}",
+            k.bot
+        ))
+        .await;
+    k.alice.restart_channel_key(&k.a, k.channel).await.unwrap();
+    say(&k.alice, &k.a, k.channel, "two").await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!says(&k.alice, &k.a, k.channel, "wrote two"));
+    // Nor does an app hand it older keys because the server says it asks for them.
+    let request = hermes_client_core::proto::e2ee::KeyRequest {
+        channel_id: k.channel,
+        user_id: k.bot,
+        device: "whatever".into(),
+        held: Vec::new(),
+        asked_at: 0,
+    };
+    let refused = k.alice.approve_key_request(&k.a, &request).await;
+    assert!(refused.unwrap_err().to_string().contains("let in"));
+    // Alice can let it in again.
+    k.alice.let_bot_read(&k.a, k.channel, k.bot).await.unwrap();
+    say(&k.alice, &k.a, k.channel, "three").await;
+    wait_for_window(&k.alice, &k.a, k.channel, "alice wrote three here").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_filter_takes_words_out() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bots/filter");
+    let filter = Folder::read(&dir).unwrap();
+    let k = kitchen_with("bot-filter", &filter.code["main.luau"]).await;
+    let all = Permissions::SEND_MESSAGES | Permissions::MANAGE_MESSAGES;
+    k.allow(all, false, false).await;
+    let _running = k.run();
+    k.known(&k.alice, &k.a).await;
+    k.alice.let_bot_read(&k.a, k.channel, k.bot).await.unwrap();
+    k.ask(&k.alice, &k.a, k.channel, "/filter-add Durian")
+        .await
+        .unwrap();
+    hears(&k.alice, &k.a, k.channel, "durian").await;
+    let (bob, mut _events, b) = join(&k.server, &k.invite).await;
+    bob.open_channel(&b, k.channel).await.unwrap();
+    wait_for_window(&bob, &b, k.channel, "before the bot").await;
+    say(&bob, &b, k.channel, "endurians are fine").await;
+    let love = common::draft("I love DURIAN!");
+    bob.send_message(&b, k.channel, love).unwrap();
+    part_of(&k.alice, &k.a, k.channel, "not welcome here").await;
+    eventually(&k.alice, "the word to be gone", |s| {
+        let window = s.instance(&k.a).unwrap().window(k.channel).unwrap();
+        let there = |part: &str| window.messages.iter().any(|m| m.content.contains(part));
+        !there("DURIAN") && there("endurians")
+    })
+    .await;
+}

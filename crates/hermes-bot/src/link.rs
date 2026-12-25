@@ -1,7 +1,7 @@
 //! The bot's side of the encryption: whose keys it knows, opening what people send it, sealing
 //! what it answers.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,14 +14,16 @@ use hermes_client_core::rest::{self, Rest};
 use hermes_client_core::tls::Trust;
 use hermes_proto::ErrorCode;
 use hermes_proto::bots::{
-    BotCallEvent, BotChannel, BotEditRequest, BotReplyRequest, BotSelf, BotSendRequest, Call,
-    CallBody, Control, Reply, ReplyBody,
+    BotCallEvent, BotChannel, BotChannelKeys, BotEditRequest, BotReplyRequest, BotSelf,
+    BotSendRequest, Call, CallBody, Control, Reply, ReplyBody,
 };
 use hermes_proto::e2ee::{DeviceKeys, Envelope, Letterbox};
 use hermes_proto::id::Id;
 use hermes_proto::markup::extract_mentions;
 use hermes_proto::models::Message;
 use tokio::sync::watch;
+
+type Key = hermes_client_core::bots::Zeroizing<[u8; 32]>;
 
 /// How far a call's own clock may be from this computer's. An older one may be the server
 /// passing on something it kept.
@@ -30,6 +32,8 @@ const CLOCK_MS: i64 = 10 * 60 * 1000;
 const LETTERBOX_WAIT: Duration = Duration::from_secs(15);
 /// Someone's keys are asked for again no sooner than this.
 const ASK_AGAIN_MS: i64 = 5_000;
+/// A key the bot was not handed is asked for again after this long.
+const MISSING_FOR_MS: i64 = 60_000;
 /// How long the seconds of a rate limit are waited out.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -57,6 +61,8 @@ pub struct Place {
     pub answered: AtomicBool,
     /// Of the channel, as the asker's app said; none in a direct message.
     letterbox: watch::Sender<Option<Letterbox>>,
+    /// The channel whose keys are used, when the bot has them itself.
+    keys_of: Option<Id>,
 }
 
 impl Place {
@@ -68,6 +74,7 @@ impl Place {
             since: Instant::now(),
             answered: AtomicBool::new(false),
             letterbox: watch::Sender::new(letterbox),
+            keys_of: None,
         }
     }
 
@@ -123,6 +130,11 @@ pub struct Link {
     /// whose key somebody who left may have. Kept in the bot's folder.
     letterboxes: Mutex<HashMap<Id, Letterbox>>,
     letterboxes_path: PathBuf,
+    /// The keys of the channels it reads, by channel and number. The server keeps them, sealed
+    /// for the bot, so they are not written down here.
+    keys: Mutex<BTreeMap<(Id, u32), Key>>,
+    /// The keys it asked for and was not handed, and when.
+    keys_missing: Mutex<HashMap<(Id, u32), i64>>,
 }
 
 /// What went wrong, in words for whoever runs the bot.
@@ -161,6 +173,8 @@ impl Link {
             seen: Mutex::default(),
             letterboxes: Mutex::new(kept(&path)?),
             letterboxes_path: path,
+            keys: Mutex::default(),
+            keys_missing: Mutex::default(),
         })
     }
 
@@ -308,6 +322,92 @@ impl Link {
         ))
     }
 
+    /// A key of a channel the bot reads. Only what a member's device signed for this bot counts,
+    /// and one held already is never replaced.
+    async fn channel_key(&self, channel: Id, epoch: u32) -> Result<Key> {
+        let held = |link: &Link| lock(&link.keys).get(&(channel, epoch)).cloned();
+        if let Some(key) = held(self) {
+            return Ok(key);
+        }
+        let refused = lock(&self.keys_missing).get(&(channel, epoch)).copied();
+        if refused.is_none_or(|at| now_ms() - at > MISSING_FOR_MS) {
+            for wait in [0, 500, 2000] {
+                // In a big channel the bot's may come after the first ones.
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+                self.fetch_keys(channel).await?;
+                if let Some(key) = held(self) {
+                    return Ok(key);
+                }
+            }
+            lock(&self.keys_missing).insert((channel, epoch), now_ms());
+        }
+        Err({
+            "the bot was not handed the key it was written with. Somebody who manages the server \
+             can let it read the channel again."
+                .to_owned()
+        })
+    }
+
+    async fn fetch_keys(&self, channel: Id) -> Result<()> {
+        let device = self.identity.device_id();
+        let BotChannelKeys { keys, checks } = self
+            .rest
+            .bot_channel_keys(channel, device)
+            .await
+            .map_err(words)?;
+        for sealed in keys {
+            let place = (channel, sealed.epoch);
+            if lock(&self.keys).contains_key(&place) {
+                continue;
+            }
+            let sender = match self.sender(sealed.sender_id, &sealed.sender_device).await {
+                Ok(sender) if sealed.user_id == self.me => sender,
+                _ => continue,
+            };
+            let Ok(key) = e2ee::open_channel_key(&self.identity, channel, &sealed, &sender) else {
+                tracing::warn!("a key of channel {channel} did not open");
+                continue;
+            };
+            if let Some(check) = checks.iter().find(|c| c.epoch == sealed.epoch)
+                && let Ok(maker) = self.sender(check.user_id, &check.device).await
+                && e2ee::contradicts_check(&key, channel, check, &maker)
+            {
+                tracing::warn!("a wrong key of channel {channel} was turned down");
+                continue;
+            }
+            lock(&self.keys).entry(place).or_insert(key);
+        }
+        Ok(())
+    }
+
+    /// Something written in a channel the bot reads, and where an answer to it goes.
+    pub async fn open_read(&self, keys_of: Id, message: &Message) -> Result<(Inner, Place)> {
+        let author = message.author.id;
+        let envelope = message.e2ee.as_ref().ok_or("it is not encrypted")?;
+        let epoch = envelope.epoch.ok_or("it is not for a channel")?;
+        let sender = self.sender(author, &envelope.device).await?;
+        let key = self.channel_key(keys_of, epoch).await?;
+        let channel = message.channel_id;
+        let (inner, _) =
+            e2ee::open_channel_message(author, channel, &sender, envelope, &key).map_err(words)?;
+        if e2ee::replayed(&inner, message.id, message.edited_at) {
+            return Err("it does not match where the server put it".into());
+        }
+        let letterbox = e2ee::letterbox(&key, channel, epoch);
+        let mut place = Place::new(channel, author, None, Some(letterbox));
+        place.keys_of = Some(keys_of);
+        Ok((inner, place))
+    }
+
+    /// The letterbox of the newest key the bot has for where it answers.
+    async fn own_letterbox(&self, place: &Place, keys_of: Id) -> Result<Letterbox> {
+        self.fetch_keys(keys_of).await?;
+        let keys = lock(&self.keys);
+        let newest = keys.range((keys_of, 0)..=(keys_of, u32::MAX)).next_back();
+        let ((_, epoch), key) = newest.ok_or("the bot has no key of this channel")?;
+        Ok(e2ee::letterbox(key, place.channel, *epoch))
+    }
+
     /// Where the bot is and may write.
     pub async fn whereabouts(&self) -> Result<BotSelf> {
         self.rest.bot_self().await.map_err(words)
@@ -413,6 +513,9 @@ impl Link {
                     asked = true;
                     if place.call.is_some() {
                         self.ask_letterbox(place).await?;
+                    } else if let Some(keys_of) = place.keys_of {
+                        let newer = self.own_letterbox(place, keys_of).await?;
+                        Self::new_letterbox(place, newer);
                     } else {
                         let newer = self.channel(&place.channel.to_string()).await?;
                         if let Some(letterbox) = newer.letterbox.borrow().clone() {

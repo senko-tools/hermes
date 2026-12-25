@@ -1,7 +1,7 @@
 //! Runs a bot: its connection to the server, its script, and what passes between them.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use hermes_client_core::bot_key::BotKey;
@@ -13,8 +13,8 @@ use hermes_plugins::protocol::{FromPlugin, ToPlugin};
 use hermes_plugins::run::{Caller, Event, Running, start_bot};
 use hermes_proto::api::{BanRequest, TimeoutRequest};
 use hermes_proto::bots::{
-    BotCallEvent, BotCommand, BotEvent, Control, Happened, SetCommandsRequest, check_commands,
-    check_controls,
+    BotCallEvent, BotCommand, BotEvent, BotRead, BotReadEvent, Control, Happened,
+    SetCommandsRequest, check_commands, check_controls,
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
@@ -28,6 +28,9 @@ use crate::link::{Link, Opened, Place, Places, Result, Writing};
 
 /// How long a command may keep the script busy at a time; waiting does not count.
 const TURN_MS: u64 = 1000;
+/// What was written in channels the bot reads, waiting to be opened. More is left out: a bot that
+/// is behind by so much does not catch up.
+const UNREAD: usize = 2000;
 /// Requests to websites at once.
 const FETCHES: usize = 8;
 /// A script that ran this long before it broke starts again at once.
@@ -69,6 +72,8 @@ pub async fn run(folder: Folder, key: BotKey, options: Options) -> Result<()> {
         max_text: 4000.into(),
     });
     let mut script = Script::start(&bot, &options)?;
+    let (reads, unread) = mpsc::channel(UNREAD);
+    tokio::spawn(read_on(Arc::downgrade(&bot), unread));
     let (events, mut received) = mpsc::unbounded_channel();
     // Only once the script stands: commands would come before it can do them.
     script.ready(&bot).await?;
@@ -83,7 +88,7 @@ pub async fn run(folder: Folder, key: BotKey, options: Options) -> Result<()> {
     loop {
         tokio::select! {
             event = received.recv() => match event {
-                Some(event) => bot.heard(&script, event).await?,
+                Some(event) => bot.heard(&script, &reads, event).await?,
                 None => return Err("the connection ended".into()),
             },
             event = script.events.recv() => {
@@ -101,6 +106,14 @@ pub async fn run(folder: Folder, key: BotKey, options: Options) -> Result<()> {
                 bot.say_commands(&script).await;
             }
         }
+    }
+}
+
+/// Opens what was written one after the other, so the script gets it in order.
+async fn read_on(bot: Weak<Bot>, mut unread: mpsc::Receiver<(BotReadEvent, Caller)>) {
+    while let Some((event, caller)) = unread.recv().await {
+        let Some(bot) = bot.upgrade() else { return };
+        bot.read(event, &caller).await;
     }
 }
 
@@ -347,8 +360,23 @@ async fn happened(event: BotEvent, caller: Caller) {
     }
 }
 
+/// Hands the script something at once, in this order, and says later if it went wrong.
+fn tell(caller: &Caller, what: &'static str, data: Value) {
+    let done = caller.call(what, data, TURN_MS);
+    tokio::spawn(async move {
+        if let Err(err) = done.await {
+            tracing::error!("{what} went wrong: {err}");
+        }
+    });
+}
+
 impl Bot {
-    async fn heard(self: &Arc<Self>, script: &Script, event: GatewayEvent) -> Result<()> {
+    async fn heard(
+        self: &Arc<Self>,
+        script: &Script,
+        reads: &mpsc::Sender<(BotReadEvent, Caller)>,
+        event: GatewayEvent,
+    ) -> Result<()> {
         match event {
             GatewayEvent::Status(ConnStatus::LoggedOut) => {
                 return Err(
@@ -382,6 +410,11 @@ impl Bot {
                 ServerEvent::BotEvent(event) => {
                     let caller = script.caller.clone();
                     tokio::spawn(async move { happened(*event, caller).await });
+                }
+                ServerEvent::BotRead(event) => {
+                    if reads.try_send((*event, script.caller.clone())).is_err() {
+                        tracing::warn!("too much is written at once: the bot skips some of it");
+                    }
                 }
                 ServerEvent::DevicesUpdate { user_id, devices } => {
                     self.link.devices_changed(user_id, devices);
@@ -483,6 +516,63 @@ impl Bot {
         if let Err(err) = said {
             tracing::warn!("could not say so to {from}: {err}");
         }
+    }
+
+    /// Tells the script what was written in a channel it reads. Does not wait for it.
+    async fn read(&self, event: BotReadEvent, caller: &Caller) {
+        let (message, permissions, edited) = match event.what {
+            BotRead::Written {
+                message,
+                permissions,
+            } => (message, permissions, false),
+            BotRead::Edited {
+                message,
+                permissions,
+            } => (message, permissions, true),
+            BotRead::Deleted {
+                channel_id,
+                messages,
+            } => {
+                for id in messages {
+                    let data = json!({
+                        "id": id,
+                        "channel": channel_id,
+                        "server": event.space_id,
+                    });
+                    tell(caller, "deleted", data);
+                }
+                return;
+            }
+            BotRead::Unknown => return,
+        };
+        if message.author.id == self.link.me {
+            return;
+        }
+        let (inner, place) = match self.link.open_read(event.keys_of, &message).await {
+            Ok(opened) => opened,
+            Err(err) => {
+                let from = message.author.handle();
+                tracing::warn!("a message of {from} in a channel it reads did not open: {err}");
+                return;
+            }
+        };
+        let files: Vec<Value> = (inner.attachments.iter())
+            .map(|f| json!({ "name": f.filename, "size": f.size }))
+            .collect();
+        let data = json!({
+            "at": self.places.keep(place),
+            "id": message.id,
+            "text": inner.content,
+            "files": files,
+            "edited": edited,
+            "answers": inner.reply_to,
+            "user": person(&message.author),
+            "channel": message.channel_id,
+            "thread_of": Some(event.keys_of).filter(|of| *of != message.channel_id),
+            "server": event.space_id,
+            "may": names(permissions),
+        });
+        tell(caller, "read", data);
     }
 
     async fn written_to(self: Arc<Self>, message: Message, caller: Caller) {
@@ -607,7 +697,7 @@ impl Bot {
         (self.places.get(at)).ok_or_else(|| "this is too long ago to be answered".to_owned())
     }
 
-    /// The channels it may write in.
+    /// The channels it may write in or reads.
     async fn channels(&self) -> std::result::Result<Value, String> {
         let all = self.link.whereabouts().await?;
         let list = (all.spaces.iter()).flat_map(|space| {
@@ -615,6 +705,7 @@ impl Bot {
                 json!({
                     "id": c.id,
                     "name": c.name,
+                    "reads": c.reads,
                     "server": { "id": space.id, "name": space.name },
                 })
             })

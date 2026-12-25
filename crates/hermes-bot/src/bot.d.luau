@@ -67,7 +67,7 @@ export type Event = {
 	seconds: number?,
 }
 
-export type Channel = { id: string, name: string, server: { id: string, name: string } }
+export type Channel = { id: string, name: string, reads: boolean, server: { id: string, name: string } }
 
 export type Written = {
 	id: string,
@@ -76,6 +76,24 @@ export type Written = {
 	channel: string,
 	reply: (text: string, extras: Extras?) -> Message,
 }
+
+-- Something written in a channel the bot reads. `edited`: its text was changed just now.
+export type Read = {
+	id: string,
+	text: string,
+	edited: boolean,
+	files: { { name: string, size: number } },
+	answers: string?,
+	user: User,
+	channel: string,
+	thread_of: string?,
+	server: string,
+	can: (right: string) -> boolean,
+	reply: (text: string, extras: Extras?) -> Message,
+	delete: () -> (),
+}
+
+export type Deleted = { id: string, channel: string, server: string }
 
 export type Option = {
 	name: string,
@@ -101,6 +119,8 @@ declare bot: {
 	on_message: (run: (message: Written) -> string?) -> (),
 	on_mention: (run: (message: Mention) -> string?) -> (),
 	on_event: (run: (event: Event) -> ()) -> (),
+	on_read: (run: (message: Read) -> string?) -> (),
+	on_deleted: (run: (message: Deleted) -> ()) -> (),
 	on_press: (id: string, run: (press: Press) -> string?) -> (),
 	channels: () -> { Channel },
 	post: (channel: string | Channel, text: string, extras: Extras?) -> Message,
