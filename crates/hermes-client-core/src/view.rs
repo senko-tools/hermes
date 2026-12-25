@@ -581,6 +581,7 @@ pub enum SpaceTab {
     Roles,
     Channels,
     Members,
+    Bots,
     Encryption,
     Invites,
     Bans,
@@ -596,6 +597,7 @@ impl SpaceTab {
             SpaceTab::Roles => "Roles",
             SpaceTab::Channels => "Channels",
             SpaceTab::Members => "Members",
+            SpaceTab::Bots => "Bots",
             SpaceTab::Encryption => "Encryption",
             SpaceTab::Invites => "Invites",
             SpaceTab::Bans => "Bans",
@@ -629,6 +631,11 @@ pub fn space_settings_tabs(store: &InstanceStore, space: Id) -> Vec<SpaceTab> {
         (
             SpaceTab::Members,
             store.permissions(space, None).intersects(members),
+        ),
+        (
+            SpaceTab::Bots,
+            store.has_feature(hermes_proto::compat::features::BOTS)
+                && can(Permissions::MANAGE_SPACE),
         ),
         (
             SpaceTab::Encryption,
@@ -1190,7 +1197,7 @@ mod tests {
         let space = Id(10);
         assert!(
             space_settings_tabs(&s, space)
-                .starts_with(&[Overview, Emoji, Roles, Channels, Members]),
+                .starts_with(&[Overview, Emoji, Roles, Channels, Members, Bots]),
             "the owner sees every tab"
         );
         s.spaces.get_mut(&space).unwrap().space.owner_id = Id(3);
@@ -1205,7 +1212,10 @@ mod tests {
             "making invites alone is no reason to open the page"
         );
         let cases = [
-            (Permissions::MANAGE_SPACE, vec![Overview, Emoji, Invites]),
+            (
+                Permissions::MANAGE_SPACE,
+                vec![Overview, Emoji, Bots, Invites],
+            ),
             (Permissions::MANAGE_ROLES, vec![Roles, Members, Invites]),
             (Permissions::MANAGE_CHANNELS, vec![Channels, Invites]),
             (Permissions::KICK_MEMBERS, vec![Members, Invites]),

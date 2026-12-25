@@ -16,7 +16,7 @@ use hermes_proto::id::Id;
 use hermes_proto::models::ChannelKind;
 use hermes_proto::permissions::Permissions;
 use serde_json::Value;
-use zeroize::Zeroizing;
+pub use zeroize::Zeroizing;
 
 use crate::bot_key::BotKey;
 use crate::core::{Core, CoreError, Result, now_ms, uuid_v4};
@@ -24,6 +24,7 @@ use crate::e2ee::{self, BotMail, Identity};
 use crate::secure::{AccountKeys, DEVICES_MAX_AGE_MS};
 use crate::store::{Changed, InstanceStore};
 use crate::sync::LockAny;
+use crate::view::Suggestion;
 
 /// How long a bot has before it is said that it does not answer.
 const ANSWER_MS: i64 = 15_000;
@@ -112,6 +113,35 @@ pub fn find_command<'a>(
             ))
         }
     }
+}
+
+/// The commands to offer while `/typed` is being written.
+pub fn suggest(store: &InstanceStore, channel: Id, typed: &str) -> Vec<Suggestion> {
+    let typed = typed.to_lowercase();
+    let all: Vec<_> = bots_in(store, channel)
+        .into_iter()
+        .flat_map(|bot| bot.commands.iter().map(move |command| (bot, command)))
+        .collect();
+    all.iter()
+        .filter(|(bot, command)| {
+            format!("{}@{}", command.name, bot.user.handle()).starts_with(&typed)
+        })
+        .map(|(bot, command)| {
+            let name = &command.name;
+            let several = all.iter().filter(|(_, c)| c.name == *name).count() > 1;
+            let what = match command.description.as_str() {
+                "" => String::new(),
+                text => format!("  {text}"),
+            };
+            Suggestion {
+                label: format!("{}{what} · {}", usage(command), bot.user.name()),
+                insert: match several {
+                    true => format!("/{name}@{} ", bot.user.handle()),
+                    false => format!("/{name} "),
+                },
+            }
+        })
+        .collect()
 }
 
 /// `/roll <sides> [times]`
@@ -611,6 +641,56 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn commands_are_offered_and_a_shared_name_says_whose() {
+        let mut s = crate::testing::fixtures::store();
+        let (space, channel) = (Id(10), Id(11));
+        let bot = |id: u64, name: &str, commands: &[&str]| {
+            let mut user = s.me.as_ref().unwrap().user.clone();
+            (user.id, user.username, user.bot) = (Id(id), name.into(), Some(user.id));
+            user.discriminator = None;
+            user.display_name = None;
+            SpaceBot {
+                bot: BotProfile {
+                    owner: user.clone(),
+                    user,
+                    about: None,
+                    commands: commands
+                        .iter()
+                        .map(|name| BotCommand {
+                            name: (*name).into(),
+                            ..BotCommand::default()
+                        })
+                        .collect(),
+                    addable: false,
+                },
+                added_by: Id(1),
+                permissions: Permissions::empty(),
+                effective: Permissions::empty(),
+            }
+        };
+        let bots = vec![
+            bot(90, "dice", &["roll", "stats"]),
+            bot(91, "sushi", &["roll"]),
+        ];
+        s.space_bots.insert(space, bots);
+        let offered = |typed: &str| -> Vec<String> {
+            suggest(&s, channel, typed)
+                .into_iter()
+                .map(|s| s.insert)
+                .collect()
+        };
+        assert_eq!(offered("st"), ["/stats "]);
+        assert_eq!(offered("ro"), ["/roll@dice ", "/roll@sushi "]);
+        assert_eq!(offered("roll@s"), ["/roll@sushi "]);
+        assert!(offered("x").is_empty() && offered("roll ").is_empty());
+        let why = find_command(&s, channel, "roll").unwrap_err();
+        assert!(why.contains("/roll@dice, /roll@sushi"), "{why}");
+        let (bot, _) = find_command(&s, channel, "ROLL@sushi").unwrap().unwrap();
+        assert_eq!(bot.user.id, Id(91));
+        assert_eq!(find_command(&s, channel, "stop"), Ok(None));
     }
 
     #[test]
