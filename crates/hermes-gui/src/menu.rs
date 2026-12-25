@@ -461,6 +461,30 @@ impl Shell {
         if lines.last().is_some_and(|l| matches!(l, Line::Separator)) {
             lines.pop();
         }
+        if let Target::Message(inst, channel, message) = target {
+            let entries: Vec<Line> = self
+                .plugin_menu()
+                .into_iter()
+                .map(|(plugin, entry, label)| {
+                    let at = (inst.clone(), *channel, *message);
+                    run_line(label, move |this, _, cx| {
+                        this.run_plugin_menu(&plugin, &entry, at.clone(), cx);
+                    })
+                })
+                .collect();
+            if !entries.is_empty() {
+                // With the other things to do, above what deletes.
+                let at = lines
+                    .iter()
+                    .rposition(|l| matches!(l, Line::Separator))
+                    .unwrap_or(lines.len());
+                let plugins = Line::Submenu {
+                    label: "Plugins".into(),
+                    lines: entries,
+                };
+                lines.insert(at, plugins);
+            }
+        }
         lines
     }
 

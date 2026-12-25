@@ -42,6 +42,7 @@ pub enum Tab {
     Notifications,
     Window,
     Keybinds,
+    Plugins,
     Voice,
     ScreenShare,
     Diagnostics,
@@ -69,6 +70,7 @@ const SECTIONS: [(&str, &[NavTab]); 4] = [
             (Tab::Notifications, assets::BELL, "Notifications"),
             (Tab::Window, assets::COG, "Window & startup"),
             (Tab::Keybinds, assets::KEYBOARD, "Keybinds"),
+            (Tab::Plugins, assets::PUZZLE, "Plugins"),
         ],
     ),
     (

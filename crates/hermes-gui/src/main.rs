@@ -42,6 +42,7 @@ mod new_dm;
 mod notice;
 mod open;
 mod overlay;
+mod plugins;
 mod ptt;
 mod recovery;
 mod results;
@@ -104,6 +105,9 @@ struct Cli {
     /// Started by the updater: the new version did not start, and this one is back.
     #[arg(long, hide = true)]
     update_failed: bool,
+    /// Start without any plugin.
+    #[arg(long)]
+    safe_mode: bool,
 }
 
 impl Cli {
@@ -126,6 +130,7 @@ impl Cli {
                 link: Some(link.into_owned()),
                 after_update: false,
                 update_failed: false,
+                safe_mode: false,
             },
             None => Cli::parse_from(args),
         }
@@ -152,6 +157,10 @@ fn main() -> ExitCode {
         hermes_client_core::updater::watch(&args[1..]);
         return ExitCode::SUCCESS;
     }
+    // The process a plugin runs in: nothing of the app is started in it.
+    if args.first().is_some_and(|a| a == hermes_plugins::HOST_FLAG) {
+        return hermes_plugins::host::main();
+    }
     // Run by the uninstaller when the user deletes their data: Hermes' sign-ins and keys in the
     // system's credential store go too.
     if args.first().is_some_and(|a| a == FORGET_SECRETS_FLAG) {
@@ -164,6 +173,7 @@ fn main() -> ExitCode {
         };
     }
     let cli = Cli::from_args();
+    plugins::SAFE_MODE.store(cli.safe_mode, std::sync::atomic::Ordering::Relaxed);
     let paths = match cli.config_dir {
         Some(dir) => ConfigPaths::in_dir(dir),
         None => match ConfigPaths::detect() {

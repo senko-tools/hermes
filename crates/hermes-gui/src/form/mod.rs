@@ -101,6 +101,11 @@ pub enum Purpose {
     JoinServer,
     /// A server to pick by name when adding an account (`[[servers]]`).
     AddKnownServer,
+    /// A text or number setting of a plugin.
+    PluginSetting {
+        plugin: String,
+        setting: hermes_plugins::manifest::Setting,
+    },
     /// A text or voice channel, at the top level or in a category.
     CreateChannel {
         inst: InstanceId,

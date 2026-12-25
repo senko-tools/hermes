@@ -159,6 +159,7 @@ impl Shell {
             CoreEvent::Notification { inst, notification } => {
                 self.notify(inst, notification, window, cx);
             }
+            CoreEvent::NewMessage { inst, message } => self.plugins_hear(&inst, &message, cx),
             CoreEvent::IncomingCall {
                 inst,
                 channel,

@@ -460,6 +460,8 @@ pub struct Shell {
     pub enlarged_share: Option<ChannelKey>,
     /// The screen shares I chose to watch (forgotten when the share or my call ends). They are
     /// received only while their voice room shows, so a hidden room costs nothing.
+    /// Additions other people make (`plugins`).
+    pub plugins: crate::plugins::Plugins,
     pub watching_shares: HashSet<ChannelKey>,
     /// What the core was last told to receive, and of which layer.
     pub watched_now: Vec<(Id, hermes_client_core::proto::voice::VideoLayer)>,

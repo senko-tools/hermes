@@ -156,6 +156,17 @@ impl Theme {
         );
     }
 
+    /// [`Theme::load`], also from the folders of plugins: a file of one's own comes first.
+    pub fn load_with(name: &str, themes_dir: Option<&Path>, more: &[PathBuf]) -> Loaded {
+        let has = |dir: &Path| theme_file(dir, name).is_some_and(|f| f.is_file());
+        let own = themes_dir.is_some_and(has) || Theme::builtin(name).is_some();
+        let from = match more.iter().find(|dir| has(dir)) {
+            Some(dir) if !own => Some(dir.as_path()),
+            _ => themes_dir,
+        };
+        Theme::load(name, from)
+    }
+
     /// Loads theme `name`: `<themes dir>/<name>.toml` first, then the built-ins. A theme that
     /// cannot be loaded falls back to the built-in of that name, else `dark`, with a warning.
     pub fn load(name: &str, themes_dir: Option<&Path>) -> Loaded {
@@ -217,6 +228,17 @@ pub fn available(themes_dir: Option<&Path>) -> Vec<String> {
     user.sort();
     user.dedup();
     names.append(&mut user);
+    names
+}
+
+/// [`available`], with the themes in the folders of plugins.
+pub fn available_with(themes_dir: Option<&Path>, more: &[PathBuf]) -> Vec<String> {
+    let mut names = available(themes_dir);
+    for name in more.iter().flat_map(|dir| available(Some(dir))) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
     names
 }
 

@@ -401,6 +401,8 @@ impl Shell {
         out.extend(self.render_add_instance(cx));
         out.extend(self.render_form(cx));
         out.extend(self.render_new_dm(cx));
+        out.extend(self.render_plugin_panel(cx));
+        out.extend(self.render_plugin_question(cx));
         out.extend(self.render_keys_dialog(cx));
         out.extend(self.render_unencrypted_popup(cx));
         out.extend(self.render_viewer(cx));

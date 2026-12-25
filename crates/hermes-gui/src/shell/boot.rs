@@ -199,6 +199,7 @@ impl Shell {
             screens: HashMap::new(),
             enlarged_share: None,
             watching_shares: HashSet::new(),
+            plugins: Default::default(),
             watched_now: Vec::new(),
             shares_small: false,
             screen_latest: None,
@@ -240,6 +241,7 @@ impl Shell {
         window.set_rem_size(gpui_kit::px(16. * crate::theme::scale()));
         this.start_theme_watcher(cx);
         this.start_idle_watch(cx);
+        this.start_plugins(cx);
         this.watch_for_updates(cx);
         this.offer_crash_report(cx);
         if let Some(warning) = key_warnings.into_iter().next() {

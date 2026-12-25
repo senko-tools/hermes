@@ -133,6 +133,7 @@ impl Shell {
             Purpose::Poll(key) => self.submit_poll(form, key, window, cx),
             purpose @ (Purpose::JoinServer
             | Purpose::AddKnownServer
+            | Purpose::PluginSetting { .. }
             | Purpose::CreateSpace(_)
             | Purpose::CreateInvite { .. }
             | Purpose::Nickname { .. }
@@ -240,6 +241,10 @@ impl Shell {
                 hermes_client_core::address::HostPort::parse(&server.address)
                     .map_err(|e| e.to_string())?;
                 self.set_config(|c| c.servers.push(server), cx);
+                self.form_done(Ok(String::new()), cx);
+            }
+            Purpose::PluginSetting { plugin, setting } => {
+                self.plugin_setting_typed(&plugin, &setting, form.value(0, cx), cx)?;
                 self.form_done(Ok(String::new()), cx);
             }
             Purpose::CreateSpace(inst) => {

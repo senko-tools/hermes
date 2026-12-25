@@ -23,7 +23,7 @@ impl Shell {
             let input = view.input.read(cx);
             (input.value().to_string(), input.cursor())
         };
-        let suggestions = match token_before(&text, cursor) {
+        let mut suggestions = match token_before(&text, cursor) {
             Some((_, token)) => self
                 .core
                 .store()
@@ -32,6 +32,24 @@ impl Shell {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
+        if let Some(typed) = text.strip_prefix('/')
+            && cursor == text.len()
+            && !typed.contains(char::is_whitespace)
+        {
+            let typed = typed.to_lowercase();
+            for (_, command) in self.plugin_commands() {
+                let insert = format!("/{} ", command.name);
+                if suggestions.len() < MAX_SUGGESTIONS
+                    && command.name.starts_with(&typed)
+                    && !suggestions.iter().any(|s| s.insert == insert)
+                {
+                    suggestions.push(Suggestion {
+                        label: format!("/{}  {}", command.name, command.description),
+                        insert,
+                    });
+                }
+            }
+        }
         let Some(view) = self.chats.get_mut(key) else {
             return;
         };
@@ -97,7 +115,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn set_composer_text(
+    pub(crate) fn set_composer_text(
         &mut self,
         key: &ChannelKey,
         text: &str,
@@ -277,6 +295,15 @@ impl Shell {
             match commands::parse(&text) {
                 Ok(c) => c,
                 Err(err) => {
+                    // Hermes' own commands win; the rest may be a plugin's.
+                    if let commands::CommandError::Unknown(name) = &err {
+                        let name = name.to_lowercase();
+                        let args = text.split_once(char::is_whitespace).map_or("", |(_, a)| a);
+                        if self.run_plugin_command(None, &name, args.trim(), cx) {
+                            self.set_composer_text(&key, "", window, cx);
+                            return;
+                        }
+                    }
                     self.error(err.to_string(), cx);
                     return;
                 }
@@ -302,17 +329,53 @@ impl Shell {
                 attachments,
                 poll: None,
             };
-            if let Err(err) = self.core.send_message(&inst, channel, draft) {
-                self.error(err.to_string(), cx);
-            }
-            self.sync_rows(&key);
-            // Sending glides to the newest message.
-            if let Some(view) = self.chats.get(&key) {
-                crate::smooth_scroll::glide_to_end(view.list.clone(), window, cx);
+            if self.plugins_change_messages() {
+                let text = draft.content.clone();
+                let to = key.clone();
+                self.change_message(
+                    &key,
+                    text,
+                    move |this, content, window, cx| {
+                        let refusal = {
+                            let store = this.core.store();
+                            store
+                                .instance(&to.0)
+                                .and_then(|s| s.message_refusal(&content))
+                        };
+                        let empty = content.trim().is_empty() && draft.attachments.is_empty();
+                        // Nothing written is lost: it goes back into the box.
+                        if let Some(refusal) = refusal {
+                            this.info(refusal, cx);
+                            this.give_back(&to, content, window, cx);
+                        } else if !empty {
+                            this.send_draft(&to, Draft { content, ..draft }, window, cx);
+                        }
+                    },
+                    cx,
+                );
+            } else {
+                self.send_draft(&key, draft, window, cx);
             }
             return;
         }
         self.run_slash_command(inst, channel, command, window, cx);
+    }
+
+    fn send_draft(
+        &mut self,
+        key: &ChannelKey,
+        draft: Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = self.core.send_message(&key.0, key.1, draft) {
+            self.error(err.to_string(), cx);
+        }
+        self.sync_rows(key);
+        // Sending glides to the newest message.
+        if let Some(view) = self.chats.get(key) {
+            crate::smooth_scroll::glide_to_end(view.list.clone(), window, cx);
+        }
     }
 
     pub(super) fn run_slash_command(

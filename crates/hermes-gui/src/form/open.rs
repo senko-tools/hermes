@@ -47,6 +47,34 @@ impl Shell {
         self.finish(built);
     }
 
+    /// A text or number setting of a plugin.
+    pub fn open_form_plugin_setting(
+        &mut self,
+        plugin: String,
+        setting: hermes_plugins::manifest::Setting,
+        value: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = match value {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        let label = setting.label.clone();
+        let form = Form::new(
+            Purpose::PluginSetting {
+                plugin,
+                setting: setting.clone(),
+            },
+            label.clone(),
+            "Save",
+        )
+        .text(setting.hint);
+        self.close_later("form", |s| s.form = None, cx);
+        let built = Self::fields(form, window, cx).text(&label, "", now);
+        self.finish(built);
+    }
+
     pub fn open_form_create_channel(
         &mut self,
         inst: InstanceId,

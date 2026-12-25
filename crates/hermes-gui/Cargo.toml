@@ -16,6 +16,8 @@ path = "src/main.rs"
 syntect.workspace = true
 hermes-audio.workspace = true
 hermes-client-core.workspace = true
+hermes-plugins.workspace = true
+serde_json.workspace = true
 arboard.workspace = true
 clap = { workspace = true, features = ["derive"] }
 directories.workspace = true

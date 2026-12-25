@@ -374,6 +374,7 @@ impl Shell {
         self.core.set_level_meter(tab == Tab::Voice || listening);
         match tab {
             Tab::Account => self.load_sessions(cx),
+            Tab::Plugins => self.find_plugins(cx),
             Tab::Admin => self.load_admin(cx),
             Tab::Voice => {
                 self.load_devices(cx);
@@ -731,8 +732,9 @@ impl Shell {
     /// Loads the configured theme again (from disk if it is a user theme) and applies it.
     pub fn reload_theme(&mut self, cx: &mut Context<Self>) {
         let dir = self.core.paths().map(|p| p.dir.join(theme::THEMES_DIR));
-        let loaded = Theme::load(&self.config.general.theme, dir.as_deref());
-        self.themes = theme::available(dir.as_deref());
+        let more = self.plugin_theme_dirs();
+        let loaded = Theme::load_with(&self.config.general.theme, dir.as_deref(), &more);
+        self.themes = theme::available_with(dir.as_deref(), &more);
         // Every theme is read only for the settings' cards, not on each start.
         if self.settings.is_some() {
             self.load_theme_previews();
@@ -748,11 +750,12 @@ impl Shell {
 
     fn load_theme_previews(&mut self) {
         let dir = self.core.paths().map(|p| p.dir.join(theme::THEMES_DIR));
+        let more = self.plugin_theme_dirs();
         self.theme_previews = self
             .themes
             .iter()
             .map(|name| {
-                let preview = Theme::load(name, dir.as_deref());
+                let preview = Theme::load_with(name, dir.as_deref(), &more);
                 let failed = preview
                     .warnings
                     .into_iter()

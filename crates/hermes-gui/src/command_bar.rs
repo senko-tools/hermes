@@ -35,6 +35,10 @@ pub enum Command {
     Results(Key),
     /// A menu action (create space, create channel, edit profile, …).
     Menu(Target, M),
+    /// A command of a plugin: plugin and command.
+    Plugin(String, String),
+    /// A panel of a plugin: plugin and panel.
+    PluginPanel(String, String),
 }
 
 /// The group an entry is listed under, in the order the groups come with nothing typed.
@@ -45,6 +49,7 @@ pub enum Section {
     People,
     Servers,
     Actions,
+    Plugins,
     Themes,
 }
 
@@ -56,6 +61,7 @@ impl Section {
             Section::People => "People",
             Section::Servers => "Servers",
             Section::Actions => "Actions",
+            Section::Plugins => "Plugins",
             Section::Themes => "Themes",
         }
     }
@@ -70,6 +76,15 @@ pub struct Entry {
     pub section: Section,
 }
 
+/// What the bar was opened to pick a chat for.
+#[derive(Debug, Clone)]
+enum Picking {
+    /// Forwarding this message.
+    Forward(InstanceId, Id, Id),
+    /// A chat a plugin may work in.
+    Plugin(String),
+}
+
 pub struct CommandBar {
     input: Entity<InputState>,
     entries: Vec<Entry>,
@@ -79,8 +94,7 @@ pub struct CommandBar {
     pub selected: usize,
     /// The list's scroll, kept on the selected row.
     scroll: gpui_kit::ScrollHandle,
-    /// Picking where to forward this message (instance, channel, message) to.
-    forward: Option<(InstanceId, Id, Id)>,
+    picking: Option<Picking>,
     _events: Subscription,
 }
 
@@ -184,7 +198,7 @@ pub fn forward_entries(store: &Store, inst: &InstanceId) -> Vec<Entry> {
 
 impl Shell {
     pub fn open_command_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let entries = {
+        let mut entries = {
             let store = self.core.store();
             let instances: Vec<(InstanceId, String)> = self
                 .core
@@ -201,6 +215,25 @@ impl Shell {
                 .collect();
             entries(&store, &instances, &self.themes, &self.config.keys)
         };
+        for (plugin, command) in self.plugin_commands() {
+            entries.push(Entry {
+                label: match command.description.is_empty() {
+                    true => command.name.clone(),
+                    false => command.description,
+                },
+                detail: format!("/{}", command.name),
+                command: Command::Plugin(plugin, command.name),
+                section: Section::Plugins,
+            });
+        }
+        for (plugin, panel, title) in self.plugin_panels() {
+            entries.push(Entry {
+                label: title,
+                detail: "Panel".into(),
+                command: Command::PluginPanel(plugin, panel),
+                section: Section::Plugins,
+            });
+        }
         self.show_command_bar(
             entries,
             "Jump to a channel, a person or an action…",
@@ -223,7 +256,31 @@ impl Shell {
         self.show_command_bar(
             entries,
             "Forward to a channel or a DM…",
-            Some((inst, channel, message)),
+            Some(Picking::Forward(inst, channel, message)),
+            window,
+            cx,
+        );
+    }
+
+    /// The command bar listing the chats a plugin may work in.
+    pub(crate) fn open_plugin_pick(
+        &mut self,
+        plugin: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = {
+            let store = self.core.store();
+            self.core
+                .instance_ids()
+                .iter()
+                .flat_map(|inst| forward_entries(&store, inst))
+                .collect()
+        };
+        self.show_command_bar(
+            entries,
+            "Pick a chat for the plugin…",
+            Some(Picking::Plugin(plugin)),
             window,
             cx,
         );
@@ -233,7 +290,7 @@ impl Shell {
         &mut self,
         entries: Vec<Entry>,
         placeholder: &'static str,
-        forward: Option<(InstanceId, Id, Id)>,
+        picking: Option<Picking>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -263,7 +320,7 @@ impl Shell {
             shown: Vec::new(),
             selected: 0,
             scroll: gpui_kit::ScrollHandle::new(),
-            forward,
+            picking,
             _events: events,
         };
         bar.filter("");
@@ -274,13 +331,18 @@ impl Shell {
 
     pub fn run_command_bar(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         let command = self.command_bar.as_ref().and_then(|bar| bar.command(n));
-        let forward = self
+        let picking = self
             .command_bar
             .as_ref()
-            .and_then(|bar| bar.forward.clone());
+            .and_then(|bar| bar.picking.clone());
         self.close_later("command-bar", |s| s.command_bar = None, cx);
-        if let (Some((inst, from, message)), Some(Command::Open(_, to))) = (forward, &command) {
-            self.forward_message(inst, from, message, *to, cx);
+        if let (Some(picking), Some(Command::Open(at, to))) = (picking, &command) {
+            match picking {
+                Picking::Forward(inst, from, message) => {
+                    self.forward_message(inst, from, message, *to, cx);
+                }
+                Picking::Plugin(plugin) => self.plugin_picked(&plugin, at, *to, cx),
+            }
             cx.notify();
             return;
         }
@@ -299,6 +361,12 @@ impl Shell {
                 self.open_space_settings(inst, space, SpaceTab::Overview, window, cx);
             }
             Some(Command::Results(key)) => self.open_results(key, window, cx),
+            Some(Command::Plugin(plugin, name)) => {
+                self.run_plugin_command(Some(&plugin), &name, "", cx);
+            }
+            Some(Command::PluginPanel(plugin, panel)) => {
+                self.open_plugin_panel(plugin, panel, window, cx);
+            }
             Some(Command::Menu(target, action)) => self.menu_action(target, action, window, cx),
             None => {}
         }

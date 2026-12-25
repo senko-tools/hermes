@@ -34,11 +34,13 @@ pub enum Overlay {
     Form,
     NewDm,
     AddInstance,
+    PluginQuestion,
+    PluginPanel,
 }
 
 impl Overlay {
     /// Every overlay, in the order Escape closes them: what sits on top first.
-    pub const ESCAPE_ORDER: [Overlay; 23] = [
+    pub const ESCAPE_ORDER: [Overlay; 25] = [
         Overlay::KeysDialog,
         Overlay::Crop,
         Overlay::MediaFull,
@@ -59,6 +61,8 @@ impl Overlay {
         Overlay::KeyLinkPrompt,
         Overlay::UpdateNotes,
         Overlay::TimeCodes,
+        Overlay::PluginQuestion,
+        Overlay::PluginPanel,
         Overlay::Form,
         Overlay::NewDm,
         Overlay::AddInstance,
@@ -102,6 +106,8 @@ impl Shell {
                 self.update_notes_open && self.update.is_some() && !gone("update-notes")
             }
             Overlay::TimeCodes => self.time_codes_open && !gone(crate::time_codes::POPUP),
+            Overlay::PluginQuestion => self.plugin_question_open() && !gone(crate::plugins::DIALOG),
+            Overlay::PluginPanel => self.plugin_panel_open() && !gone(crate::plugins::PANEL),
             Overlay::Form => self.form.is_some() && !gone("form"),
             Overlay::NewDm => self.new_dm.is_some() && !gone("new-dm"),
             Overlay::AddInstance => self.add_instance.is_some() && !gone(crate::setup::DIALOG),
@@ -155,6 +161,8 @@ impl Shell {
             Overlay::TimeCodes => {
                 self.close_later(crate::time_codes::POPUP, |s| s.time_codes_open = false, cx);
             }
+            Overlay::PluginQuestion => self.close_plugin_question(cx),
+            Overlay::PluginPanel => self.close_plugin_panel(cx),
             Overlay::Form => self.close_later("form", |s| s.form = None, cx),
             Overlay::NewDm => self.close_later("new-dm", |s| s.new_dm = None, cx),
             Overlay::AddInstance => self.close_setup(cx),
@@ -189,6 +197,6 @@ mod tests {
         }
         // Adding a variant without placing it here fails to compile in `overlay_open`'s
         // match, and this length keeps the two together.
-        assert_eq!(order.len(), 23);
+        assert_eq!(order.len(), 25);
     }
 }

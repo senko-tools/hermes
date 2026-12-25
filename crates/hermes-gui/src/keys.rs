@@ -96,6 +96,10 @@ impl Shell {
             cx.notify();
             return;
         }
+        if self.plugin_key(keystroke, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Typing while nothing has the keyboard goes into the open channel's message box, as in
         // other chat apps.
         if !typing && !(m.control || m.alt || m.platform) {
