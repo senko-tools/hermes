@@ -391,6 +391,7 @@ impl Shell {
                     this.start_upload(&drop_key, path.clone(), None, cx);
                 }
             }))
+            .children(self.read_by_bots(&key))
             .child(bottom)
             .into_any_element();
         Some((kind, bottom))

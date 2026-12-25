@@ -4,11 +4,13 @@ use hermes_client_core::bots::Zeroizing;
 use hermes_client_core::proto::api::UpdateMeRequest;
 use hermes_client_core::proto::bots::{BotProfile, Hears, OwnBot, SpaceBot};
 
+use hermes_client_core::store::InstanceStore;
+
 use super::*;
 use crate::settings::bots_tab::commands_line;
 
 /// What a bot can be allowed in a server, in words.
-const RIGHTS: [(Permissions, &str, &str); 3] = [
+const RIGHTS: [(Permissions, &str, &str); 4] = [
     (
         Permissions::SEND_MESSAGES,
         "Write messages",
@@ -24,6 +26,11 @@ const RIGHTS: [(Permissions, &str, &str); 3] = [
         Permissions::BAN_MEMBERS,
         "Ban people",
         "Only those you could.",
+    ),
+    (
+        Permissions::MANAGE_MESSAGES,
+        "Delete messages",
+        "Anyone's, in the channels it reads. Which those are is asked for on its own.",
     ),
 ];
 const JOINS: (&str, &str) = ("Hear who joins and leaves", "To greet people, for example.");
@@ -48,6 +55,15 @@ pub fn allowed_line(bot: &SpaceBot) -> String {
         return "Can only answer whoever asks, privately".to_owned();
     }
     format!("Can {}", all.join(", "))
+}
+
+/// The channels a bot reads in a server, of those I see.
+pub fn reads_line(s: &InstanceStore, bot: &SpaceBot) -> Option<String> {
+    let names: Vec<String> = (bot.reads.iter())
+        .filter_map(|id| s.channel(*id))
+        .map(|c| format!("#{}", c.name.as_deref().unwrap_or("?")))
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// A key that was just made for a bot, on its way to the page that shows it once.
@@ -193,6 +209,61 @@ impl Shell {
         self.finish(fields);
     }
 
+    /// Which channels a bot reads. Asked for apart from everything else it may do.
+    pub fn open_form_bot_reads(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        bot: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = {
+            let store = self.core.store();
+            let Some(s) = store.instance(&inst) else {
+                return;
+            };
+            let here = s.space_bots.get(&space).into_iter().flatten();
+            let Some(here) = here.into_iter().find(|b| b.bot.user.id == bot) else {
+                return;
+            };
+            let mut channels: Vec<_> = (s.spaces.get(&space).into_iter())
+                .flat_map(|state| state.channels.values())
+                .filter(|c| c.kind == ChannelKind::Text && s.channel_encrypted(c.id))
+                .collect();
+            channels.sort_by_key(|c| (c.position, c.id));
+            let channels: Vec<(Id, String, bool)> = (channels.into_iter())
+                .map(|c| {
+                    let name = format!("#{}", c.name.as_deref().unwrap_or("?"));
+                    (c.id, name, here.reads.contains(&c.id))
+                })
+                .collect();
+            let name = here.bot.user.name().to_owned();
+            (name, here.bot.owner.handle(), channels)
+        };
+        let (name, owner, channels) = found;
+        let purpose = Purpose::BotReads {
+            inst,
+            bot,
+            channels: channels.iter().map(|(id, _, on)| (*id, *on)).collect(),
+        };
+        let text = if channels.is_empty() {
+            "There is no encrypted text channel here for it to read.".to_owned()
+        } else {
+            format!(
+                "Everything written in the channels you tick goes to {name} from now on, and with \
+                 it to whoever runs it: {owner}. It never gets what was written before. Everyone \
+                 there sees that it reads, and it ends when you no longer manage this server."
+            )
+        };
+        let form = Form::new(purpose, format!("What {name} reads"), "Save").text(text);
+        let mut fields = Self::fields(form, window, cx);
+        for (_, name, on) in &channels {
+            fields = fields.check(name, "", *on);
+        }
+        self.finish(fields);
+    }
+
     pub fn open_form_remove_bot(
         &mut self,
         inst: InstanceId,
@@ -318,6 +389,27 @@ impl Shell {
                 self.form_call(cx, async move {
                     let bot = (core.put_space_bot(&inst, space, bot, rights, hears)).await?;
                     Ok(format!("{} is in the server", bot.bot.user.name()))
+                });
+            }
+            Purpose::BotReads {
+                inst,
+                bot,
+                channels,
+            } => {
+                let changed: Vec<(Id, bool)> = (channels.into_iter().enumerate())
+                    .map(|(i, (channel, before))| (channel, before, form.checked(i)))
+                    .filter(|(_, before, now)| before != now)
+                    .map(|(channel, _, now)| (channel, now))
+                    .collect();
+                self.form_call(cx, async move {
+                    for (channel, reads) in changed {
+                        if reads {
+                            core.let_bot_read(&inst, channel, bot).await?;
+                        } else {
+                            core.stop_bot_reading(&inst, channel, bot).await?;
+                        }
+                    }
+                    Ok("Saved".to_owned())
                 });
             }
             Purpose::RemoveBot { inst, space, bot } => self.form_call(cx, async move {

@@ -204,6 +204,19 @@ impl Shell {
         );
     }
 
+    /// Says which bots read the channel, for as long as they do.
+    pub(super) fn read_by_bots(&self, key: &ChannelKey) -> Option<AnyElement> {
+        let store = self.core.store();
+        let readers = store.instance(&key.0)?.readers(key.1);
+        let names: Vec<&str> = readers.iter().map(|b| b.user.name()).collect();
+        let text = match names.as_slice() {
+            [] => return None,
+            [one] => format!("{one} is a bot and reads this channel."),
+            several => format!("{} are bots and read this channel.", several.join(", ")),
+        };
+        Some(robot_line(text).px(px(20.)).pt(px(4.)).into_any_element())
+    }
+
     /// Says which bots get the message that is being written, before it is sent.
     pub(super) fn bots_get_this(&self, key: &ChannelKey, text: &str) -> Option<AnyElement> {
         if !text.contains('@') {
@@ -212,27 +225,30 @@ impl Shell {
         let store = self.core.store();
         let s = store.instance(&key.0)?;
         let markup = view::resolve_mentions(s, key.1, text);
-        let bots = hermes_client_core::bots::named_bots(s, key.1, &markup);
+        let mut bots = hermes_client_core::bots::named_bots(s, key.1, &markup);
+        // Those that read the channel get everything, which is said there.
+        let readers = s.readers(key.1);
+        bots.retain(|b| !readers.iter().any(|r| r.user.id == b.user.id));
         let names: Vec<&str> = bots.iter().map(|b| b.user.name()).collect();
         let note = match names.as_slice() {
             [] => return None,
             [one] => format!("{one} is a bot and will get this message."),
             several => format!("{} are bots and will get this message.", several.join(", ")),
         };
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(8.))
-                .pb(px(4.))
-                .text_size(theme::secondary_size())
-                .text_color(theme::text_secondary())
-                .child(assets::icon(assets::ROBOT, 16., theme::accent()))
-                .child(div().min_w_0().truncate().child(note))
-                .into_any_element(),
-        )
+        Some(robot_line(note).px(px(8.)).into_any_element())
     }
+}
+
+fn robot_line(text: String) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .pb(px(4.))
+        .text_size(theme::secondary_size())
+        .text_color(theme::text_secondary())
+        .child(assets::icon(assets::ROBOT, 16., theme::accent()))
+        .child(div().min_w_0().truncate().child(text))
 }
 
 #[cfg(test)]

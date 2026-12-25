@@ -223,6 +223,10 @@ impl Shell {
             let known = s.bot(user).map(|b| &b.owner).or_else(|| s.user(owner));
             known.map_or_else(|| "someone here".to_owned(), |u| u.handle())
         });
+        let here = card.space.and_then(|space| s.space_bots.get(&space));
+        let reads = here
+            .and_then(|bots| bots.iter().find(|b| b.bot.user.id == user))
+            .and_then(|bot| crate::form::reads_line(s, bot));
         let with_bio = s.has_feature(hermes_client_core::proto::compat::features::BIO);
         let editing = card.field.as_ref().map(|f| (f.field, f.input.clone()));
         let member = card
@@ -290,6 +294,7 @@ impl Shell {
             status,
             mine,
             bot_of,
+            reads,
             with_bio,
             editing,
             joined,
@@ -388,6 +393,7 @@ impl Shell {
         }
         let plain = [
             ("Bot of", f.bot_of.clone()),
+            ("Reads", f.reads.clone()),
             ("Member since", f.joined.clone()),
             ("Your note", self.core.note(&f.inst, f.user)),
             ("Last online", f.last_online.clone()),
@@ -725,6 +731,8 @@ struct ProfileFacts {
     mine: bool,
     /// For a bot: whose it is.
     bot_of: Option<String>,
+    /// The channels it reads in this server, of those I see.
+    reads: Option<String>,
     with_bio: bool,
     /// The field of my card being changed, and its input.
     editing: Option<(ProfileField, FieldInput)>,

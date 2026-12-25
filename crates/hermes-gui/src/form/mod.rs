@@ -21,7 +21,7 @@ use crate::theme::{self, px};
 use crate::ui::ButtonKind;
 
 mod bots;
-pub use bots::{NewBotKey, allowed_line};
+pub use bots::{NewBotKey, allowed_line, reads_line};
 mod fields;
 mod open;
 mod render;
@@ -166,6 +166,12 @@ pub enum Purpose {
         inst: InstanceId,
         space: Id,
         bot: Id,
+    },
+    /// Which channels a bot reads: each that is asked for, and whether it does now.
+    BotReads {
+        inst: InstanceId,
+        bot: Id,
+        channels: Vec<(Id, bool)>,
     },
     RemoveBot {
         inst: InstanceId,

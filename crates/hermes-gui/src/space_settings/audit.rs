@@ -85,6 +85,22 @@ pub fn describe(s: &InstanceStore, space: Id, entry: &AuditEntry) -> (String, St
         A::BotRemove => format!("removed the bot {t}"),
         A::Unknown => format!("did something this version of Hermes doesn't know ({t})"),
     };
+    let what = match (&entry.action, entry.details["reads"].as_bool()) {
+        (A::BotUpdate, Some(reads)) => {
+            let id = entry.details["channel_id"]
+                .as_str()
+                .and_then(|c| c.parse().ok());
+            let name = id.and_then(|id| s.channel(id)).and_then(|c| c.name.clone());
+            let channel = name.map_or_else(|| "a channel".to_owned(), |name| format!("#{name}"));
+            let how = if reads { "let" } else { "stopped" };
+            let to = if reads { "read" } else { "reading" };
+            return (
+                format!("{actor} {how} the bot {t} {to} {channel}"),
+                String::new(),
+            );
+        }
+        _ => what,
+    };
     let details = match entry.details.as_object() {
         Some(map) if !map.is_empty() => {
             if let Some(reason) = map.get("reason").and_then(|r| r.as_str()) {

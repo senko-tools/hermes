@@ -25,8 +25,9 @@ impl Shell {
         )
         .into_any_element();
         let text = Some(
-            "A bot sees only the commands, button presses and messages sent to it, never what people \
-             write to each other. It can't do more here than whoever added it.",
+            "A bot sees only the commands, button presses and messages sent to it, not what people \
+             write to each other, unless you let it read a channel. It can't do more here than \
+             whoever added it.",
         );
         let bots = s.space_bots.get(&space).map_or(&[][..], Vec::as_slice);
         if bots.is_empty() {
@@ -57,7 +58,7 @@ impl Shell {
             bot.owner.handle(),
             s.display_name(Some(space), here.added_by)
         );
-        let (change, remove) = (inst.clone(), inst.clone());
+        let (reading, change, remove) = (inst.clone(), inst.clone(), inst.clone());
         let (profile, name) = (bot.clone(), bot.user.name().to_owned());
         let now = (here.permissions, here.hears);
         div()
@@ -83,6 +84,12 @@ impl Shell {
                     .child(muted(by))
                     .child(muted(format!("Commands: {}", commands_line(bot))))
                     .child(muted(crate::form::allowed_line(here)))
+                    .children(crate::form::reads_line(s, here).map(|channels| {
+                        div()
+                            .text_size(theme::secondary_size())
+                            .text_color(theme::accent())
+                            .child(format!("Reads {channels}"))
+                    }))
                     .when(!less.is_empty(), |d| {
                         d.child(
                             div()
@@ -95,6 +102,17 @@ impl Shell {
                         )
                     }),
             )
+            .child(crate::ui::button(
+                self,
+                format!("space-bot-reads-{id}"),
+                "Reading…",
+                ButtonKind::Secondary,
+                true,
+                move |this, window, cx| {
+                    this.open_form_bot_reads(reading.clone(), space, id, window, cx);
+                },
+                cx,
+            ))
             .child(crate::ui::button(
                 self,
                 format!("space-bot-allow-{id}"),

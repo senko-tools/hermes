@@ -149,6 +149,7 @@ impl Shell {
             | Purpose::DeleteBot { .. }
             | Purpose::AddBot { .. }
             | Purpose::AllowBot { .. }
+            | Purpose::BotReads { .. }
             | Purpose::RemoveBot { .. }) => self.submit_bot_form(form, purpose, cx),
             purpose @ (Purpose::CreateCategory { .. } | Purpose::CreateChannel { .. }) => {
                 self.submit_create_channel(form, purpose, cx)
