@@ -1,8 +1,8 @@
 //! My own bots: making one, its key, its name and picture (docs/bots.md).
 
-use hermes_client_core::bots::{self, Zeroizing};
 use hermes_client_core::proto::bots::{BotProfile, OwnBot};
 use hermes_client_core::proto::compat::features;
+use hermes_client_core::{bots, e2ee::Zeroizing};
 
 use super::*;
 use crate::form::NewBotKey;

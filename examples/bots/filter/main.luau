@@ -45,7 +45,7 @@ bot.command {
 			table.insert(all, word)
 			bot.storage.set("words", all)
 		end
-		call.whisper(`Messages with "{word}" are deleted from now on.`)
+		call.whisper(`Messages with "{word}" are deleted from now on, except from those who may delete messages.`)
 	end,
 }
 

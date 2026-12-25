@@ -1,6 +1,6 @@
 //! The forms about bots: my own, and those of a server.
 
-use hermes_client_core::bots::Zeroizing;
+use hermes_client_core::e2ee::Zeroizing;
 use hermes_client_core::proto::api::UpdateMeRequest;
 use hermes_client_core::proto::bots::{BotProfile, Hears, OwnBot, SpaceBot};
 

@@ -23,7 +23,7 @@ use hermes_proto::markup::extract_mentions;
 use hermes_proto::models::Message;
 use tokio::sync::watch;
 
-type Key = hermes_client_core::bots::Zeroizing<[u8; 32]>;
+type Key = hermes_client_core::e2ee::Zeroizing<[u8; 32]>;
 
 /// How far a call's own clock may be from this computer's. An older one may be the server
 /// passing on something it kept.

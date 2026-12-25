@@ -108,24 +108,8 @@ impl Shell {
         if !form.text.is_empty() {
             content.push(paragraph(form.text.clone()).into_any_element());
         }
-        let fields: Vec<AnyElement> = (form.fields.iter().enumerate())
-            .map(|(i, field)| render_field(self, i, field, cx))
-            .collect();
-        if matches!(form.purpose, Purpose::BotReads { .. }) {
-            // A server can have many channels.
-            content.push(
-                div()
-                    .id("form-fields")
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .max_h(px(300.))
-                    .overflow_y_scroll()
-                    .children(fields)
-                    .into_any_element(),
-            );
-        } else {
-            content.extend(fields);
+        for (i, field) in form.fields.iter().enumerate() {
+            content.push(render_field(self, i, field, cx));
         }
         if let Some(error) = &form.error {
             content.push(error_line(self, "form-error", error.clone(), cx).into_any_element());

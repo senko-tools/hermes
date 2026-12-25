@@ -16,7 +16,7 @@ use hermes_proto::id::Id;
 use hermes_proto::models::ChannelKind;
 use hermes_proto::permissions::Permissions;
 use serde_json::Value;
-pub use zeroize::Zeroizing;
+use zeroize::Zeroizing;
 
 use crate::bot_key::BotKey;
 use crate::core::{Core, CoreError, Result, now_ms, uuid_v4};
