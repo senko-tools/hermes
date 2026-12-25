@@ -464,7 +464,16 @@ pub async fn send(
         super::dms::reopen(&state, channel_id).await?;
     }
 
-    let mut message = one_to_wire(&state, row, auth.user_id).await?;
+    let parts = messages::Parts {
+        files: !attachment_ids.is_empty(),
+        reactions: false,
+        mentions: !resolved.mentions.is_empty(),
+        poll: poll.is_some(),
+    };
+    let mut message = messages::parts_to_wire(&state, vec![row], auth.user_id, parts)
+        .await?
+        .pop()
+        .ok_or_else(|| Error::internal("message disappeared while loading"))?;
     message.nonce = Some(req.nonce);
     // The nonce goes only to the author's sessions.
     state.publish_except(

@@ -125,7 +125,7 @@ async fn connection(state: Arc<AppState>, socket: WebSocket, ip: IpAddr) {
 
 /// Something the attached session wants written.
 enum Outgoing {
-    Frame(Arc<str>),
+    Frame(bus::Frame),
     Close(CloseCode),
 }
 
@@ -236,7 +236,7 @@ impl Connection {
                 }
                 out = outgoing(&mut self.attached) => match out {
                     Outgoing::Frame(frame) => {
-                        if let Err(end) = self.send_text(&frame).await {
+                        if let Err(end) = self.send_text(frame.text()).await {
                             return end;
                         }
                     }
@@ -340,7 +340,7 @@ impl Connection {
             serde_json::to_string(&ServerMessage::control(ServerEvent::Ready(Box::new(ready))))
                 .expect("server messages always serialize");
         self.state.gateway.ready_sent(json.len());
-        self.send_text(&json).await
+        self.send_text(json).await
     }
 
     async fn resume(&mut self, resume: Resume) -> Result<(), End> {
@@ -364,7 +364,7 @@ impl Connection {
                 self.heard_from();
                 presence::connected(&self.state, user_id);
                 for frame in replay {
-                    self.send_text(&frame).await?;
+                    self.send_text(frame.text()).await?;
                 }
                 self.send_control(ServerEvent::Resumed {}).await
             }
@@ -379,10 +379,10 @@ impl Connection {
     async fn send_control(&mut self, event: ServerEvent) -> Result<(), End> {
         let json = serde_json::to_string(&ServerMessage::control(event))
             .expect("server messages always serialize");
-        self.send_text(&json).await
+        self.send_text(json).await
     }
 
-    async fn send_text(&mut self, text: &str) -> Result<(), End> {
+    async fn send_text(&mut self, text: String) -> Result<(), End> {
         match tokio::time::timeout(SEND_TIMEOUT, self.socket.send(Message::Text(text.into()))).await
         {
             Ok(Ok(())) => Ok(()),

@@ -102,6 +102,32 @@ pub async fn to_wire(
     rows: Vec<MessageRow>,
     viewer: Id,
 ) -> Result<Vec<Message>, sqlx::Error> {
+    let all = Parts {
+        files: true,
+        reactions: true,
+        mentions: true,
+        poll: true,
+    };
+    parts_to_wire(state, rows, viewer, all).await
+}
+
+/// What messages can have besides their row. A message made just now is known not to have most
+/// of them, so they are not looked up.
+#[derive(Debug, Clone, Copy)]
+pub struct Parts {
+    pub files: bool,
+    pub reactions: bool,
+    pub mentions: bool,
+    pub poll: bool,
+}
+
+/// [`to_wire`], looking up only `parts`.
+pub async fn parts_to_wire(
+    state: &AppState,
+    rows: Vec<MessageRow>,
+    viewer: Id,
+    parts: Parts,
+) -> Result<Vec<Message>, sqlx::Error> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -119,11 +145,18 @@ pub async fn to_wire(
         .map(|(id, author_id, content, deleted)| (id, (author_id, content, deleted)))
         .collect();
     let mut attachments: HashMap<Id, Vec<Attachment>> = HashMap::new();
-    for (message_id, attachment) in db::messages::attachments(db, &ids).await? {
-        attachments.entry(message_id).or_default().push(attachment);
+    if parts.files {
+        for (message_id, attachment) in db::messages::attachments(db, &ids).await? {
+            attachments.entry(message_id).or_default().push(attachment);
+        }
     }
     let mut reactions: HashMap<Id, Vec<ReactionSummary>> = HashMap::new();
-    for c in db::messages::reaction_counts(db, &ids, viewer).await? {
+    let counts = if parts.reactions {
+        db::messages::reaction_counts(db, &ids, viewer).await?
+    } else {
+        Vec::new()
+    };
+    for c in counts {
         reactions
             .entry(c.message_id)
             .or_default()
@@ -133,12 +166,16 @@ pub async fn to_wire(
                 me: c.me,
             });
     }
-    let mut mentions: HashMap<Id, Mentions> = db::messages::mentions(db, &ids)
-        .await?
-        .into_iter()
-        .collect();
+    let mut mentions: HashMap<Id, Mentions> = if parts.mentions {
+        let found = db::messages::mentions(db, &ids).await?;
+        found.into_iter().collect()
+    } else {
+        HashMap::new()
+    };
 
-    let mut polls: HashMap<Id, Poll> = {
+    let mut polls: HashMap<Id, Poll> = if !parts.poll {
+        HashMap::new()
+    } else {
         let mut conn = db.acquire().await?;
         let found = db::polls::of_messages(&mut conn, &ids, viewer).await?;
         found.into_iter().collect()

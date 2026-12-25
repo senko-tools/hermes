@@ -2,8 +2,8 @@
 //! dispatch events to the sessions of an [`Audience`].
 //!
 //! An event is serialized once. Each session numbers it with its own sequence, so a frame is
-//! `{"s":N,` followed by the shared body, stored as an `Arc<str>` in the resume buffer and pushed
-//! into the session's bounded queue. A full queue closes the connection with 4009; the client
+//! `{"s":N,` followed by the shared body ([`Frame`]), stored in the resume buffer and pushed into
+//! the session's bounded queue. A full queue closes the connection with 4009; the client
 //! then resumes from the buffer.
 //!
 //! Sessions are indexed by ID (for `resume`) and by user (for delivering events). Lock order:
@@ -204,17 +204,30 @@ struct SessionInner {
     next_conn_id: u64,
 }
 
+/// One event as a session gets it: its number, and the body all sessions share. The text is put
+/// together as it is sent, so waiting events are in memory once, not once per session.
+#[derive(Debug, Clone)]
+pub struct Frame {
+    seq: u64,
+    body: Arc<str>,
+}
+
+impl Frame {
+    pub fn text(&self) -> String {
+        format!("{{\"s\":{},{}", self.seq, self.body)
+    }
+}
+
 #[derive(Debug)]
 struct Buffered {
-    seq: u64,
-    frame: Arc<str>,
+    frame: Frame,
     at: Instant,
 }
 
 #[derive(Debug)]
 struct Conn {
     id: u64,
-    frames: mpsc::Sender<Arc<str>>,
+    frames: mpsc::Sender<Frame>,
     close: watch::Sender<Option<CloseCode>>,
 }
 
@@ -223,7 +236,7 @@ struct Conn {
 pub struct Attached {
     pub session: Arc<Session>,
     pub conn_id: u64,
-    pub frames: mpsc::Receiver<Arc<str>>,
+    pub frames: mpsc::Receiver<Frame>,
     /// Becomes `Some(code)` when the server wants the connection closed.
     pub close: watch::Receiver<Option<CloseCode>>,
 }
@@ -357,7 +370,7 @@ impl Gateway {
         session_id: &str,
         auth_session_id: Id,
         last_seq: u64,
-    ) -> Result<(Attached, Vec<Arc<str>>), ResumeError> {
+    ) -> Result<(Attached, Vec<Frame>), ResumeError> {
         let now = Instant::now();
         let window = self.timings.resume_window;
         let session = {
@@ -377,7 +390,7 @@ impl Gateway {
             return Err(ResumeError::SeqAhead);
         }
         inner.prune(now, &self.timings);
-        let oldest_kept = inner.buffer.front().map_or(inner.seq + 1, |b| b.seq);
+        let oldest_kept = inner.buffer.front().map_or(inner.seq + 1, |b| b.frame.seq);
         if last_seq + 1 < oldest_kept {
             drop(inner);
             lock(&self.sessions).remove(session_id);
@@ -386,7 +399,7 @@ impl Gateway {
         let replay = inner
             .buffer
             .iter()
-            .filter(|b| b.seq > last_seq)
+            .filter(|b| b.frame.seq > last_seq)
             .map(|b| b.frame.clone())
             .collect();
         if let Some(old) = inner.conn.take() {
@@ -455,7 +468,7 @@ impl Gateway {
         if targets.is_empty() {
             return;
         }
-        let body = event_body(event);
+        let body: Arc<str> = event_body(event).into();
         let now = Instant::now();
         let expired: Vec<&Arc<Session>> = targets
             .iter()
@@ -493,17 +506,18 @@ impl Session {
 
     /// Numbers, buffers and queues one event. Returns `false` (and does nothing) if the
     /// session's resume window has passed.
-    fn push(&self, body: &str, now: Instant, timings: &Timings) -> bool {
+    fn push(&self, body: &Arc<str>, now: Instant, timings: &Timings) -> bool {
         let mut inner = lock(&self.inner);
         if inner.expired(now, timings.resume_window) {
             return false;
         }
         inner.seq += 1;
-        let frame: Arc<str> = format!("{{\"s\":{},{body}", inner.seq).into();
-        let seq = inner.seq;
-        inner.buffered_bytes += frame.len();
+        let frame = Frame {
+            seq: inner.seq,
+            body: body.clone(),
+        };
+        inner.buffered_bytes += body.len();
         inner.buffer.push_back(Buffered {
-            seq,
             frame: frame.clone(),
             at: now,
         });
@@ -558,7 +572,7 @@ impl SessionInner {
             let Some(dropped) = self.buffer.pop_front() else {
                 break;
             };
-            self.buffered_bytes -= dropped.frame.len();
+            self.buffered_bytes -= dropped.frame.body.len();
         }
     }
 }
@@ -575,8 +589,8 @@ mod tests {
         ServerEvent::DmDelete { id: Id(n) }
     }
 
-    fn seq_of(frame: &str) -> u64 {
-        let msg: ServerMessage = serde_json::from_str(frame).unwrap();
+    fn seq_of(frame: &Frame) -> u64 {
+        let msg: ServerMessage = serde_json::from_str(&frame.text()).unwrap();
         msg.s.unwrap()
     }
 
@@ -588,8 +602,8 @@ mod tests {
         gw.send(&HashSet::from([ALICE]), None, &event(1));
         gw.send(&HashSet::from([ALICE, BOB]), None, &event(2));
         let frames: Vec<_> = std::iter::from_fn(|| a.frames.try_recv().ok()).collect();
-        assert_eq!(frames.iter().map(|f| seq_of(f)).collect::<Vec<_>>(), [1, 2]);
-        let msg: ServerMessage = serde_json::from_str(&frames[1]).unwrap();
+        assert_eq!(frames.iter().map(seq_of).collect::<Vec<_>>(), [1, 2]);
+        let msg: ServerMessage = serde_json::from_str(&frames[1].text()).unwrap();
         assert_eq!(msg, ServerMessage::dispatch(2, event(2)));
         assert_eq!(seq_of(&b.frames.try_recv().unwrap()), 1);
         // `except` skips a user.
@@ -619,7 +633,7 @@ mod tests {
             ResumeError::SeqAhead
         );
         let (mut b, replay) = gw.resume(&id, Id(10), 1).unwrap();
-        assert_eq!(replay.iter().map(|f| seq_of(f)).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(replay.iter().map(seq_of).collect::<Vec<_>>(), [2, 3]);
         assert!(gw.is_connected(ALICE));
         gw.send(&HashSet::from([ALICE]), None, &event(4));
         assert_eq!(seq_of(&b.frames.try_recv().unwrap()), 4);
