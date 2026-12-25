@@ -251,6 +251,11 @@ warned_unencrypted = []
 # Kept by Hermes: you were asked about a recovery key.
 recovery_suggested = false
 
+[plugins]
+# Also allows plugins that are programs of their own. They are not locked in: they can read and
+# change everything you can, on this computer and in Hermes. Leave it off unless you made them.
+allow_unsafe = false
+
 # Shortcuts, as action = "keys". The names are listed in Settings, Keybinds, and in the user guide.
 [keys]
 command_bar = "Ctrl+K"

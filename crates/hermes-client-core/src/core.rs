@@ -65,6 +65,11 @@ pub enum CoreEvent {
         inst: InstanceId,
         notification: Notification,
     },
+    /// A new message in a chat asked for with [`Core::follow_chats`].
+    NewMessage {
+        inst: InstanceId,
+        message: Box<Message>,
+    },
     IncomingCall {
         inst: InstanceId,
         channel: Id,
@@ -496,6 +501,8 @@ pub(crate) struct Inner {
     /// The messages notified about lately, as (server, message), so a message two of my
     /// accounts on one server both see notifies once (#100).
     notified: Mutex<std::collections::VecDeque<(String, Id)>>,
+    /// The chats whose new messages are told ([`CoreEvent::NewMessage`]).
+    followed: Mutex<HashSet<(InstanceId, Id)>>,
 }
 
 /// How many notified messages [`Inner::notified`] remembers.
@@ -643,6 +650,7 @@ impl Core {
                 pictures: Default::default(),
                 backups: Default::default(),
                 notified: Mutex::default(),
+                followed: Mutex::default(),
             }),
         };
         core.spawn_ticker();
@@ -1706,6 +1714,18 @@ impl Core {
             }
             _ => {}
         }
+        let followed = match &event {
+            ServerEvent::MessageCreate(m)
+                if self
+                    .inner
+                    .followed
+                    .lock_any()
+                    .contains(&(inst.to_owned(), m.channel_id)) =>
+            {
+                Some(m.clone())
+            }
+            _ => None,
+        };
         // The store takes the event: keep what the notification checks need, only when they run.
         let notify = self.notifications_enabled();
         let message = match &event {
@@ -1727,6 +1747,12 @@ impl Core {
             return;
         };
         self.changed(inst, changed);
+        if let Some(message) = followed {
+            self.emit(CoreEvent::NewMessage {
+                inst: inst.to_owned(),
+                message: Box::new(message),
+            });
+        }
         if let Some(message) = message {
             self.maybe_notify(inst, &message, now);
         }
@@ -1745,6 +1771,11 @@ impl Core {
                 });
             }
         }
+    }
+
+    /// From now on new messages in these chats, and only these, come as [`CoreEvent::NewMessage`].
+    pub fn follow_chats(&self, chats: HashSet<(InstanceId, Id)>) {
+        *self.inner.followed.lock_any() = chats;
     }
 
     /// Only called while notifications are on.

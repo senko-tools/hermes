@@ -29,6 +29,7 @@ pub mod os_open;
 pub mod password;
 pub mod picture;
 mod picture_cache;
+pub mod plugin_net;
 pub mod profile;
 pub mod read_marks;
 pub mod remote_file;

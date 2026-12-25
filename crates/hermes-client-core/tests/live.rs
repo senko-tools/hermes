@@ -122,6 +122,23 @@ async fn probe_pin_register_and_chat() {
         assert_eq!(w.messages.last().unwrap().content, "hello bob");
     }
 
+    // Only chats asked for are told, and with the readable text.
+    alice.follow_chats([(inst.clone(), channel)].into());
+    bob.send_message(
+        &inst,
+        channel,
+        Draft {
+            content: "for the plugins".into(),
+            ..Draft::default()
+        },
+    )
+    .unwrap();
+    wait_for(&mut alice_events, "the new message", |e| {
+        matches!(e, CoreEvent::NewMessage { message, .. } if message.content == "for the plugins")
+    })
+    .await;
+    alice.follow_chats(Default::default());
+
     // A mention notifies Alice when the channel is not focused.
     alice.set_app_focused(false);
     bob.send_message(

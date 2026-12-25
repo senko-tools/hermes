@@ -647,6 +647,8 @@ impl App {
                     notification.author, notification.title, notification.preview
                 ));
             }
+            // Only for plugins, which the terminal client does not have.
+            CoreEvent::NewMessage { .. } => {}
             CoreEvent::IncomingCall {
                 inst,
                 channel,

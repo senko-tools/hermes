@@ -282,6 +282,7 @@ pub struct ClientConfig {
     pub voice: Voice,
     pub notifications: Notifications,
     pub privacy: Privacy,
+    pub plugins: Plugins,
     /// GUI keybinds, action = "key combo".
     pub keys: BTreeMap<String, String>,
     pub tui: Tui,
@@ -302,6 +303,7 @@ impl Default for ClientConfig {
             voice: Voice::default(),
             notifications: Notifications::default(),
             privacy: Privacy::default(),
+            plugins: Plugins::default(),
             keys: [
                 ("command_bar", "Ctrl+K"),
                 ("toggle_mute", "Ctrl+Shift+M"),
@@ -316,6 +318,14 @@ impl Default for ClientConfig {
             layout: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plugins {
+    /// Plugins that are programs of their own, with every right the person has, can be turned
+    /// on. Only here, not in the app.
+    pub allow_unsafe: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1557,7 +1567,7 @@ mode = \"push_to_talk\"
             std::fs::write(path, &page).unwrap();
         }
         let there = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
-        assert_eq!(there, page, "run it once with UPDATE_DOCS=1");
+        assert!(there == page, "run it once with UPDATE_DOCS=1");
     }
 
     #[test]

@@ -136,7 +136,7 @@ mod tests {
             std::fs::write(path, &page).unwrap();
         }
         let there = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
-        assert_eq!(there, page, "run it once with UPDATE_DOCS=1");
+        assert!(there == page, "run it once with UPDATE_DOCS=1");
     }
 
     #[test]
