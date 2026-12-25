@@ -35,7 +35,7 @@ async fn expired_sessions(state: &AppState, now: i64) -> Result<Vec<Id>, sqlx::E
         r#"SELECT id AS "id!" FROM (
              SELECT id, last_seen_at,
                     ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY last_seen_at DESC) AS place
-             FROM sessions
+             FROM sessions WHERE user_id NOT IN (SELECT user_id FROM bots)
            ) WHERE last_seen_at < ? OR place > ?"#,
         cutoff,
         max

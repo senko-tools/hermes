@@ -1,0 +1,590 @@
+//! Bots, with bots that try what they may not: read, act as a person, outlive their owner's or
+//! adder's rights, or answer people who asked nothing.
+
+use crate::common;
+
+use common::{TestServer, Ws, start, start_with};
+use hermes_proto::permissions::Permissions;
+use hermes_server::config::{RegistrationMode, WhoMakesBots};
+use reqwest::Method;
+use serde_json::{Value, json};
+
+struct Bot {
+    id: String,
+    token: String,
+}
+
+fn keys(n: u8) -> Value {
+    let mut device = common::device(n);
+    device["vouch"] = json!({ "by": "0".repeat(32), "signature": "vouched" });
+    json!({ "device": device })
+}
+
+async fn new_bot(server: &TestServer, owner: &str, name: &str, n: u8) -> Bot {
+    let made = server
+        .post("/users/@me/bots", Some(owner), json!({ "name": name }))
+        .await
+        .ok();
+    let id = made["user"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(made["has_key"], false);
+    let key = format!("/users/@me/bots/{id}/key");
+    let token = server.put(&key, Some(owner), keys(n)).await.ok()["token"].clone();
+    Bot {
+        id,
+        token: token.as_str().unwrap().to_owned(),
+    }
+}
+
+fn send_only() -> Value {
+    json!({ "permissions": common::bits(Permissions::SEND_MESSAGES) })
+}
+
+async fn add(server: &TestServer, by: &str, space: &str, bot: &Bot) {
+    let path = format!("/spaces/{space}/bots/{}", bot.id);
+    server.put(&path, Some(by), send_only()).await.ok();
+}
+
+fn sealed(epoch: Option<u32>) -> Value {
+    let mut value = json!({
+        "v": 2, "device": "d", "eph": "e", "nonce": common::nonce(), "ciphertext": "opaque",
+        "keys": [], "sig": "s",
+    });
+    if let Some(epoch) = epoch {
+        value["epoch"] = json!(epoch);
+    }
+    value
+}
+
+fn post(epoch: Option<u32>) -> Value {
+    json!({ "nonce": common::nonce(), "e2ee": sealed(epoch) })
+}
+
+fn call(name: &str) -> Value {
+    json!({ "call": name, "sealed": sealed(None) })
+}
+
+/// Gives a channel its first key, with the letterbox `by` says it has.
+async fn first_key(server: &TestServer, token: &str, by: &str, channel: &str) {
+    let device = common::device(1);
+    server
+        .put("/users/@me/devices", Some(token), device)
+        .await
+        .ok();
+    let id = format!("{:032x}", 1);
+    let key = json!({
+        "epoch": 1, "user_id": by, "device": id, "sender_id": by, "sender_device": id,
+        "eph": "e", "key": "k", "sig": "s",
+    });
+    let letterbox = json!({ "letterbox": { "epoch": 1, "key": "box" }, "user_id": by,
+                            "device": id, "sig": "s" });
+    server
+        .post(
+            &format!("/channels/{channel}/keys/epochs"),
+            Some(token),
+            json!({ "epoch": 1, "keys": [key], "letterbox": letterbox }),
+        )
+        .await
+        .ok();
+}
+
+async fn event(ws: &mut Ws, name: &str) -> Value {
+    loop {
+        let event = ws.next_event().await;
+        if event["op"] == name {
+            return event["d"].clone();
+        }
+    }
+}
+
+/// Every route of the API as `(method, path)`, read from the source so that none is missed.
+fn routes() -> Vec<(Method, String)> {
+    let source = include_str!("../../src/api/mod.rs");
+    // What is under /api/v1; the pages for browsers come after it.
+    let source = source.split(".route(\"/healthz\"").next().unwrap();
+    let mut found = Vec::new();
+    for route in source.split(".route(").skip(1) {
+        let mut quoted = route.split('"');
+        let path = quoted.nth(1).unwrap();
+        let handlers = &route[route.find(path).unwrap() + path.len()..];
+        for (name, method) in [
+            ("get(", Method::GET),
+            ("post(", Method::POST),
+            ("put(", Method::PUT),
+            ("patch(", Method::PATCH),
+            ("delete(", Method::DELETE),
+        ] {
+            let there = handlers.match_indices(name).any(|(at, _)| {
+                let before = handlers[..at].chars().next_back().unwrap_or(' ');
+                !before.is_alphanumeric() && before != '_' && before != ':'
+            });
+            if there {
+                let path: String = path
+                    .split('/')
+                    .map(|part| if part.starts_with('{') { "1000" } else { part })
+                    .collect::<Vec<_>>()
+                    .join("/");
+                found.push((method, path));
+            }
+        }
+    }
+    assert!(found.len() > 100, "only {} routes found", found.len());
+    found
+}
+
+/// Routes that ask nobody who they are.
+const OPEN_TO_ALL: &[&str] = &[
+    "/gateway",
+    "/instance",
+    "/auth/register",
+    "/auth/login",
+    "/auth/prelogin",
+    "/auth/email-code",
+    "/auth/reset",
+    "/auth/reset/finish",
+    "/webhooks/1000/1000",
+];
+
+#[tokio::test]
+async fn a_bots_token_opens_no_route_made_for_people() {
+    let server = start("bots-routes", RegistrationMode::Open).await;
+    let (owner, ..) = server.owner().await;
+    let bot = new_bot(&server, &owner, "dicey", 9).await;
+    let mut open = Vec::new();
+    for (method, path) in routes() {
+        let for_bots = path == "/bot" || path.starts_with("/bot/");
+        if OPEN_TO_ALL.contains(&path.as_str())
+            || (method == Method::GET && path == "/invites/1000")
+        {
+            continue;
+        }
+        let person = server.request(method.clone(), &path, Some(&owner), Some(json!({})));
+        let machine = server.request(method.clone(), &path, Some(&bot.token), Some(json!({})));
+        if for_bots {
+            let res = person.await;
+            assert_eq!(res.status, 403, "{method} {path}: {}", res.body);
+        } else {
+            let res = machine.await;
+            let refused = res.status == 403 && res.body.to_string().contains("Bots can't do this");
+            // 405: the scan took a word further on for this route's method.
+            if !refused && res.status != 405 {
+                open.push(format!("{method} {path}: {} {}", res.status, res.body));
+            }
+        }
+    }
+    assert!(open.is_empty(), "open to bots:\n{}", open.join("\n"));
+}
+
+#[tokio::test]
+async fn a_bot_is_told_and_shown_nothing_of_a_server() {
+    let server = start("bots-blind", RegistrationMode::Open).await;
+    let (owner, owner_id, space) = server.owner().await;
+    let general = server.channel_id(&space, "general");
+    let bot = new_bot(&server, &owner, "dicey", 9).await;
+    add(&server, &owner, &space, &bot).await;
+    let (mut ws, ready) = server.identify(&bot.token).await;
+    assert_eq!(ready["user"]["bot"], json!(owner_id));
+    assert_eq!(ready["spaces"], json!([]));
+    assert_eq!(ready["presences"].as_array().map_or(0, Vec::len), 0);
+    // Messages, joins, presence, typing, new channels, voice: none of it reaches the bot.
+    let secret = server.send_message(&owner, &general, "secret").await;
+    let (alice, _) = server.member(&owner, &space, "alice").await;
+    let (alice_ws, _) = server.identify(&alice).await;
+    server
+        .post(
+            &format!("/channels/{general}/typing"),
+            Some(&alice),
+            json!({}),
+        )
+        .await;
+    server
+        .post(
+            &format!("/spaces/{space}/channels"),
+            Some(&owner),
+            json!({ "kind": "text", "name": "hidden" }),
+        )
+        .await
+        .ok();
+    let heard = tokio::time::timeout(std::time::Duration::from_millis(300), ws.recv()).await;
+    assert!(heard.is_err(), "a bot was told {heard:?}");
+    drop(alice_ws);
+    // Not even through what it answers to.
+    first_key(&server, &owner, &owner_id, &general).await;
+    let mut answer = post(Some(1));
+    answer["reply_to_id"] = secret["id"].clone();
+    let path = format!("/bot/channels/{general}/messages");
+    let sent = server.post(&path, Some(&bot.token), answer).await.ok();
+    assert!(!sent.to_string().contains("secret"), "{sent}");
+    let mine = format!("{path}/{}", sent["id"].as_str().unwrap());
+    let edited = server
+        .patch(&mine, Some(&bot.token), json!({ "e2ee": sealed(Some(1)) }))
+        .await
+        .ok();
+    assert!(!edited.to_string().contains("secret"), "{edited}");
+    // People do see it, and whose it is.
+    let read = format!("/channels/{general}/messages");
+    let shown = server.get(&read, Some(&alice)).await.ok();
+    assert_eq!(shown[1]["author"]["bot"], json!(owner_id));
+    // Someone else's message is not the bot's to change or delete.
+    let theirs = format!("{path}/{}", secret["id"].as_str().unwrap());
+    let body = json!({ "e2ee": sealed(Some(1)) });
+    assert_eq!(
+        server.patch(&theirs, Some(&bot.token), body).await.status,
+        403
+    );
+    assert_eq!(server.delete(&theirs, Some(&bot.token)).await.status, 403);
+    server.delete(&mine, Some(&bot.token)).await.ok();
+}
+
+#[tokio::test]
+async fn a_bot_has_what_it_was_given_as_long_as_the_giver_has_it() {
+    let server = start("bots-rights", RegistrationMode::Open).await;
+    let (owner, owner_id, space) = server.owner().await;
+    let general = server.channel_id(&space, "general");
+    first_key(&server, &owner, &owner_id, &general).await;
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
+    let bot = new_bot(&server, &alice, "dicey", 9).await;
+    let there = format!("/spaces/{space}/bots/{}", bot.id);
+    server
+        .put(&there, Some(&alice), send_only())
+        .await
+        .err(403, "MISSING_PERMISSION");
+    let manage = Permissions::MANAGE_SPACE.bits();
+    let role = server.role(&owner, &space, "keeper", manage).await;
+    server.assign(&owner, &space, &alice_id, &[&role]).await;
+    // Nobody adds a stranger's bot that is not public; and none gets more than there is to give.
+    server
+        .put(&there, Some(&owner), send_only())
+        .await
+        .err(404, "NOT_FOUND");
+    let all = json!({ "permissions": common::bits(Permissions::ADMINISTRATOR) });
+    server
+        .put(&there, Some(&alice), all)
+        .await
+        .err(400, "VALIDATION_FAILED");
+    server.put(&there, Some(&alice), send_only()).await.ok();
+
+    let path = format!("/bot/channels/{general}/messages");
+    let send = || server.post(&path, Some(&bot.token), post(Some(1)));
+    send().await.ok();
+    let me = server.get("/bot", Some(&bot.token)).await.ok();
+    assert_eq!(
+        me["spaces"][0]["channels"][0]["letterbox"]["user_id"],
+        json!(owner_id)
+    );
+    // The channel is closed to Alice, so it is to her bot.
+    let everyone = format!("/channels/{general}/overrides/{space}");
+    let view = common::bits(Permissions::VIEW_CHANNEL);
+    server
+        .put(
+            &everyone,
+            Some(&owner),
+            json!({ "allow": "0", "deny": view }),
+        )
+        .await
+        .ok();
+    assert_eq!(send().await.status, 403);
+    server.delete(&everyone, Some(&owner)).await.ok();
+    send().await.ok();
+    // A timeout holds for bots too, and a kick of the one who added it ends its rights ...
+    let member = format!("/spaces/{space}/members/{alice_id}");
+    server.delete(&member, Some(&owner)).await.ok();
+    assert_eq!(send().await.status, 403);
+    // ... until someone else stands for it.
+    server.put(&there, Some(&owner), send_only()).await.ok();
+    send().await.ok();
+    let listed = server
+        .get(&format!("/spaces/{space}/bots"), Some(&owner))
+        .await
+        .ok();
+    assert_eq!(listed[0]["added_by"], json!(owner_id));
+    server
+        .put(&there, Some(&owner), json!({ "permissions": "0" }))
+        .await
+        .ok();
+    assert_eq!(send().await.status, 403);
+    server.delete(&there, Some(&owner)).await.ok();
+    assert_eq!(send().await.status, 404);
+    let log = server.audit_actions(&owner, &space).await;
+    assert_eq!(log[0], "bot_remove");
+    assert!(log.contains(&"bot_add".to_owned()) && log.contains(&"bot_update".to_owned()));
+}
+
+#[tokio::test]
+async fn calls_reach_the_bot_and_answers_only_whoever_called() {
+    let server = start("bots-calls", RegistrationMode::Open).await;
+    let (owner, _, space) = server.owner().await;
+    let general = server.channel_id(&space, "general");
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
+    let (bob, bob_id) = server.member(&owner, &space, "bob").await;
+    let bot = new_bot(&server, &owner, "dicey", 9).await;
+    let calls = format!("/channels/{general}/bots/{}/calls", bot.id);
+    let ask = |who: &str, name: &str| {
+        let (who, body) = (who.to_owned(), call(name));
+        let (server, calls) = (&server, &calls);
+        async move { server.post(calls, Some(&who), body).await }
+    };
+    ask(&alice, "call-0001").await.err(404, "NOT_FOUND");
+    add(&server, &owner, &space, &bot).await;
+    let offline = ask(&alice, "call-0001").await;
+    assert!(offline.body.to_string().contains("not running"));
+
+    let (mut ws, _) = server.identify(&bot.token).await;
+    let (mut alice_ws, _) = server.identify(&alice).await;
+    let (mut bob_ws, _) = server.identify(&bob).await;
+    ask(&alice, "call-0001").await.ok();
+    let got = event(&mut ws, "bot_call").await;
+    assert_eq!(got["call"], "call-0001");
+    assert_eq!(got["user"]["id"], json!(alice_id));
+    assert_eq!(got["channel_id"], json!(general));
+    // The same one again, or somebody else's under its name, is not passed on.
+    ask(&alice, "call-0001").await.err(409, "CONFLICT");
+    ask(&bob, "call-0001").await.err(409, "CONFLICT");
+
+    let replies = "/bot/calls/call-0001/replies";
+    let to = |who: &str| json!({ "user_id": who, "sealed": sealed(None) });
+    server
+        .post(replies, Some(&bot.token), to(&bob_id))
+        .await
+        .err(404, "NOT_FOUND");
+    server
+        .post(
+            "/bot/calls/call-0002/replies",
+            Some(&bot.token),
+            to(&alice_id),
+        )
+        .await
+        .err(404, "NOT_FOUND");
+    let other = new_bot(&server, &owner, "nosy", 10).await;
+    server
+        .post(replies, Some(&other.token), to(&alice_id))
+        .await
+        .err(404, "NOT_FOUND");
+    server
+        .post(replies, Some(&bot.token), to(&alice_id))
+        .await
+        .ok();
+    let got = event(&mut alice_ws, "bot_reply").await;
+    assert_eq!(got["bot_id"], json!(bot.id));
+    assert_eq!(got["channel_id"], json!(general));
+    while let Ok(event) =
+        tokio::time::timeout(std::time::Duration::from_millis(200), bob_ws.next_event()).await
+    {
+        assert_ne!(event["op"], "bot_reply");
+        assert_ne!(event["op"], "bot_call");
+    }
+    // Only so many answers to one call.
+    let mut last = 200;
+    for _ in 0..hermes_proto::bots::REPLIES_PER_CALL {
+        last = server
+            .post(replies, Some(&bot.token), to(&alice_id))
+            .await
+            .status
+            .as_u16();
+    }
+    assert_eq!(last, 404);
+}
+
+#[tokio::test]
+async fn bots_are_no_people() {
+    let server = start("bots-people", RegistrationMode::Open).await;
+    let (owner, _, space) = server.owner().await;
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
+    let bot = new_bot(&server, &owner, "dicey", 9).await;
+    add(&server, &owner, &space, &bot).await;
+    let name = {
+        let cache = server.state.cache();
+        cache.users[&bot.id.parse().unwrap()].user.handle()
+    };
+    for password in ["!", "", "correct horse"] {
+        server
+            .login(&name, password)
+            .await
+            .err(401, "INVALID_CREDENTIALS");
+    }
+    let refused = |res: common::Res| assert_eq!(res.status, 400, "{}", res.body);
+    let with = |id: &str| json!({ "user_id": id });
+    let friend = server.post(
+        "/users/@me/friends",
+        Some(&owner),
+        json!({ "handle": name }),
+    );
+    refused(friend.await);
+    let group = json!({ "recipient_ids": [alice_id, bot.id] });
+    refused(server.post("/dms", Some(&owner), group).await);
+    let transfer = format!("/spaces/{space}/transfer");
+    let mut to = with(&bot.id);
+    to["password"] = json!("correct horse");
+    refused(server.post(&transfer, Some(&owner), to).await);
+    let admin = format!("/admin/users/{}", bot.id);
+    refused(
+        server
+            .patch(&admin, Some(&owner), json!({ "instance_admin": true }))
+            .await,
+    );
+    for bad in ["hermes-support", "x", "a b"] {
+        refused(
+            server
+                .post("/users/@me/bots", Some(&owner), json!({ "name": bad }))
+                .await,
+        );
+    }
+    // Alice may write to it, and it to her, but it does not start.
+    let dm = json!({ "recipient_ids": [bot.id] });
+    let dm = server.post("/dms", Some(&alice), dm).await.ok()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (mut ws, _) = server.identify(&bot.token).await;
+    let hello = json!({ "content": "", "nonce": common::nonce(), "e2ee": sealed(None) });
+    server
+        .post(&format!("/channels/{dm}/messages"), Some(&alice), hello)
+        .await
+        .ok();
+    let got = event(&mut ws, "message_create").await;
+    assert_eq!(got["author"]["id"], json!(alice_id));
+    let path = format!("/bot/channels/{dm}/messages");
+    server.post(&path, Some(&bot.token), post(None)).await.ok();
+    // Nor may anyone else touch it.
+    let own = format!("/users/@me/bots/{}", bot.id);
+    let key = format!("{own}/key");
+    server
+        .delete(&own, Some(&alice))
+        .await
+        .err(404, "NOT_FOUND");
+    server
+        .put(&key, Some(&alice), keys(11))
+        .await
+        .err(404, "NOT_FOUND");
+    let seen = server.get("/users/@me/bots", Some(&alice)).await.ok();
+    assert_eq!(seen, json!([]));
+}
+
+#[tokio::test]
+async fn a_new_key_or_a_disabled_owner_stops_the_program() {
+    let server = start("bots-stop", RegistrationMode::Open).await;
+    let (owner, _, space) = server.owner().await;
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
+    let bot = new_bot(&server, &alice, "dicey", 9).await;
+    let (mut ws, _) = server.identify(&bot.token).await;
+    let key = format!("/users/@me/bots/{}/key", bot.id);
+    let mut bare = keys(10);
+    bare["device"].as_object_mut().unwrap().remove("vouch");
+    server
+        .put(&key, Some(&alice), bare)
+        .await
+        .err(400, "BAD_REQUEST");
+    let token = server.put(&key, Some(&alice), keys(10)).await.ok()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ws.closed().await;
+    server
+        .get("/bot", Some(&bot.token))
+        .await
+        .err(401, "UNAUTHORIZED");
+    let (mut ws, _) = server.identify(&token).await;
+    server
+        .patch(
+            &format!("/admin/users/{alice_id}"),
+            Some(&owner),
+            json!({ "disabled": true }),
+        )
+        .await
+        .ok();
+    ws.closed().await;
+    server
+        .get("/bot", Some(&token))
+        .await
+        .err(403, "ACCOUNT_DISABLED");
+    let mut again = server.connect().await;
+    again.send_identify(&token).await;
+    again.closed().await;
+}
+
+#[tokio::test]
+async fn the_host_decides_who_makes_bots() {
+    let server = start_with("bots-host", RegistrationMode::Open, |state| {
+        let bots = &mut state.config_mut().bots;
+        bots.who_can_create = WhoMakesBots::Admins;
+        bots.max_per_user = 1;
+    })
+    .await;
+    let (owner, _, space) = server.owner().await;
+    let (alice, _) = server.member(&owner, &space, "alice").await;
+    let make = |who: &str, name: &str| {
+        let (who, server) = (who.to_owned(), &server);
+        let body = json!({ "name": name });
+        async move { server.post("/users/@me/bots", Some(&who), body).await }
+    };
+    make(&alice, "one").await.err(403, "MISSING_PERMISSION");
+    let bot = make(&owner, "one").await.ok();
+    make(&owner, "two").await.err(400, "BAD_REQUEST");
+    let own = format!("/users/@me/bots/{}", bot["user"]["id"].as_str().unwrap());
+    server.delete(&own, Some(&owner)).await.ok();
+    make(&owner, "two").await.ok();
+}
+
+#[tokio::test]
+async fn commands_are_checked_and_shown_to_members() {
+    let server = start("bots-commands", RegistrationMode::Open).await;
+    let (owner, _, space) = server.owner().await;
+    let bot = new_bot(&server, &owner, "dicey", 9).await;
+    add(&server, &owner, &space, &bot).await;
+    let (mut ws, _) = server.identify(&owner).await;
+    let say = |commands: Value| {
+        let body = json!({ "commands": commands });
+        server.put("/bot/commands", Some(&bot.token), body)
+    };
+    say(json!([{ "name": "Not OK" }]))
+        .await
+        .err(400, "VALIDATION_FAILED");
+    say(json!([{ "name": "roll", "description": "Rolls a die" }]))
+        .await
+        .ok();
+    assert_eq!(
+        event(&mut ws, "space_bots_update").await["space_id"],
+        json!(space)
+    );
+    let listed = server
+        .get(&format!("/spaces/{space}/bots"), Some(&owner))
+        .await
+        .ok();
+    assert_eq!(listed[0]["commands"][0]["name"], "roll");
+}
+
+/// The first word on a channel's letterbox stands: a member can't swap it for their own and have
+/// bots' answers sealed to them. Only those who hold the server's reins can correct it.
+#[tokio::test]
+async fn a_letterbox_is_not_swapped() {
+    let server = start("bots-letterbox", RegistrationMode::Open).await;
+    let (owner, owner_id, space) = server.owner().await;
+    let general = server.channel_id(&space, "general");
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
+    let bot = new_bot(&server, &owner, "dicey", 9).await;
+    add(&server, &owner, &space, &bot).await;
+    first_key(&server, &owner, &owner_id, &general).await;
+    let path = format!("/channels/{general}/letterbox");
+    let say = |by: &str, key: &str, epoch: u32| json!({ "letterbox": { "epoch": epoch, "key": key }, "user_id": by, "device": "d", "sig": "s" });
+    let shown = async || {
+        let me = server.get("/bot", Some(&bot.token)).await.ok();
+        me["spaces"][0]["channels"][0]["letterbox"]["letterbox"]["key"].clone()
+    };
+    server
+        .put(&path, Some(&alice), say(&alice_id, "hers", 1))
+        .await
+        .ok();
+    assert_eq!(shown().await, "box");
+    server
+        .put(&path, Some(&alice), say(&owner_id, "hers", 1))
+        .await
+        .err(400, "VALIDATION_FAILED");
+    server
+        .put(&path, Some(&owner), say(&owner_id, "right", 2))
+        .await
+        .err(409, "CONFLICT");
+    server
+        .put(&path, Some(&owner), say(&owner_id, "right", 1))
+        .await
+        .ok();
+    assert_eq!(shown().await, "right");
+}

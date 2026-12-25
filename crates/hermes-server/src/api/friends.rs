@@ -27,7 +27,7 @@ pub async fn list(
 
 /// The account a handle names. A handle without a tag only names an account without one, or the
 /// single account of that name.
-fn find_by_handle(cache: &Cache, handle: &str) -> Option<Id> {
+pub(super) fn find_by_handle(cache: &Cache, handle: &str) -> Option<Id> {
     let handle = handle.trim().trim_start_matches('@').to_lowercase();
     let (name, tag) = split_handle(&handle);
     let mut same_name = cache
@@ -113,6 +113,11 @@ pub async fn add(
     };
     if other == me {
         return Err(Error::bad_request("You cannot add yourself as a friend"));
+    }
+    if state.cache().bots.contains_key(&other) {
+        return Err(Error::bad_request(
+            "This is a bot: message it, or add it to a server",
+        ));
     }
     match existing {
         Some(r) if r.kind == RelationshipKind::Incoming => {

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!\" FROM (\n             SELECT id, last_seen_at,\n                    ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY last_seen_at DESC) AS place\n             FROM sessions WHERE user_id NOT IN (SELECT user_id FROM bots)\n           ) WHERE last_seen_at < ? OR place > ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4fa2ded05df466eacae0b918d067d6d81acb01ddce4def670b2942fc8a330f2c"
+}

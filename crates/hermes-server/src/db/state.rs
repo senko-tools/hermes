@@ -55,6 +55,8 @@ pub struct Snapshot {
     pub blocks: Vec<(Id, Id)>,
     /// Servers' own emoji, with their server.
     pub emojis: Vec<(Id, hermes_proto::models::CustomEmoji)>,
+    pub bots: Vec<super::bots::BotRow>,
+    pub space_bots: Vec<super::bots::SpaceBotRow>,
 }
 
 async fn blocks(pool: &SqlitePool) -> Result<Vec<(Id, Id)>, sqlx::Error> {
@@ -109,6 +111,8 @@ pub async fn load(pool: &SqlitePool) -> Result<Snapshot, sqlx::Error> {
         relationships: super::friends::all(pool).await?,
         blocks: blocks(pool).await?,
         emojis: super::emojis::all(pool).await?,
+        bots: super::bots::all(pool).await?,
+        space_bots: super::bots::in_spaces(pool).await?,
     })
 }
 
@@ -150,6 +154,7 @@ async fn users(pool: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
                 avatar: attachment(r.avatar_id, r.avatar_filename),
                 status_text: r.status_text,
                 banner: attachment(r.banner_id, r.banner_filename),
+                bot: None,
             },
             instance_admin: r.instance_admin,
             instance_owner: r.instance_owner,

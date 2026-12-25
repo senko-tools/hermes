@@ -6,6 +6,7 @@ mod admin;
 mod attachments;
 mod audit;
 mod auth;
+pub(crate) mod bots;
 mod channel_keys;
 mod channels;
 pub mod conn_limit;
@@ -311,6 +312,30 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/channels/{id}/webhooks/{wid}", delete(webhooks::delete))
         .route("/webhooks/{id}/{token}", post(webhooks::post))
+        .route("/users/@me/bots", get(bots::list_own).post(bots::create))
+        .route(
+            "/users/@me/bots/{id}",
+            patch(bots::update).delete(bots::delete),
+        )
+        .route("/users/@me/bots/{id}/key", put(bots::set_key))
+        .route("/bots/{name}", get(bots::get))
+        .route("/spaces/{id}/bots", get(bots::list))
+        .route(
+            "/spaces/{id}/bots/{bot}",
+            put(bots::put).delete(bots::remove),
+        )
+        .route("/channels/{id}/letterbox", put(bots::put_letterbox))
+        .route("/channels/{id}/bots/{bot}/calls", post(bots::call))
+        // Only for bots, and all there is for them.
+        .route("/bot", get(bots::me))
+        .route("/bot/commands", put(bots::set_commands))
+        .route("/bot/devices", post(bots::devices_of))
+        .route("/bot/channels/{id}/messages", post(bots::send))
+        .route(
+            "/bot/channels/{id}/messages/{mid}",
+            patch(bots::edit).delete(bots::delete_message),
+        )
+        .route("/bot/calls/{call}/replies", post(bots::reply))
         .route("/channels/{id}/typing", post(messages::typing))
         .route("/channels/{id}/ack", post(messages::ack))
         .route("/attachments", post(attachments::upload))

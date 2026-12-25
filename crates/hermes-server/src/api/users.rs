@@ -176,11 +176,23 @@ pub async fn update_me(
     auth: Auth,
     Json(req): Json<UpdateMeRequest>,
 ) -> ApiResult<Json<CurrentUser>> {
+    update_profile(&state, auth.user_id, auth.user_id, req)
+        .await
+        .map(Json)
+}
+
+/// Changes the profile of `user_id` for `by`, whose uploads the pictures are.
+pub(super) async fn update_profile(
+    state: &AppState,
+    user_id: Id,
+    by: Id,
+    req: UpdateMeRequest,
+) -> ApiResult<CurrentUser> {
     let _writes = state.writes.lock().await;
     let old = state
         .cache()
         .users
-        .get(&auth.user_id)
+        .get(&user_id)
         .cloned()
         .ok_or_else(|| Error::internal("authenticated user missing from the cache"))?;
     let mut user = old.user.clone();
@@ -224,7 +236,7 @@ pub async fn update_me(
         Some(None) => user.avatar = None,
         Some(Some(id)) if old.user.avatar.as_ref().is_some_and(|a| a.id == id) => {}
         Some(Some(id)) => {
-            user.avatar = Some(own_picture(&state, id, auth.user_id, "avatar_id").await?);
+            user.avatar = Some(own_picture(state, id, by, "avatar_id").await?);
         }
     }
     match req.banner_id {
@@ -232,7 +244,7 @@ pub async fn update_me(
         Some(None) => user.banner = None,
         Some(Some(id)) if old.user.banner.as_ref().is_some_and(|a| a.id == id) => {}
         Some(Some(id)) => {
-            user.banner = Some(own_picture(&state, id, auth.user_id, "banner_id").await?);
+            user.banner = Some(own_picture(state, id, by, "banner_id").await?);
         }
     }
     // One transaction, so a failure never leaves half of the change saved.
@@ -241,7 +253,7 @@ pub async fn update_me(
         let mut tx = state.db.write.begin().await?;
         // Only shown on the profile, which is asked for when opened: nobody needs telling.
         if let Some(bio) = &bio {
-            db::users::set_bio(&mut tx, auth.user_id, bio.as_deref()).await?;
+            db::users::set_bio(&mut tx, user_id, bio.as_deref()).await?;
         }
         if changed {
             db::users::update_profile(&mut tx, &user).await?;
@@ -249,12 +261,12 @@ pub async fn update_me(
         tx.commit().await?;
     }
     if changed {
-        publish_user_update(&state, &user);
+        publish_user_update(state, &user);
     }
-    Ok(Json(CurrentUser {
+    Ok(CurrentUser {
         user,
         ..old.current_user()
-    }))
+    })
 }
 
 /// A user I share a space or a DM with (or myself), with the spaces we share.

@@ -4,6 +4,7 @@ mod common;
 
 mod attachments;
 mod auth;
+mod bots;
 mod channel_keys;
 mod channels;
 mod cli;

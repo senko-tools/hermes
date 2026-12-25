@@ -211,6 +211,9 @@ pub async fn transfer(
                 "must be a member of the space",
             ));
         }
+        if cache.bots.contains_key(&req.user_id) {
+            return Err(validate::field_error("user_id", "must not be a bot"));
+        }
         Visible::of_space(&cache, space_id)
     };
     let mut tx = state.db.write.begin().await?;

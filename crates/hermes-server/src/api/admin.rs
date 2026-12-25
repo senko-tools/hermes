@@ -342,6 +342,9 @@ pub async fn update_user(
     if (req.disabled == Some(true) || req.instance_admin == Some(false)) && current.instance_owner {
         return Err(owner_protected());
     }
+    if req.instance_admin == Some(true) && current.user.bot.is_some() {
+        return Err(Error::bad_request("A bot can't be an admin"));
+    }
     let disabled = req.disabled.unwrap_or(current.disabled);
     let instance_admin = req.instance_admin.unwrap_or(current.instance_admin);
     let mut tx = state.db.write.begin().await?;
@@ -398,6 +401,9 @@ pub async fn update_user(
     }
     state.revoke_sessions(&revoked);
     super::devices::revoke_sessions(&state, &revoked).await?;
+    if disabled {
+        crate::accounts::stop_bots(&state, user_id).await?;
+    }
     tracing::info!(%user_id, disabled, instance_admin, by = %auth.user_id, "admin changed a user");
     Ok(StatusCode::NO_CONTENT)
 }

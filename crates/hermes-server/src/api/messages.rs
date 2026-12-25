@@ -71,6 +71,36 @@ pub(super) fn target(
     })
 }
 
+/// [`target`] for writing. A bot writes where it may not read, so [`Cache::bot_rights`] says
+/// what it may do in a server's channel; nothing that reads uses this.
+fn writing_target(
+    cache: &Cache,
+    channel_id: Id,
+    user_id: Id,
+    perm: Permissions,
+) -> ApiResult<Target> {
+    let channel = cache.channels.get(&channel_id).map(|c| &c.channel);
+    let channel = channel.filter(|c| c.space_id.is_some());
+    let (Some(channel), true) = (channel, cache.bots.contains_key(&user_id)) else {
+        return target(cache, channel_id, user_id, perm);
+    };
+    let ruling = cache.ruling_channel(channel_id).unwrap_or(channel);
+    let perms = cache.bot_rights(channel_id, user_id);
+    if !channel.kind.has_messages() || !cache.bot_is_in(channel_id, user_id) {
+        return Err(Error::not_found("channel"));
+    }
+    let found = Target {
+        perms,
+        space_id: channel.space_id,
+        kind: channel.kind,
+        slowmode_secs: ruling.slowmode_secs,
+        keys_of: ruling.id,
+    };
+    // Seeing the channel is not a bot's to have.
+    found.require(perm.difference(Permissions::VIEW_CHANNEL))?;
+    Ok(found)
+}
+
 /// Voice channels have no text chat (#85): new messages and edits there are refused, so
 /// older clients cannot keep posting. Messages written before stay in the database. In a feed
 /// only webhooks post.
@@ -293,6 +323,15 @@ pub async fn send(
     Path(channel_id): Path<Id>,
     Json(req): Json<SendMessageRequest>,
 ) -> ApiResult<Json<Message>> {
+    send_as(&state, auth.user_id, channel_id, req).await
+}
+
+pub(super) async fn send_as(
+    state: &Arc<AppState>,
+    user_id: Id,
+    channel_id: Id,
+    req: SendMessageRequest,
+) -> ApiResult<Json<Message>> {
     let mut fields = Fields::new();
     let max = state.config().limits.max_message_length as usize;
     fields.check("content", validate::message_content(&req.content, max));
@@ -342,9 +381,9 @@ pub async fn send(
 
     let (resolved, slowmode, kind, keys_of) = {
         let cache = state.cache();
-        let t = target(&cache, channel_id, auth.user_id, Permissions::SEND_MESSAGES)?;
+        let t = writing_target(&cache, channel_id, user_id, Permissions::SEND_MESSAGES)?;
         check_writable(t.kind)?;
-        check_encryption(&state, t.kind, e2ee.as_ref())?;
+        check_encryption(state, t.kind, e2ee.as_ref())?;
         if !attachment_ids.is_empty() {
             t.require(Permissions::ATTACH_FILES)?;
         }
@@ -357,7 +396,7 @@ pub async fn send(
             && cache.channels.get(&channel_id).is_some_and(|c| {
                 c.recipient_ids
                     .iter()
-                    .any(|id| *id != auth.user_id && cache.blocked(*id, auth.user_id))
+                    .any(|id| *id != user_id && cache.blocked(*id, user_id))
             })
         {
             return Err(Error::dms_not_accepted());
@@ -366,23 +405,23 @@ pub async fn send(
             && cache.channels.get(&channel_id).is_some_and(|c| {
                 c.recipient_ids
                     .iter()
-                    .any(|id| *id != auth.user_id && cache.pending_deletion(*id))
+                    .any(|id| *id != user_id && cache.pending_deletion(*id))
             })
         {
             return Err(super::dms::deactivated());
         }
-        let resolved = messages::resolve_mentions(&cache, channel_id, auth.user_id, t.perms, raw);
+        let resolved = messages::resolve_mentions(&cache, channel_id, user_id, t.perms, raw);
         let slowmode = Some(t.slowmode_secs)
             .filter(|&secs| secs > 0 && !t.perms.contains(Permissions::BYPASS_SLOWMODE));
         (resolved, slowmode, t.kind, t.keys_of)
     };
     // A retry after a lost reply gets the message it already made, whatever has changed since.
     if let Some(id) =
-        db::messages::by_nonce(&state.db.read, channel_id, auth.user_id, &req.nonce).await?
+        db::messages::by_nonce(&state.db.read, channel_id, user_id, &req.nonce).await?
     {
-        return send_again(&state, channel_id, id, req.nonce, auth.user_id).await;
+        return send_again(state, channel_id, id, req.nonce, user_id).await;
     }
-    check_epoch(&state, keys_of, kind, req.e2ee.as_ref()).await?;
+    check_epoch(state, keys_of, kind, req.e2ee.as_ref()).await?;
     if let Some(reply_id) = req.reply_to_id
         && db::messages::get(&state.db.read, channel_id, reply_id)
             .await?
@@ -396,7 +435,7 @@ pub async fn send(
     state
         .message_limiter
         .check(
-            &(channel_id, auth.user_id),
+            &(channel_id, user_id),
             state.config().limits.messages_per_5s,
             ratelimit::MESSAGES_PERIOD,
         )
@@ -405,14 +444,14 @@ pub async fn send(
     if let Some(secs) = slowmode {
         state
             .slowmode
-            .try_send(channel_id, auth.user_id, secs, now)
+            .try_send(channel_id, user_id, secs, now)
             .map_err(|wait_ms| Error(ApiError::rate_limited(wait_ms)))?;
     }
 
     let row = MessageRow {
         id: state.ids.next(),
         channel_id,
-        author_id: auth.user_id,
+        author_id: user_id,
         content: req.content,
         reply_to_id: req.reply_to_id,
         edited_at: None,
@@ -423,10 +462,9 @@ pub async fn send(
     };
     let mut tx = state.db.write.begin().await?;
     // Checked again here: the single writer settles two copies arriving together.
-    if let Some(id) = db::messages::by_nonce(&mut *tx, channel_id, auth.user_id, &req.nonce).await?
-    {
+    if let Some(id) = db::messages::by_nonce(&mut *tx, channel_id, user_id, &req.nonce).await? {
         drop(tx);
-        return send_again(&state, channel_id, id, req.nonce, auth.user_id).await;
+        return send_again(state, channel_id, id, req.nonce, user_id).await;
     }
     db::messages::insert(&mut tx, &row).await?;
     db::messages::remember_nonce(&mut *tx, &row, &req.nonce, now).await?;
@@ -434,7 +472,7 @@ pub async fn send(
         db::polls::insert(&mut *tx, row.id, poll).await?;
     }
     for &attachment_id in &attachment_ids {
-        if !db::messages::link_attachment(&mut tx, row.id, attachment_id, auth.user_id).await? {
+        if !db::messages::link_attachment(&mut tx, row.id, attachment_id, user_id).await? {
             return Err(validate::field_error(
                 "attachment_ids",
                 format!("{attachment_id} is not an unattached upload of yours"),
@@ -445,23 +483,23 @@ pub async fn send(
     db::messages::set_last_message_id(&mut tx, channel_id, row.id).await?;
     db::messages::add_mention_counts(&mut tx, channel_id, &resolved.notify, row.id).await?;
     // Writing in a channel reads it, so a restart does not show my own message as new.
-    db::messages::set_read(&mut *tx, auth.user_id, channel_id, row.id).await?;
+    db::messages::set_read(&mut *tx, user_id, channel_id, row.id).await?;
     tx.commit().await?;
     if let Some(cached) = state.cache_mut().channels.get_mut(&channel_id) {
         let last = &mut cached.channel.last_message_id;
         *last = (*last).max(Some(row.id));
         cached.messages += 1;
     }
-    messages::publish_thread(&state, channel_id);
+    messages::publish_thread(state, channel_id);
     if !kind.is_private() {
-        crate::gateway::last_online::active(&state, auth.user_id);
+        crate::gateway::last_online::active(state, user_id);
     }
     if kind.is_private() {
         // Answering a message request accepts it.
-        super::dms::accept_request(&state, channel_id, auth.user_id).await?;
+        super::dms::accept_request(state, channel_id, user_id).await?;
     }
     if kind == ChannelKind::Dm {
-        super::dms::reopen(&state, channel_id).await?;
+        super::dms::reopen(state, channel_id).await?;
     }
 
     let parts = messages::Parts {
@@ -470,7 +508,7 @@ pub async fn send(
         mentions: !resolved.mentions.is_empty(),
         poll: poll.is_some(),
     };
-    let mut message = messages::parts_to_wire(&state, vec![row], auth.user_id, parts)
+    let mut message = messages::parts_to_wire(state, vec![row], user_id, parts)
         .await?
         .pop()
         .ok_or_else(|| Error::internal("message disappeared while loading"))?;
@@ -479,11 +517,11 @@ pub async fn send(
     state.publish_except(
         ServerEvent::MessageCreate(broadcast_copy(&message)),
         Audience::Channel(channel_id),
-        auth.user_id,
+        user_id,
     );
     state.publish(
         ServerEvent::MessageCreate(message.clone()),
-        Audience::User(auth.user_id),
+        Audience::User(user_id),
     );
     // No read state event: my sessions mark the channel read when they see my own message.
     Ok(Json(message))
@@ -496,23 +534,33 @@ pub async fn edit(
     Path((channel_id, message_id)): Path<(Id, Id)>,
     Json(req): Json<EditMessageRequest>,
 ) -> ApiResult<Json<Message>> {
-    state.throttle(auth.user_id, Action::Edit)?;
+    edit_as(&state, auth.user_id, channel_id, message_id, req).await
+}
+
+pub(super) async fn edit_as(
+    state: &Arc<AppState>,
+    user_id: Id,
+    channel_id: Id,
+    message_id: Id,
+    req: EditMessageRequest,
+) -> ApiResult<Json<Message>> {
+    state.throttle(user_id, Action::Edit)?;
     let max = state.config().limits.max_message_length as usize;
     validate::message_content(&req.content, max)
         .map_err(|problem| validate::field_error("content", problem))?;
     let e2ee = sealed_form(req.e2ee.as_ref(), &req.content)?;
-    let t = target(
+    let t = writing_target(
         &state.cache(),
         channel_id,
-        auth.user_id,
+        user_id,
         Permissions::SEND_MESSAGES,
     )?;
     check_writable(t.kind)?;
-    check_encryption(&state, t.kind, e2ee.as_ref())?;
-    check_epoch(&state, t.keys_of, t.kind, req.e2ee.as_ref()).await?;
-    let mut tx = checking_tx(&state).await?;
+    check_encryption(state, t.kind, e2ee.as_ref())?;
+    check_epoch(state, t.keys_of, t.kind, req.e2ee.as_ref()).await?;
+    let mut tx = checking_tx(state).await?;
     let mut row = live_message(&mut *tx, channel_id, message_id).await?;
-    if row.author_id != auth.user_id || row.kind != MessageKind::Default {
+    if row.author_id != user_id || row.kind != MessageKind::Default {
         return Err(Error::forbidden("You can only edit your own messages"));
     }
     if db::polls::exists(&mut *tx, message_id).await? {
@@ -526,8 +574,7 @@ pub async fn edit(
         return Err(validate::field_error("content", "must not be empty"));
     }
     let raw = mentions_of(&req.content, e2ee.is_some(), req.mentions.as_ref());
-    let resolved =
-        messages::resolve_mentions(&state.cache(), channel_id, auth.user_id, t.perms, raw);
+    let resolved = messages::resolve_mentions(&state.cache(), channel_id, user_id, t.perms, raw);
 
     let now = now_ms();
     db::messages::edit_content(&mut tx, message_id, &req.content, e2ee.as_deref(), now).await?;
@@ -536,7 +583,7 @@ pub async fn edit(
     row.content = req.content;
     row.e2ee = e2ee;
     row.edited_at = Some(now);
-    let message = one_to_wire(&state, row, auth.user_id).await?;
+    let message = one_to_wire(state, row, user_id).await?;
     state.publish(
         ServerEvent::MessageUpdate(broadcast_copy(&message)),
         Audience::Channel(channel_id),
@@ -550,15 +597,24 @@ pub async fn delete(
     auth: Auth,
     Path((channel_id, message_id)): Path<(Id, Id)>,
 ) -> ApiResult<StatusCode> {
-    let t = target(
+    delete_as(&state, auth.user_id, channel_id, message_id).await
+}
+
+pub(super) async fn delete_as(
+    state: &Arc<AppState>,
+    user_id: Id,
+    channel_id: Id,
+    message_id: Id,
+) -> ApiResult<StatusCode> {
+    let t = writing_target(
         &state.cache(),
         channel_id,
-        auth.user_id,
+        user_id,
         Permissions::VIEW_CHANNEL,
     )?;
-    let mut tx = checking_tx(&state).await?;
+    let mut tx = checking_tx(state).await?;
     let row = live_message(&mut *tx, channel_id, message_id).await?;
-    let own = row.author_id == auth.user_id;
+    let own = row.author_id == user_id;
     if !own {
         t.require(Permissions::MANAGE_MESSAGES)?;
     }
@@ -570,7 +626,7 @@ pub async fn delete(
             &mut tx,
             &state,
             space_id,
-            auth.user_id,
+            user_id,
             AuditAction::MessageDelete,
             Some(message_id),
             json!({ "channel_id": channel_id, "author_id": row.author_id }),
@@ -578,7 +634,7 @@ pub async fn delete(
         .await?;
     }
     tx.commit().await?;
-    crate::files::purge(&state, stored).await;
+    crate::files::purge(state, stored).await;
     state.publish(
         ServerEvent::MessageDelete {
             id: message_id,
@@ -586,7 +642,7 @@ pub async fn delete(
         },
         Audience::Channel(channel_id),
     );
-    messages::publish_last_messages(&state, &last).await;
+    messages::publish_last_messages(state, &last).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

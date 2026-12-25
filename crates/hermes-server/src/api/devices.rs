@@ -35,19 +35,30 @@ fn valid_device_id(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// That public keys look like some. Whether they are genuine is for clients to check.
+pub(super) fn check_keys(req: &RegisterDeviceRequest) -> ApiResult<()> {
+    let vouched =
+        (req.vouch.as_ref()).is_none_or(|v| valid_device_id(&v.by) && valid_key(&v.signature));
+    if valid_device_id(&req.device_id)
+        && valid_key(&req.sign_key)
+        && valid_key(&req.dh_key)
+        && valid_key(&req.signature)
+        && vouched
+    {
+        Ok(())
+    } else {
+        Err(Error::bad_request("Malformed device keys"))
+    }
+}
+
 /// Publishes or brings back the device of the current session, or the account's own key pair.
 pub async fn register(
     State(state): State<Arc<AppState>>,
     auth: Auth,
     Json(req): Json<RegisterDeviceRequest>,
 ) -> ApiResult<StatusCode> {
-    if !valid_device_id(&req.device_id)
-        || !valid_key(&req.sign_key)
-        || !valid_key(&req.dh_key)
-        || !valid_key(&req.signature)
-        || (req.vouch.as_ref())
-            .is_some_and(|v| !req.account || !valid_device_id(&v.by) || !valid_key(&v.signature))
-    {
+    check_keys(&req)?;
+    if req.vouch.is_some() && !req.account {
         return Err(Error::bad_request("Malformed device keys"));
     }
     // A client registers on every connect: nothing changes, nobody hears about it.
@@ -82,8 +93,15 @@ pub async fn register(
 /// The devices of up to [`MAX_DEVICE_QUERY`] users. Public keys are not secret, so any signed-in
 /// user may ask, also about someone they only have a message request with.
 pub async fn query(
-    State(state): State<Arc<AppState>>,
+    state: State<Arc<AppState>>,
     _auth: Auth,
+    req: Json<DeviceQuery>,
+) -> ApiResult<Json<Vec<UserDevices>>> {
+    answer_query(state, req).await
+}
+
+pub(super) async fn answer_query(
+    State(state): State<Arc<AppState>>,
     Json(req): Json<DeviceQuery>,
 ) -> ApiResult<Json<Vec<UserDevices>>> {
     if req.user_ids.len() > MAX_DEVICE_QUERY {

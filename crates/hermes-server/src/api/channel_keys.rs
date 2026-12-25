@@ -11,7 +11,7 @@ use hermes_proto::ErrorCode;
 use hermes_proto::e2ee::{
     ChannelKeysQuery, ChannelKeysResponse, DeclineKeyRequest, DeliverKeysRequest, KeyHandover,
     KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, MAX_CHANNEL_KEYS, RequestAllKeysRequest,
-    RequestKeysRequest, SealedChannelKey, StartEpochRequest,
+    RequestKeysRequest, SealedChannelKey, SignedLetterbox, StartEpochRequest,
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
@@ -31,7 +31,7 @@ const MAX_FIELD_CHARS: usize = 256;
 const MAX_EPOCHS: usize = 4096;
 
 /// The server of a channel `user` can read. Anything else has no keys.
-fn space_of(cache: &Cache, channel: Id, user: Id) -> ApiResult<Id> {
+pub(super) fn space_of(cache: &Cache, channel: Id, user: Id) -> ApiResult<Id> {
     let access = perms::channel(cache, channel, user)?;
     access.require(Permissions::VIEW_CHANNEL)?;
     match access.channel.space_id {
@@ -46,6 +46,14 @@ fn space_of(cache: &Cache, channel: Id, user: Id) -> ApiResult<Id> {
         }
         _ => Err(Error::bad_request("This channel does not use channel keys")),
     }
+}
+
+pub(super) fn check_letterbox(signed: &SignedLetterbox, by: Id) -> ApiResult<()> {
+    let fields = [&signed.letterbox.key, &signed.device, &signed.sig];
+    if signed.user_id != by || (fields.iter()).any(|f| f.is_empty() || f.len() > MAX_FIELD_CHARS) {
+        return Err(validate::field_error("letterbox", "is malformed"));
+    }
+    Ok(())
 }
 
 fn check_keys(cache: &Cache, channel: Id, sender: Id, keys: &[SealedChannelKey]) -> ApiResult<()> {
@@ -123,6 +131,11 @@ pub async fn get(
     let checks = db::channel_keys::checks(&state.db.read, channel).await?;
     let (me, device) = (auth.user_id, query.device.as_str());
     let declined = db::channel_keys::is_declined(&state.db.read, channel, me, device).await?;
+    let wants_letterbox = current_epoch > 0
+        && !state.cache().bots_of(space).is_empty()
+        && db::bots::letterboxes(&state.db.read, &[channel])
+            .await?
+            .is_empty();
     Ok(Json(ChannelKeysResponse {
         current_epoch,
         rotate_needed,
@@ -130,6 +143,7 @@ pub async fn get(
         keys,
         checks,
         declined,
+        wants_letterbox,
     }))
 }
 
@@ -187,6 +201,12 @@ pub async fn start_epoch(
     {
         return Err(validate::field_error("check", "is malformed"));
     }
+    if let Some(signed) = &req.letterbox {
+        check_letterbox(signed, auth.user_id)?;
+        if signed.letterbox.epoch != req.epoch {
+            return Err(validate::field_error("letterbox", "must be of this epoch"));
+        }
+    }
     let policy = db::channel_keys::policy(&state.db.read, channel, space).await?;
     if req.keys.iter().any(|k| k.epoch != req.epoch) {
         return Err(validate::field_error("keys", "must all be of this epoch"));
@@ -202,8 +222,13 @@ pub async fn start_epoch(
     }
     db::channel_keys::store_keys(&mut tx, channel, &req.keys, policy.new_members_read_history)
         .await?;
+    if let Some(signed) = &req.letterbox {
+        db::bots::put_letterbox(&mut tx, channel, signed, true).await?;
+    }
     tx.commit().await?;
     publish_delivered(&state, channel, &req.keys);
+    let bots = state.cache().bots_of(space);
+    state.publish(ServerEvent::BotUpdate {}, Audience::Users(bots));
     state.publish(
         ServerEvent::ChannelKeyEpoch {
             channel_id: channel,

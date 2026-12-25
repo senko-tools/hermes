@@ -59,6 +59,10 @@ pub enum Action {
     KeyBackup,
     /// Asking my other devices for my keys.
     KeyLink,
+    /// Using a bot.
+    BotCall,
+    /// A bot saying what its commands are.
+    BotCommands,
 }
 
 impl Action {
@@ -72,7 +76,8 @@ impl Action {
             Action::Upload => 5,
             Action::Friend | Action::CreateDm | Action::Invite => 6,
             Action::Ring | Action::Report | Action::KeyLink => 12,
-            Action::KeyBackup => 6,
+            Action::BotCall => 2,
+            Action::KeyBackup | Action::BotCommands => 6,
             Action::Password => 24,
             Action::Export => 120,
         }

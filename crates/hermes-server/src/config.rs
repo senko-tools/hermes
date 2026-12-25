@@ -42,6 +42,7 @@ pub struct Config {
     pub limits: LimitsConfig,
     pub privacy: PrivacyConfig,
     pub accounts: AccountsConfig,
+    pub bots: BotsConfig,
     pub voice: VoiceConfig,
     pub log: LogConfig,
     pub updates: UpdatesConfig,
@@ -479,6 +480,34 @@ impl Default for AccountsConfig {
             delete_messages_on_removal: false,
         }
     }
+}
+
+/// Bots (docs/bots.md).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BotsConfig {
+    /// Off: none can be made or added. Those there already go on.
+    pub enabled: bool,
+    pub who_can_create: WhoMakesBots,
+    pub max_per_user: u32,
+}
+
+impl Default for BotsConfig {
+    fn default() -> Self {
+        BotsConfig {
+            enabled: true,
+            who_can_create: WhoMakesBots::Everyone,
+            max_per_user: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhoMakesBots {
+    #[default]
+    Everyone,
+    Admins,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

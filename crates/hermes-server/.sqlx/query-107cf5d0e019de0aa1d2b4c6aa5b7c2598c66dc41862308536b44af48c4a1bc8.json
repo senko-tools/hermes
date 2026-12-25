@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, password_hash, disabled AS \"disabled: bool\", totp_secret\n           FROM users WHERE username = ?",
+  "query": "SELECT id, password_hash, disabled AS \"disabled: bool\", totp_secret\n           FROM users WHERE username = ? AND id NOT IN (SELECT user_id FROM bots)",
   "describe": {
     "columns": [
       {
@@ -58,5 +58,5 @@
       true
     ]
   },
-  "hash": "091d9346cc7108757ae4e470ee9a5d54089f7f030f12e0c7cc2448b19f82bb74"
+  "hash": "107cf5d0e019de0aa1d2b4c6aa5b7c2598c66dc41862308536b44af48c4a1bc8"
 }

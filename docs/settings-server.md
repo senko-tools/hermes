@@ -82,6 +82,11 @@ audit_retention_days = 0            # audit log entries older than this go; 0 = 
 deletion_grace_days = 14            # a deleted account can be restored by signing in for this long; 0 = at once
 delete_messages_on_removal = false  # an account deleted by an instance owner loses its messages too
 
+[bots]
+enabled = true                      # false: no bots can be made or added; those there already go on
+who_can_create = "everyone"         # everyone | admins (of this instance)
+max_per_user = 10
+
 [voice]
 enabled = true
 default_bitrate = 64000             # bits/s, per new voice channel

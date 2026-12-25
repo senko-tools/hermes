@@ -35,7 +35,8 @@ pub async fn resolve_handle(
     // `$` is the character after `#`: every `name#...` and nothing else.
     let (from, to) = (format!("{login}#"), format!("{login}$"));
     let mut rows = sqlx::query_scalar!(
-        "SELECT username FROM users WHERE username >= ? AND username < ? LIMIT 2",
+        "SELECT username FROM users WHERE username >= ? AND username < ?
+           AND id NOT IN (SELECT user_id FROM bots) LIMIT 2",
         from,
         to
     )
@@ -54,7 +55,7 @@ pub async fn credentials_by_username(
 ) -> Result<Option<Credentials>, sqlx::Error> {
     let row = sqlx::query!(
         r#"SELECT id, password_hash, disabled AS "disabled: bool", totp_secret
-           FROM users WHERE username = ?"#,
+           FROM users WHERE username = ? AND id NOT IN (SELECT user_id FROM bots)"#,
         username
     )
     .fetch_optional(e)

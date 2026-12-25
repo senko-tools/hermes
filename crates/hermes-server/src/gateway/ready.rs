@@ -26,11 +26,13 @@ pub async fn load_rows(state: &AppState, user_id: Id) -> Result<Rows, sqlx::Erro
 pub fn build(state: &AppState, user_id: Id, session_id: String, rows: Rows) -> Option<Ready> {
     let cache = state.cache();
     let user = cache.users.get(&user_id)?.current_user();
+    // A bot asks where it is with `GET /bot`: members, channels and presences are not its business.
+    let bot = cache.bots.contains_key(&user_id);
 
     let mut space_ids: Vec<Id> = cache
         .spaces
         .values()
-        .filter(|s| s.members.contains_key(&user_id))
+        .filter(|s| !bot && s.members.contains_key(&user_id))
         .map(|s| s.space.id)
         .collect();
     space_ids.sort();
@@ -60,6 +62,7 @@ pub fn build(state: &AppState, user_id: Id, session_id: String, rows: Rows) -> O
     let mut presences: Vec<_> = cache
         .presence_audience(user_id)
         .into_iter()
+        .filter(|_| !bot)
         .map(|id| cache.presence(id))
         .filter(|p| p.status != Status::Offline)
         .collect();

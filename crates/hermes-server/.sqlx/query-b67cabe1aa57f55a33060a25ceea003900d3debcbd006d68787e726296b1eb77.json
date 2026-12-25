@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT username FROM users WHERE username >= ? AND username < ? LIMIT 2",
+  "query": "SELECT username FROM users WHERE username >= ? AND username < ?\n           AND id NOT IN (SELECT user_id FROM bots) LIMIT 2",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "5ac8405a3d313198a27bac03dccb9af08bb669720366ad439f9f0e576151ca55"
+  "hash": "b67cabe1aa57f55a33060a25ceea003900d3debcbd006d68787e726296b1eb77"
 }

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use axum::http::HeaderMap;
+use hermes_proto::bots::{BotCommand, GRANTABLE};
 use hermes_proto::gateway::{ServerEvent, SpaceSnapshot};
 use hermes_proto::id::Id;
 use hermes_proto::models::{
@@ -48,6 +49,7 @@ pub struct AppState {
     pub message_limiter: KeyedLimiter<(Id, Id)>,
     /// Posts by webhook.
     pub webhook_limiter: KeyedLimiter<Id>,
+    pub bot_calls: crate::api::bots::OpenCalls,
     /// Mails by address.
     pub mail_limiter: KeyedLimiter<String>,
     /// What the last test mail that went out was sent with ([`crate::email::is_tested`]).
@@ -104,6 +106,7 @@ impl AppState {
             slowmode: Slowmode::default(),
             message_limiter: KeyedLimiter::default(),
             webhook_limiter: KeyedLimiter::default(),
+            bot_calls: Default::default(),
             mail_limiter: KeyedLimiter::default(),
             email_tested: std::sync::Mutex::new(email_tested),
             action_limiter: KeyedLimiter::default(),
@@ -160,7 +163,14 @@ impl AppState {
     }
 
     fn publish_inner(&self, event: &ServerEvent, audience: &Audience, except: Option<Id>) {
-        let users = audience.resolve(&self.cache(), &self.gateway);
+        let users = {
+            let cache = self.cache();
+            let mut users = audience.resolve(&cache, &self.gateway);
+            if !cache.bots.is_empty() && !for_bots(event) {
+                users.retain(|user| !cache.bots.contains_key(user));
+            }
+            users
+        };
         self.gateway.send(&users, except, event);
     }
 
@@ -288,6 +298,38 @@ pub struct MemberState {
     pub timeout_until: Option<i64>,
 }
 
+/// What a bot hears of. Anything else would tell every bot in a server who is in it and when they
+/// are there. Messages reach only those who may read them, so a bot gets its direct messages.
+fn for_bots(event: &ServerEvent) -> bool {
+    matches!(
+        event,
+        ServerEvent::MessageCreate(_)
+            | ServerEvent::MessageUpdate(_)
+            | ServerEvent::MessageDelete { .. }
+            | ServerEvent::DmCreate(_)
+            | ServerEvent::DmUpdate(_)
+            | ServerEvent::DmDelete { .. }
+            | ServerEvent::DevicesUpdate { .. }
+            | ServerEvent::BotUpdate {}
+            | ServerEvent::BotCall(_)
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotState {
+    pub owner: Id,
+    /// Others may add it to their servers.
+    pub public: bool,
+    pub commands: Vec<BotCommand>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpaceBotState {
+    pub added_by: Id,
+    pub permissions: Permissions,
+}
+
 /// What a member in a timeout cannot do.
 const TIMED_OUT_LOSES: Permissions = Permissions::SEND_MESSAGES
     .union(Permissions::ADD_REACTIONS)
@@ -326,6 +368,9 @@ pub struct Cache {
     pub relationships: HashMap<Id, HashMap<Id, CachedRelationship>>,
     /// Who each person has blocked.
     pub blocks: HashMap<Id, HashSet<Id>>,
+    pub bots: HashMap<Id, BotState>,
+    /// By space and bot.
+    pub space_bots: HashMap<(Id, Id), SpaceBotState>,
 }
 
 impl CachedUser {
@@ -433,6 +478,21 @@ impl Cache {
             if let Some(space) = cache.spaces.get_mut(&space) {
                 space.emojis.push(emoji);
             }
+        }
+        for bot in s.bots {
+            if let Some(user) = cache.users.get_mut(&bot.id) {
+                user.user.bot = Some(bot.owner);
+            }
+            let state = BotState {
+                owner: bot.owner,
+                public: bot.public,
+                commands: bot.commands,
+                created_at: bot.created_at,
+            };
+            cache.bots.insert(bot.id, state);
+        }
+        for row in &s.space_bots {
+            cache.insert_space_bot(row);
         }
         for role in s.roles {
             if let Some(space) = cache.spaces.get_mut(&role.space_id) {
@@ -558,6 +618,80 @@ impl Cache {
         if let Some(space) = self.spaces.get_mut(&space_id) {
             space.members.remove(&user_id);
         }
+        self.space_bots.remove(&(space_id, user_id));
+    }
+
+    pub fn insert_space_bot(&mut self, row: &crate::db::bots::SpaceBotRow) {
+        self.space_bots.insert(
+            (row.space_id, row.bot_id),
+            SpaceBotState {
+                added_by: row.added_by,
+                permissions: row.permissions,
+            },
+        );
+    }
+
+    /// The bots in a space.
+    pub fn bots_of(&self, space_id: Id) -> Vec<Id> {
+        (self.space_bots.keys())
+            .filter(|(space, _)| *space == space_id)
+            .map(|(_, bot)| *bot)
+            .collect()
+    }
+
+    /// Whether a bot is in use: its owner's account has to be, too.
+    pub fn bot_active(&self, bot: Id) -> bool {
+        let active = |id| self.users.get(&id).is_some_and(CachedUser::active);
+        active(bot) && self.bots.get(&bot).is_some_and(|b| active(b.owner))
+    }
+
+    pub fn may_add_bot(&self, bot: Id, user_id: Id) -> bool {
+        self.bot_active(bot)
+            && (self.bots.get(&bot)).is_some_and(|b| b.public || b.owner == user_id)
+    }
+
+    /// What a bot may do in a space: what it was allowed, as far as whoever allowed it still
+    /// may themselves.
+    pub fn bot_space_rights(&self, space_id: Id, bot: Id) -> Permissions {
+        self.held_to(space_id, bot, |by| self.space_permissions(space_id, by))
+    }
+
+    /// The same in one channel, or a thread in it. It says nothing about reading: see
+    /// [`Self::channel_permissions`].
+    pub fn bot_rights(&self, channel_id: Id, bot: Id) -> Permissions {
+        let space = (self.channels.get(&channel_id)).and_then(|c| c.channel.space_id);
+        let Some(space_id) = space else {
+            return Permissions::empty();
+        };
+        self.held_to(space_id, bot, |by| {
+            let theirs = self.channel_permissions(channel_id, by);
+            if theirs.contains(Permissions::VIEW_CHANNEL) {
+                theirs
+            } else {
+                Permissions::empty()
+            }
+        })
+    }
+
+    fn held_to(&self, space: Id, bot: Id, theirs: impl Fn(Id) -> Permissions) -> Permissions {
+        let Some(there) = self.space_bots.get(&(space, bot)) else {
+            return Permissions::empty();
+        };
+        let timed_out = (self.spaces.get(&space))
+            .and_then(|s| s.members.get(&bot))
+            .and_then(|m| m.timeout_until)
+            .is_some_and(|until| until > crate::time::now_ms());
+        if !self.bot_active(bot) || timed_out {
+            return Permissions::empty();
+        }
+        there.permissions & theirs(there.added_by) & GRANTABLE
+    }
+
+    /// Whether people can use `bot` in this channel.
+    pub fn bot_is_in(&self, channel_id: Id, bot: Id) -> bool {
+        (self.channels.get(&channel_id))
+            .and_then(|c| c.channel.space_id)
+            .is_some_and(|space| self.space_bots.contains_key(&(space, bot)))
     }
 
     /// The channels of a space without its threads, in no particular order.
@@ -969,6 +1103,9 @@ impl Cache {
 
     /// A user's space-level permissions; empty if they are not a member.
     pub fn space_permissions(&self, space_id: Id, user_id: Id) -> Permissions {
+        if self.bots.contains_key(&user_id) {
+            return self.bot_space_rights(space_id, user_id);
+        }
         let Some(space) = self.spaces.get(&space_id) else {
             return Permissions::empty();
         };
@@ -993,6 +1130,11 @@ impl Cache {
                 Permissions::empty()
             };
         };
+        // A bot reads no channel of a server. Everything that hands out messages, files, keys or
+        // events asks here; what a bot may do instead is `bot_rights`.
+        if self.bots.contains_key(&user_id) {
+            return Permissions::empty();
+        }
         let Some(space) = self.spaces.get(&space_id) else {
             return Permissions::empty();
         };

@@ -188,7 +188,14 @@ async fn check_token(state: &AppState, ip: IpAddr, token: &str) -> Result<(Id, I
         .users
         .get(&session.user_id)
         .is_some_and(|u| !u.disabled);
-    if !enabled {
+    let bot = {
+        let cache = state.cache();
+        cache
+            .bots
+            .contains_key(&session.user_id)
+            .then(|| cache.bot_active(session.user_id))
+    };
+    if !enabled || bot == Some(false) {
         return Err(End::Close(CloseCode::AuthenticationFailed));
     }
     if state.sign_in_as(session.user_id).is_err() {

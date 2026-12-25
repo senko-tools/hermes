@@ -231,6 +231,7 @@ pub async fn register(
             avatar: None,
             status_text: None,
             banner: None,
+            bot: None,
         },
         instance_admin: first_user,
         instance_owner: first_user,

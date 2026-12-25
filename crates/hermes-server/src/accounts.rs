@@ -47,6 +47,25 @@ async fn sign_out_everywhere(state: &AppState, user_id: Id) -> Result<Vec<Id>, s
     Ok(sessions)
 }
 
+/// The bots of `owner`.
+fn bots_of(state: &AppState, owner: Id) -> Vec<Id> {
+    (state.cache().bots.iter())
+        .filter(|(_, b)| b.owner == owner)
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+/// Disconnects the bots of someone whose account is no longer in use. Their tokens stay, but
+/// do nothing until the account is back ([`crate::state::Cache::bot_active`]).
+pub async fn stop_bots(state: &AppState, owner: Id) -> Result<(), sqlx::Error> {
+    for bot in bots_of(state, owner) {
+        let sessions = db::auth::list_sessions(&state.db.read, bot).await?;
+        let sessions: Vec<Id> = sessions.iter().map(|s| s.id).collect();
+        state.revoke_sessions(&sessions);
+    }
+    Ok(())
+}
+
 /// Starts the grace period: signs the account out everywhere and hides it, keeping its rows.
 pub async fn deactivate(
     state: &AppState,
@@ -101,6 +120,7 @@ pub async fn deactivate(
         (user, audience, others)
     };
     state.revoke_sessions(&sessions);
+    stop_bots(state, user_id).await?;
     for space in spaces {
         crate::api::members::publish_removal(state, space, user_id);
     }
@@ -214,6 +234,9 @@ pub async fn purge(
     user_id: Id,
     delete_messages: bool,
 ) -> Result<(), sqlx::Error> {
+    for bot in bots_of(state, user_id) {
+        Box::pin(purge(state, bot, delete_messages)).await?;
+    }
     let spaces = member_spaces(state, user_id);
     {
         let mut conn = state.db.write.acquire().await?;
@@ -233,6 +256,8 @@ pub async fn purge(
         "DELETE FROM notification_settings WHERE user_id = ?",
         "DELETE FROM key_backups WHERE user_id = ?",
         "DELETE FROM email_codes WHERE user_id = ?",
+        // The row stays, so its messages still say that a bot wrote them.
+        "UPDATE bots SET public = 0, commands = '[]' WHERE user_id = ?",
     ] {
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
     }
@@ -288,6 +313,10 @@ pub async fn purge(
         cache.blocks.remove(&user_id);
         for list in cache.blocks.values_mut() {
             list.remove(&user_id);
+        }
+        if let Some(bot) = cache.bots.get_mut(&user_id) {
+            bot.public = false;
+            bot.commands.clear();
         }
         cache.users.get_mut(&user_id).map(|cached| {
             cached.disabled = true;

@@ -26,7 +26,7 @@ pub async fn refresh(state: &AppState) -> Result<(usize, usize), sqlx::Error> {
     let writes = state.writes.lock().await;
     let flags = db::users::flags(&state.db.read).await?;
     let mut changed = 0;
-    let mut renamed = Vec::new();
+    let (mut renamed, mut stopped) = (Vec::new(), Vec::new());
     {
         let mut cache = state.cache_mut();
         for db::users::Flags {
@@ -44,6 +44,9 @@ pub async fn refresh(state: &AppState) -> Result<(usize, usize), sqlx::Error> {
                 || user.instance_admin != instance_admin
                 || user.instance_owner != instance_owner
             {
+                if disabled {
+                    stopped.push(id);
+                }
                 user.disabled = disabled;
                 user.instance_admin = instance_admin;
                 user.instance_owner = instance_owner;
@@ -59,6 +62,9 @@ pub async fn refresh(state: &AppState) -> Result<(usize, usize), sqlx::Error> {
         }
     }
     drop(writes);
+    for user in stopped {
+        crate::accounts::stop_bots(state, user).await?;
+    }
     for user in renamed {
         let audience = state.cache().profile_audience(user.id);
         state.publish(

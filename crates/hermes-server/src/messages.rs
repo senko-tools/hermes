@@ -281,6 +281,7 @@ fn stand_in(id: Id, name: String) -> User {
         avatar: None,
         status_text: None,
         banner: None,
+        bot: None,
     }
 }
 

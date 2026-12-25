@@ -59,6 +59,14 @@ fn check_policy(state: &AppState, cache: &Cache, user_id: Id, other: Id) -> ApiR
     }
 }
 
+/// In a group a bot would read what is not meant for it.
+fn no_bot(cache: &Cache, user_id: Id) -> ApiResult<()> {
+    if cache.bots.contains_key(&user_id) {
+        return Err(Error::bad_request("Bots can't be in group messages"));
+    }
+    Ok(())
+}
+
 /// Accounts waiting to be deleted get no messages.
 pub(super) fn deactivated() -> Error {
     Error::forbidden("This account is deactivated")
@@ -141,6 +149,9 @@ pub async fn create(
                 ));
             }
             check_policy(&state, &cache, auth.user_id, other)?;
+            if others.len() > 1 {
+                no_bot(&cache, other)?;
+            }
         }
         let existing = match others[..] {
             [other] => cache.dm_ids(auth.user_id).find(|id| {
@@ -386,6 +397,7 @@ pub async fn add_recipient(
         if recipients.len() >= max as usize {
             return Err(group_too_large(max));
         }
+        no_bot(&cache, user_id)?;
         check_policy(&state, &cache, auth.user_id, user_id)?;
         let request = as_request(&cache, auth.user_id, user_id)?;
         (recipients, request)

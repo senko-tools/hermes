@@ -192,10 +192,47 @@ pub struct Auth {
     pub session_id: Id,
 }
 
+/// An authenticated request of a bot. Only handlers that take this let bots in: [`Auth`] turns
+/// them away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BotAuth {
+    pub user_id: Id,
+}
+
 impl FromRequestParts<Arc<AppState>> for Auth {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &Arc<AppState>) -> ApiResult<Self> {
+        let auth = Auth::anyone(parts, state).await?;
+        if state.cache().bots.contains_key(&auth.user_id) {
+            return Err(Error::forbidden("Bots can't do this"));
+        }
+        Ok(auth)
+    }
+}
+
+impl FromRequestParts<Arc<AppState>> for BotAuth {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &Arc<AppState>) -> ApiResult<Self> {
+        let Auth { user_id, .. } = Auth::anyone(parts, state).await?;
+        let cache = state.cache();
+        if !cache.bots.contains_key(&user_id) {
+            return Err(Error::forbidden("Only bots can do this"));
+        }
+        if !cache.bot_active(user_id) {
+            return Err(Error::new(
+                ErrorCode::AccountDisabled,
+                "This bot, or the account it belongs to, is disabled",
+            ));
+        }
+        Ok(BotAuth { user_id })
+    }
+}
+
+impl Auth {
+    /// Whoever the token belongs to, a person or a bot.
+    async fn anyone(parts: &mut Parts, state: &Arc<AppState>) -> ApiResult<Self> {
         let token = parts
             .headers
             .get(AUTHORIZATION)
