@@ -12,6 +12,7 @@
 //! - [`compat`]: what keeps older and newer clients and servers talking (docs/protocol.md)
 
 pub mod api;
+pub mod closest;
 pub mod compat;
 pub mod e2ee;
 pub mod error;

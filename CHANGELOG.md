@@ -37,6 +37,7 @@ How to write it:
 - Hermes opens faster on Windows
 - Avatars, server icons and picture previews are kept on your disk, so they show at once the next time instead of downloading again. Previews from encrypted chats stay encrypted there, unused ones go after a month, and signing out removes them all
 - Less work while other channels are busy, and long member lists scroll smoothly
+- `config.toml` holds every setting with its default and what it is for. Yours gets what it lacks the next time a setting is saved; your values and comments stay
 - Hermes also looks for updates every six hours while it runs. Closing the notice hides it until Hermes starts again
 - The installer asks what to install: the terminal client and a desktop shortcut are your choice. The terminal client no longer comes with updates or the portable zip
 - Some colours in the dark, light and neko themes are a little stronger, so hints, channel names, errors and status dots are easier to read
@@ -54,6 +55,7 @@ How to write it:
 - Settings, Privacy says when your account has a recovery key made on another device, and when a backup has not worked
 
 ### Fixed
+- One mistyped line in `config.toml` no longer keeps Hermes from starting without a word: a window shows the line, and Hermes can start without it. Your accounts and other settings stay
 - Servers behind nginx or Caddy: voice works when set up as the guide says. The app was sent to the web server's port, which can't carry voice
 - Link previews are never fetched from your home network, also not when a public name points there
 - A webhook stops working when whoever made it is disabled or may not manage the channel any more

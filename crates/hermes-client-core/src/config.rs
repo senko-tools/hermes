@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::address::HostPort;
+use hermes_proto::closest::closest;
 
 pub const CONFIG_FILE: &str = "config.toml";
 pub const KNOWN_HOSTS_FILE: &str = "known_hosts.toml";
@@ -959,7 +960,12 @@ fn unknown_keys(value: &toml::Value, known: &toml::Value, path: &str, out: &mut 
                 match known.get(key) {
                     Some(known_child) => unknown_keys(child, known_child, &child_path, out),
                     None if RETIRED_KEYS.contains(&child_path.as_str()) => {}
-                    None => out.push(format!("unknown key `{child_path}` (ignored)")),
+                    None => {
+                        let meant = closest(key, known.keys().map(String::as_str))
+                            .map(|k| format!("; did you mean `{k}`?"))
+                            .unwrap_or_default();
+                        out.push(format!("unknown key `{child_path}` (ignored){meant}"));
+                    }
                 }
             }
         }
@@ -990,12 +996,52 @@ fn unknown_keys(value: &toml::Value, known: &toml::Value, path: &str, out: &mut 
     }
 }
 
+/// Every setting with its default and what it is for: a new `config.toml` starts as this, and
+/// settings missing in an older one are added with their comment from here.
+pub const DEFAULT_CONFIG: &str = include_str!("default-config.toml");
+
+/// `text` without what makes it unreadable, and the lines that were taken out. The accounts in a
+/// file with one mistyped line are kept this way.
+pub fn without_errors(text: &str) -> (String, Vec<String>) {
+    let mut lines: Vec<&str> = text.lines().collect();
+    let mut removed = Vec::new();
+    loop {
+        let now = lines.join("\n");
+        let Err(err) = toml::from_str::<ClientConfig>(&now) else {
+            return (now + "\n", removed);
+        };
+        let at = err.span().map_or(0, |s| s.start.min(now.len()));
+        let line = now.as_bytes()[..at].iter().filter(|b| **b == b'\n').count();
+        if lines.is_empty() {
+            return (String::new(), removed);
+        }
+        removed.push(lines.remove(line.min(lines.len() - 1)).to_owned());
+    }
+}
+
+/// Puts a file that can't be read aside as `config.broken.toml` and writes one without the lines
+/// at fault. The lines taken out.
+pub fn repair(path: &Path) -> Result<Vec<String>, ConfigError> {
+    let io = |err| ConfigError::Io(path.to_owned(), err);
+    let bytes = std::fs::read(path).map_err(io)?;
+    let (text, removed) = without_errors(&String::from_utf8_lossy(&bytes));
+    write_atomic(&path.with_file_name("config.broken.toml"), &bytes).map_err(io)?;
+    write_atomic(path, text.as_bytes()).map_err(io)?;
+    Ok(removed)
+}
+
 /// Writes `config.toml`, changing only what differs, so comments and formatting stay.
 pub fn save(path: &Path, config: &ClientConfig) -> Result<(), ConfigError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(ConfigError::Io(path.to_owned(), err)),
+    };
+    // An empty one, too: it is how a folder is made portable.
+    let text = if text.trim().is_empty() {
+        DEFAULT_CONFIG.to_owned()
+    } else {
+        text
     };
     let mut doc: toml_edit::DocumentMut = text
         .parse()
@@ -1005,7 +1051,12 @@ pub fn save(path: &Path, config: &ClientConfig) -> Result<(), ConfigError> {
         .map_err(|e| ConfigError::InvalidSetting(e.to_string()))?
         .parse()
         .map_err(|e: toml_edit::TomlError| ConfigError::InvalidSetting(e.to_string()))?;
-    merge(doc.as_table_mut(), new.as_table());
+    let template: toml_edit::DocumentMut = DEFAULT_CONFIG.parse().expect("the template is TOML");
+    merge(
+        doc.as_table_mut(),
+        new.as_table(),
+        Some(template.as_table()),
+    );
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| ConfigError::Io(parent.to_owned(), e))?;
     }
@@ -1014,11 +1065,31 @@ pub fn save(path: &Path, config: &ClientConfig) -> Result<(), ConfigError> {
 
 /// Copies `new` into `doc`: changed values are replaced (keeping their decor), arrays of tables
 /// are replaced whole. Keys missing from `new` are left alone (unknown keys stay in the file).
-fn merge(doc: &mut toml_edit::Table, new: &toml_edit::Table) {
+/// What `doc` lacks comes with its comment in `template`.
+fn merge(doc: &mut toml_edit::Table, new: &toml_edit::Table, template: Option<&toml_edit::Table>) {
+    use toml_edit::Item;
     for (key, item) in new.iter() {
+        let model = template.and_then(|t| t.get_key_value(key));
+        let section = model.and_then(|(_, m)| m.as_table());
+        if doc.get(key).is_none() {
+            match (model, item) {
+                (Some((model_key, Item::Value(_))), Item::Value(value)) => {
+                    doc.insert_formatted(model_key, Item::Value(value.clone()));
+                    continue;
+                }
+                (Some((_, Item::Table(section))), Item::Table(_)) => {
+                    // Without the place it has in the template: after what is there.
+                    let mut empty = toml_edit::Table::new();
+                    *empty.decor_mut() = section.decor().clone();
+                    empty.set_implicit(section.is_implicit());
+                    doc.insert(key, Item::Table(empty));
+                }
+                _ => {}
+            }
+        }
         match (doc.get_mut(key), item) {
             (Some(toml_edit::Item::Table(existing)), toml_edit::Item::Table(new_table)) => {
-                merge(existing, new_table);
+                merge(existing, new_table, section);
             }
             (Some(toml_edit::Item::Value(existing)), toml_edit::Item::Value(new_value)) => {
                 if existing.to_string().trim() != new_value.to_string().trim() {
@@ -1415,6 +1486,77 @@ mode = \"push_to_talk\"
         assert!(text.contains("share_resolution = \"1080p\""), "{text}");
         let set = set_value(&config, "sidebar.position", "\"right\"").unwrap();
         assert_eq!(set.sidebar.position, SidebarPosition::Right);
+    }
+
+    #[test]
+    fn the_template_has_every_setting_and_says_what_it_is_for() {
+        let loaded = ClientConfig::parse(DEFAULT_CONFIG).unwrap();
+        assert_eq!(loaded.config, ClientConfig::default());
+        assert_eq!(loaded.warnings, [""; 0]);
+
+        fn missing(path: &str, all: &toml::Table, there: &toml::Table, out: &mut Vec<String>) {
+            for (key, value) in all {
+                let path = format!("{path}{key}");
+                match (value, there.get(key)) {
+                    (toml::Value::Table(all), Some(toml::Value::Table(there))) => {
+                        missing(&format!("{path}."), all, there, out);
+                    }
+                    (_, Some(_)) => {}
+                    (toml::Value::Array(_), None) if !path.contains('.') => {} // accounts
+                    (_, None) => out.push(path),
+                }
+            }
+        }
+        let all = toml::Table::try_from(ClientConfig::default()).unwrap();
+        let mut out = Vec::new();
+        missing("", &all, &toml::from_str(DEFAULT_CONFIG).unwrap(), &mut out);
+        assert_eq!(out, [""; 0], "not in default-config.toml");
+
+        // A new file is the template; one with a few settings gets the rest with comments.
+        let dir = std::env::temp_dir().join(format!("hermes-cc-template-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(CONFIG_FILE);
+        save(&path, &ClientConfig::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_CONFIG);
+        std::fs::write(&path, "# mine\n[voice]\nsounds = false # quiet\n").unwrap();
+        let config = ClientConfig::load(&path).unwrap().config;
+        save(&path, &config).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("# mine\n[voice]\nsounds = false # quiet\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("# Text size, 8 to 32.\nsize = 11\n"),
+            "{text}"
+        );
+        assert!(text.contains("\n\n[font]\n"), "{text}");
+        assert_eq!(ClientConfig::load(&path).unwrap().config, config);
+        save(&path, &config).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            text,
+            "saving again"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_mistyped_line_does_not_cost_the_accounts() {
+        let text = "[general]\ntheme = \"light\nlog_days = \"many\"\nstatus_seconds = 9\n\n\
+                    [[instances]]\nid = \"a.org\"\nurl = \"https://a.org:7700\"\nusername = \"ann\"\n";
+        let (fixed, removed) = without_errors(text);
+        assert_eq!(removed, ["theme = \"light", "log_days = \"many\""]);
+        let config = ClientConfig::parse(&fixed).unwrap().config;
+        assert_eq!(config.general.status_seconds, 9);
+        assert_eq!(config.instances[0].username, "ann");
+        // Whatever it is, it ends.
+        for junk in ["\u{0}\u{1}", "[[[[", "=\n=\n[a", "[[instances]]\nid = 1"] {
+            assert!(
+                ClientConfig::parse(&without_errors(junk).0).is_ok(),
+                "{junk}"
+            );
+        }
     }
 
     #[test]

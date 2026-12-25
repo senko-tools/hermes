@@ -1162,6 +1162,8 @@ fn timing_idle_window_draws_nothing(cx: &mut gpui_kit::TestAppContext) {
     let _guard = runtime.enter();
     let mut config = ClientConfig::default();
     config.general.check_for_updates = false;
+    // An unused computer turns the account idle, which rightly redraws once.
+    config.general.auto_idle_minutes = 0;
     let (core, events) = Core::new(config, CoreOptions::in_memory("hermes-gui"));
     let (server, inst, channel) = runtime.block_on(async {
         let server = start("idle").await;

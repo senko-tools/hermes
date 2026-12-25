@@ -13,6 +13,7 @@ mod assets;
 mod channel;
 mod collapsed;
 mod command_bar;
+mod config_error;
 mod crop;
 mod csd;
 mod custom_emoji;
@@ -205,8 +206,23 @@ fn main() -> ExitCode {
     };
     let loaded = match ClientConfig::load(&paths.config()) {
         Ok(loaded) => loaded,
-        Err(err) => return fail(&format!("Invalid config: {err}")),
+        Err(err) => {
+            eprintln!("Invalid config: {err}");
+            let again = config_error::show(err);
+            drop(_lock);
+            return if again {
+                start_again()
+            } else {
+                ExitCode::FAILURE
+            };
+        }
     };
+    // Every setting is there to be found, with what it is for.
+    if !paths.config().exists()
+        && let Err(err) = hermes_client_core::config::save(&paths.config(), &loaded.config)
+    {
+        eprintln!("config.toml could not be written: {err}");
+    }
     init_logging(&paths, loaded.config.general.log_days);
     watchdog::start(paths.logs());
     for warning in &loaded.warnings {
@@ -340,6 +356,19 @@ fn forward_to_running(endpoint: &Endpoint, link: Option<&str>) -> bool {
     runtime
         .block_on(single_instance::forward(endpoint, link))
         .is_ok()
+}
+
+/// Starts this program once more, with the same arguments.
+fn start_again() -> ExitCode {
+    let started = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .spawn()
+    });
+    match started {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(err) => fail(&format!("Hermes could not start again: {err}")),
+    }
 }
 
 fn fail(message: &str) -> ExitCode {
