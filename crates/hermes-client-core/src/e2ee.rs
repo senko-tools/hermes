@@ -365,6 +365,9 @@ pub struct Inner {
     /// What can be voted on, when it is a poll; the text is the question.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub poll_options: Vec<String>,
+    /// What can be pressed under it, when a bot wrote it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<hermes_proto::bots::Control>,
 }
 
 /// How far a message's own clock may be from the server's before it counts as replayed.

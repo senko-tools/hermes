@@ -416,6 +416,7 @@ impl Core {
             sent_at: Some(now_ms()),
             edits,
             poll_options,
+            controls: Vec::new(),
         };
         let sealed = if self.channel_is_private(inst, channel) {
             let devices = self.devices_for(inst, &keys, channel).await?;
@@ -935,6 +936,7 @@ fn refuse(message: &mut Message, lock: MessageLock, text: &str) {
     message.content = text.to_owned();
     message.attachments.clear();
     message.poll = None;
+    message.controls.clear();
     if let Some(reply) = &mut message.reply_to {
         reply.excerpt.clear();
     }
@@ -977,6 +979,13 @@ fn apply_inner(message: &mut Message, inner: Inner) {
     });
     if let Some(poll) = &mut message.poll {
         poll.options = inner.poll_options;
+    }
+    // Only bots have them, and one that is wrong takes the others with it.
+    message.controls = inner.controls;
+    if message.author.bot.is_none()
+        || hermes_proto::bots::check_controls(&message.controls).is_err()
+    {
+        message.controls.clear();
     }
     match (&mut message.reply_to, inner.reply_to) {
         (Some(reply), Some(id)) if reply.id == id => {

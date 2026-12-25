@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use hermes_proto::api::UpdateMeRequest;
 use hermes_proto::bots::{
     BotCallRequest, BotCommand, BotProfile, BotReplyEvent, CALL_TTL_MS, Call, CallBody,
-    CommandOption, CreateBotRequest, OptionKind, OwnBot, PutSpaceBotRequest, Reply, ReplyBody,
-    SetBotKeyRequest, SpaceBot, UpdateBotRequest,
+    CommandOption, Control, CreateBotRequest, Hears, OptionKind, OwnBot, Person,
+    PutSpaceBotRequest, Reply, ReplyBody, SetBotKeyRequest, SpaceBot, UpdateBotRequest,
 };
 use hermes_proto::compat::features;
 use hermes_proto::e2ee::DeviceKeys;
@@ -33,15 +33,20 @@ const ASIDES_KEPT: usize = 20;
 /// How often one call is given the letterbox again, when the channel's key changes meanwhile.
 const LETTERBOX_AGAIN: u8 = 3;
 
-/// A command of mine and what the bot said to it for me alone. Not kept over a restart.
+/// A command of mine, or a press or a message that named a bot, and what the bot said to it for me
+/// alone. Not kept over a restart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Aside {
     pub call: String,
     pub bot: Id,
-    /// What I typed.
+    /// What I typed or pressed.
     pub command: String,
     pub state: AsideState,
     pub at: i64,
+    /// The button or list this is of, and its message.
+    pub pressed: Option<(Id, String)>,
+    /// Nothing shows while it waits: a press shows on the button, and a message is there itself.
+    pub quiet: bool,
     letterbox_sent: u8,
 }
 
@@ -50,6 +55,31 @@ pub enum AsideState {
     Waiting,
     Answered(String),
     Silent,
+    /// It answered in the channel, or had nothing to say. More may come.
+    Passed,
+}
+
+impl Aside {
+    fn new(bot: Id, command: String) -> Aside {
+        Aside {
+            call: uuid_v4(),
+            bot,
+            command,
+            state: AsideState::Waiting,
+            at: now_ms(),
+            pressed: None,
+            quiet: false,
+            letterbox_sent: 0,
+        }
+    }
+
+    pub fn shows(&self) -> bool {
+        match self.state {
+            AsideState::Waiting => !self.quiet,
+            AsideState::Passed => false,
+            AsideState::Answered(_) | AsideState::Silent => true,
+        }
+    }
 }
 
 /// The bots people can use in `channel`, by name.
@@ -161,9 +191,17 @@ pub fn usage(command: &BotCommand) -> String {
     out
 }
 
-fn option_value(option: &CommandOption, text: &str) -> std::result::Result<Value, String> {
+fn option_value(
+    option: &CommandOption,
+    text: &str,
+    person: &dyn Fn(Id) -> Option<Person>,
+) -> std::result::Result<Value, String> {
     let name = &option.name;
     match option.kind {
+        OptionKind::User => (text.strip_prefix("<@").and_then(|t| t.strip_suffix('>')))
+            .and_then(|id| person(id.parse().ok()?))
+            .and_then(|person| serde_json::to_value(person).ok())
+            .ok_or_else(|| format!("{name} has to be someone here, like @name")),
         OptionKind::Text => Ok(Value::from(text)),
         OptionKind::Number => text
             .replace(',', ".")
@@ -204,10 +242,12 @@ fn next_word<'a>(rest: &mut &'a str) -> Option<&'a str> {
 }
 
 /// What was typed after a command, as its options in order. The last one takes the rest of the
-/// line if it is a text; `"two words"` go together anywhere.
+/// line if it is a text; `"two words"` go together anywhere. `person` finds someone of the chat;
+/// mentions are markup by now ([`crate::view::resolve_mentions`]).
 pub fn parse_options(
     command: &BotCommand,
     typed: &str,
+    person: &dyn Fn(Id) -> Option<Person>,
 ) -> std::result::Result<BTreeMap<String, Value>, String> {
     let mut rest = typed.trim();
     let mut out = BTreeMap::new();
@@ -222,7 +262,7 @@ pub fn parse_options(
         };
         match word {
             Some(word) => {
-                out.insert(option.name.clone(), option_value(option, word)?);
+                out.insert(option.name.clone(), option_value(option, word, person)?);
             }
             None if option.required => return Err(format!("Usage: {}", usage(command))),
             None => break,
@@ -232,6 +272,41 @@ pub fn parse_options(
         return Err(format!("Usage: {}", usage(command)));
     }
     Ok(out)
+}
+
+/// [`parse_options`] with the people of `channel`.
+pub fn options_for(
+    store: &InstanceStore,
+    channel: Id,
+    command: &BotCommand,
+    typed: &str,
+) -> std::result::Result<BTreeMap<String, Value>, String> {
+    let typed = crate::view::resolve_mentions(store, channel, typed);
+    let person = |id: Id| {
+        let c = store.channel(channel)?;
+        let user = match c.space_id {
+            Some(space) => &store.spaces.get(&space)?.members.get(&id)?.user,
+            None => c.recipients.iter().find(|u| u.id == id)?,
+        };
+        Some(Person {
+            id,
+            name: user.name().to_owned(),
+            username: user.handle(),
+        })
+    };
+    parse_options(command, &typed, &person)
+}
+
+/// The bots that get a message with this text, because it names them.
+pub fn named_bots<'a>(store: &'a InstanceStore, channel: Id, markup: &str) -> Vec<&'a BotProfile> {
+    // In a direct message the bot gets everything anyway.
+    if store.channel(channel).is_none_or(|c| c.kind.is_private()) {
+        return Vec::new();
+    }
+    let named = hermes_proto::markup::extract_mentions(markup).users;
+    let mut bots = bots_in(store, channel);
+    bots.retain(|b| named.contains(&b.user.id));
+    bots
 }
 
 fn unsealed(err: impl std::fmt::Display) -> CoreError {
@@ -256,15 +331,23 @@ impl InstanceStore {
     }
 
     /// A bot has written in the channel: that was its answer to what I asked there last.
+    /// Whether a button waits for its bot.
+    pub fn is_pressed(&self, channel: Id, message: Id, id: &str) -> bool {
+        self.asides.get(&channel).is_some_and(|all| {
+            all.iter().any(|a| {
+                a.state == AsideState::Waiting
+                    && (a.pressed.as_ref()).is_some_and(|(m, i)| *m == message && i == id)
+            })
+        })
+    }
+
     pub(crate) fn bot_wrote(&mut self, channel: Id, bot: Id) {
         if let Some(all) = self.asides.get_mut(&channel)
-            && let Some(at) = all.iter().position(|a| {
-                a.bot == bot
-                    && a.state != AsideState::Silent
-                    && !matches!(a.state, AsideState::Answered(_))
-            })
+            && let Some(aside) = all
+                .iter_mut()
+                .find(|a| a.bot == bot && a.state == AsideState::Waiting)
         {
-            all.remove(at);
+            aside.state = AsideState::Passed;
         }
     }
 }
@@ -426,15 +509,88 @@ impl Core {
         options: BTreeMap<String, Value>,
         typed: &str,
     ) -> Result<()> {
-        let call = uuid_v4();
-        let aside = Aside {
-            call: call.clone(),
-            bot,
-            command: typed.to_owned(),
-            state: AsideState::Waiting,
-            at: now_ms(),
-            letterbox_sent: 0,
+        let what = Call::Command {
+            name: name.to_owned(),
+            options,
         };
+        let aside = Aside::new(bot, typed.to_owned());
+        self.ask_bot(inst, channel, aside, what).await
+    }
+
+    /// Presses what is under a bot's message, or picks `choice` from a list there.
+    pub async fn press_bot(
+        &self,
+        inst: &str,
+        channel: Id,
+        message: Id,
+        id: &str,
+        choice: Option<String>,
+    ) -> Result<()> {
+        let gone = || CoreError::Refused("This is not there any more".into());
+        let (bot, label) = {
+            let store = self.store();
+            let s = store.instance(inst).ok_or(CoreError::NotSignedIn)?;
+            if s.is_pressed(channel, message, id) {
+                return Ok(());
+            }
+            let m = (s.window(channel).and_then(|w| w.get(message))).ok_or_else(gone)?;
+            let label = m.controls.iter().find_map(|c| match c {
+                Control::Button { id: i, label, .. } if i == id => Some(label.clone()),
+                Control::Choice {
+                    id: i,
+                    label,
+                    choices,
+                } if i == id => {
+                    let picked = choice.as_ref().filter(|c| choices.contains(c))?;
+                    Some(format!("{label}: {picked}"))
+                }
+                _ => None,
+            });
+            (m.author.id, label.ok_or_else(gone)?)
+        };
+        let aside = Aside {
+            pressed: Some((message, id.to_owned())),
+            quiet: true,
+            ..Aside::new(bot, label)
+        };
+        let what = Call::Press {
+            message,
+            id: id.to_owned(),
+            choice,
+        };
+        self.ask_bot(inst, channel, aside, what).await
+    }
+
+    /// Passes a message of mine on to the bots it names; only this one.
+    pub(crate) fn tell_named_bots(&self, inst: &str, channel: Id, message: Id, text: &str) {
+        let bots: Vec<Id> = {
+            let store = self.store();
+            let Some(s) = store.instance(inst) else {
+                return;
+            };
+            let bots = named_bots(s, channel, text);
+            bots.iter().map(|b| b.user.id).collect()
+        };
+        for bot in bots {
+            let (core, inst) = (self.clone(), inst.to_owned());
+            let text = text.to_owned();
+            tokio::spawn(async move {
+                let aside = Aside {
+                    quiet: true,
+                    ..Aside::new(bot, "your message".to_owned())
+                };
+                let mut silent = aside.clone();
+                let what = Call::Mention { message, text };
+                if let Err(err) = core.ask_bot(&inst, channel, aside, what).await {
+                    tracing::info!("a bot that was named did not get it: {err}");
+                    silent.state = AsideState::Silent;
+                    core.add_aside(&inst, channel, silent);
+                }
+            });
+        }
+    }
+
+    fn add_aside(&self, inst: &str, channel: Id, aside: Aside) {
         self.with_store(inst, |s| {
             let all = s.asides.entry(channel).or_default();
             all.push(aside);
@@ -442,10 +598,11 @@ impl Core {
             all.drain(..extra);
         });
         self.changed(inst, [Changed::Asides(channel)]);
-        let what = Call::Command {
-            name: name.to_owned(),
-            options,
-        };
+    }
+
+    async fn ask_bot(&self, inst: &str, channel: Id, aside: Aside, what: Call) -> Result<()> {
+        let (call, bot) = (aside.call.clone(), aside.bot);
+        self.add_aside(inst, channel, aside);
         if let Err(err) = self.call_bot(inst, channel, bot, &call, what).await {
             self.dismiss_aside(inst, channel, &call);
             return Err(err);
@@ -514,6 +671,16 @@ impl Core {
                 self.with_store(inst, |s| {
                     if let Some((_, aside)) = s.aside(&event.call) {
                         aside.state = AsideState::Answered(text);
+                    }
+                });
+                self.changed(inst, [Changed::Asides(event.channel_id)]);
+            }
+            Reply::Done => {
+                self.with_store(inst, |s| {
+                    if let Some((_, aside)) = s.aside(&event.call)
+                        && !matches!(aside.state, AsideState::Answered(_))
+                    {
+                        aside.state = AsideState::Passed;
                     }
                 });
                 self.changed(inst, [Changed::Asides(event.channel_id)]);
@@ -612,8 +779,9 @@ impl Core {
         space: Id,
         bot: Id,
         permissions: Permissions,
+        hears: Hears,
     ) -> Result<SpaceBot> {
-        let req = PutSpaceBotRequest { permissions };
+        let req = PutSpaceBotRequest { permissions, hears };
         Ok(self.rest(inst)?.put_space_bot(space, bot, &req).await?)
     }
 
@@ -669,6 +837,7 @@ mod tests {
                 added_by: Id(1),
                 permissions: Permissions::empty(),
                 effective: Permissions::empty(),
+                hears: Hears::default(),
             }
         };
         let bots = vec![
@@ -694,8 +863,47 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_in_the_channel_leaves_room_for_one_for_me() {
+        let mut s = crate::testing::fixtures::store();
+        let (channel, bot) = (Id(11), Id(90));
+        let mut press = Aside::new(bot, "Yes".into());
+        press.pressed = Some((Id(500), "yes".into()));
+        press.quiet = true;
+        s.asides.insert(channel, vec![press.clone()]);
+        assert!(!press.shows());
+        assert!(s.is_pressed(channel, Id(500), "yes") && !s.is_pressed(channel, Id(500), "no"));
+        s.bot_wrote(channel, bot);
+        assert!(!s.is_pressed(channel, Id(500), "yes"));
+        let (_, aside) = s.aside(&press.call).unwrap();
+        assert_eq!(aside.state, AsideState::Passed);
+        aside.state = AsideState::Answered("only you".into());
+        assert!(aside.shows());
+    }
+
+    fn parse_options(
+        command: &BotCommand,
+        typed: &str,
+    ) -> std::result::Result<BTreeMap<String, Value>, String> {
+        super::parse_options(command, typed, &|id| {
+            (id == Id(7)).then(|| Person {
+                id,
+                name: "Bob".into(),
+                username: "bob".into(),
+            })
+        })
+    }
+
+    #[test]
     fn what_is_typed_becomes_options() {
         use OptionKind::*;
+        let c = command(&[("who", User, true, &[]), ("why", Text, false, &[])]);
+        let ok = parse_options(&c, "<@7> being loud").unwrap();
+        assert_eq!(ok["who"]["id"], Value::from("7"));
+        assert_eq!(ok["who"]["name"], Value::from("Bob"));
+        for who in ["<@8>", "bob", "@bob", "7"] {
+            let why = parse_options(&c, who).unwrap_err();
+            assert!(why.contains("someone here"), "{why}");
+        }
         let c = command(&[
             ("in", Number, true, &[]),
             ("loud", YesNo, true, &[]),

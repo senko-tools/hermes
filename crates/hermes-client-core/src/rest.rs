@@ -11,10 +11,10 @@ use hermes_proto::api::{
     CreateSpaceRequest, EditMessageRequest, HistoryQuery, InstanceResponse, LoginRequest,
     NotificationSettingRequest, OverrideRequest, PreloginRequest, PreloginResponse,
     RegisterRequest, RemoveAttachmentResponse, RolePosition, SearchQuery, SearchResponse,
-    SendMessageRequest, SessionInfo, SessionPatch, TransferSpaceRequest, UpdateChannelRequest,
-    UpdateMeRequest, UpdateMemberRequest, UpdatePrivacyRequest, UpdateRoleRequest,
-    UpdateSpaceRequest, UserProfile, VoiceJoinRequest, VoiceJoinResponse, VoiceSelfStateRequest,
-    VoiceStatePatchRequest,
+    SendMessageRequest, SessionInfo, SessionPatch, TimeoutRequest, TransferSpaceRequest,
+    UpdateChannelRequest, UpdateMeRequest, UpdateMemberRequest, UpdatePrivacyRequest,
+    UpdateRoleRequest, UpdateSpaceRequest, UserProfile, VoiceJoinRequest, VoiceJoinResponse,
+    VoiceSelfStateRequest, VoiceStatePatchRequest,
 };
 use hermes_proto::api::{CreateWebhookRequest, CreatedWebhook};
 use hermes_proto::bots::{
@@ -1335,6 +1335,26 @@ impl Rest {
 
     pub async fn set_bot_commands(&self, req: &SetCommandsRequest) -> Result<()> {
         self.empty(Method::PUT, "/bot/commands", Some(req)).await
+    }
+
+    pub async fn bot_kick(&self, space: Id, user: Id) -> Result<()> {
+        let path = format!("/bot/spaces/{space}/members/{user}");
+        self.empty(Method::DELETE, &path, None::<&()>).await
+    }
+
+    pub async fn bot_timeout(&self, space: Id, user: Id, req: &TimeoutRequest) -> Result<()> {
+        let path = format!("/bot/spaces/{space}/members/{user}/timeout");
+        self.empty(Method::PUT, &path, Some(req)).await
+    }
+
+    pub async fn bot_ban(&self, space: Id, user: Id, req: &BanRequest) -> Result<()> {
+        let path = format!("/bot/spaces/{space}/bans/{user}");
+        self.empty(Method::PUT, &path, Some(req)).await
+    }
+
+    pub async fn bot_unban(&self, space: Id, user: Id) -> Result<()> {
+        let path = format!("/bot/spaces/{space}/bans/{user}");
+        self.empty(Method::DELETE, &path, None::<&()>).await
     }
 
     pub async fn query_devices_as_bot(&self, users: &[Id]) -> Result<Vec<UserDevices>> {

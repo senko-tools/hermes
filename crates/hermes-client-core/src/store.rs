@@ -1055,6 +1055,7 @@ impl InstanceStore {
         m.pinned = false;
         m.attachments.clear();
         m.poll = None;
+        m.controls.clear();
         m.reactions.clear();
         m.mentions = Default::default();
         true
@@ -1438,7 +1439,8 @@ impl InstanceStore {
             | ServerEvent::SpaceBotsUpdate { .. }
             | ServerEvent::BotReply(_)
             | ServerEvent::BotUpdate {}
-            | ServerEvent::BotCall(_) => vec![],
+            | ServerEvent::BotCall(_)
+            | ServerEvent::BotEvent(_) => vec![],
         }
     }
 
@@ -1512,6 +1514,7 @@ pub(crate) mod tests {
             e2ee: None,
             lock: Default::default(),
             message_key: None,
+            controls: Vec::new(),
         }
     }
 

@@ -245,6 +245,7 @@ impl Core {
                 continue; // discarded meanwhile
             };
             let sealed = self.channel_is_encrypted(&inst, channel);
+            let text = request.content.clone();
             let sent = if let Err(err) = self.refuse_feed(&inst, channel) {
                 Err(err)
             } else if sealed {
@@ -277,6 +278,9 @@ impl Core {
                         [Changed::Messages(channel), Changed::ReadState(channel)],
                     );
                     self.mark_read(&inst, channel, id);
+                    if sealed {
+                        self.tell_named_bots(&inst, channel, id, &text);
+                    }
                     continue;
                 }
                 Err(err) => err,

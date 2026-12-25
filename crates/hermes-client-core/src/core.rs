@@ -1734,7 +1734,10 @@ impl Core {
             _ => {}
         }
         match &event {
-            ServerEvent::MessageCreate(m) if m.author.bot.is_some() => {
+            // A press is mostly answered by changing the message it was under.
+            ServerEvent::MessageCreate(m) | ServerEvent::MessageUpdate(m)
+                if m.author.bot.is_some() =>
+            {
                 let (channel, bot) = (m.channel_id, m.author.id);
                 self.with_store(inst, |s| s.bot_wrote(channel, bot));
                 self.changed(inst, [Changed::Asides(channel)]);
