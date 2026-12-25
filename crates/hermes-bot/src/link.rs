@@ -72,13 +72,16 @@ pub enum Opened {
     },
 }
 
+/// The calls answered already, and when each was made, oldest first.
+type Seen = (HashSet<String>, VecDeque<(i64, String)>);
+
 pub struct Link {
     pub rest: Rest,
     pub me: Id,
     identity: Identity,
     directory: Mutex<Directory>,
     /// The calls seen lately, so that none is done twice.
-    seen: Mutex<(HashSet<String>, VecDeque<(i64, String)>)>,
+    seen: Mutex<Seen>,
 }
 
 /// What went wrong, in words for whoever runs the bot.
@@ -268,8 +271,8 @@ impl Link {
     }
 
     /// Posts or changes a message, waiting out rate limits, and once for the letterbox of a new
-    /// key when the channel got one meanwhile.
-    async fn write(&self, place: &Place, inner: Inner) -> Result<Message> {
+    /// key when the channel got one meanwhile. `None`: the bot may not write there.
+    async fn write(&self, place: &Place, inner: Inner) -> Result<Option<Message>> {
         let nonce = new_id();
         let until = Instant::now() + PATIENCE;
         let mut asked = false;
@@ -291,7 +294,10 @@ impl Link {
                 }
             };
             match sent {
-                Ok(message) => return Ok(message),
+                Ok(message) => return Ok(Some(message)),
+                Err(rest::Error::Api(err)) if err.code == ErrorCode::MissingPermission => {
+                    return Ok(None);
+                }
                 Err(rest::Error::Api(err)) if err.code == ErrorCode::Conflict && !asked => {
                     asked = true;
                     self.ask_letterbox(place).await?;
@@ -301,14 +307,24 @@ impl Link {
         }
     }
 
-    pub async fn post(&self, place: &Place, text: &str) -> Result<Message> {
-        self.write(place, inner(text, None)).await
+    /// `None` when the bot was not allowed to write there: only whoever asked has the answer then.
+    pub async fn post(&self, place: &Place, text: &str) -> Result<Option<Message>> {
+        let sent = self.write(place, inner(text, None)).await?;
+        if sent.is_none() {
+            if place.private() {
+                return Err("the bot is not allowed to write there".into());
+            }
+            let text = text.to_owned();
+            self.reply(place, Reply::Text { text }).await?;
+        }
+        Ok(sent)
     }
 
     pub async fn edit(&self, place: &Place, message: Id, text: &str) -> Result<()> {
-        self.write(place, inner(text, Some(message)))
-            .await
-            .map(drop)
+        match self.write(place, inner(text, Some(message))).await? {
+            Some(_) => Ok(()),
+            None => Err("the bot is not allowed to write there".into()),
+        }
     }
 
     pub async fn delete(&self, place: &Place, message: Id) -> Result<()> {

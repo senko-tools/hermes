@@ -215,6 +215,9 @@ impl Script {
     }
 }
 
+/// Stands for the message's ID when only whoever asked got the answer.
+const PRIVATE: &str = "private";
+
 /// Luau has one kind of table, so an empty list may come as an object.
 fn command_of(mut data: Value) -> std::result::Result<BotCommand, String> {
     fn lists(value: &mut Value, name: &str) {
@@ -386,8 +389,17 @@ impl Bot {
         match what {
             "post" => {
                 let sent = self.link.post(&place, text()?).await?;
-                Ok(json!({ "id": sent.id }))
+                Ok(match sent {
+                    Some(sent) => json!({ "id": sent.id }),
+                    None => json!({ "id": PRIVATE }),
+                })
             }
+            // The app shows the last one in place of the one before.
+            "edit" if data["message"] == PRIVATE => {
+                self.link.whisper(&place, text()?).await?;
+                Ok(Value::Null)
+            }
+            "delete" if data["message"] == PRIVATE => Ok(Value::Null),
             "edit" => {
                 self.link.edit(&place, message()?, text()?).await?;
                 Ok(Value::Null)

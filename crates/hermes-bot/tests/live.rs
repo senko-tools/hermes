@@ -62,6 +62,7 @@ struct Kitchen {
     alice: Core,
     a: String,
     channel: Id,
+    space: Id,
     invite: String,
     bot: Id,
     dir: PathBuf,
@@ -99,6 +100,7 @@ async fn kitchen(name: &str) -> Kitchen {
         alice,
         a,
         channel,
+        space,
         invite,
         bot,
         dir,
@@ -199,7 +201,22 @@ async fn a_bot_answers_in_an_encrypted_channel() {
     k.alice.restart_channel_key(&k.a, k.channel).await.unwrap();
     wait_for_window(&k.alice, &k.a, k.channel, "after the key changed").await;
 
-    // A server's own rules hold for the bot too.
+    // A bot that may not write there answers whoever asked, and only them.
+    k.alice
+        .put_space_bot(&k.a, k.space, k.bot, Permissions::empty())
+        .await
+        .unwrap();
+    k.ask(&bob, &b, k.channel, "/add 40 2").await.unwrap();
+    hears(&bob, &b, k.channel, "40 + 2 = 42, bob").await;
+    k.ask(&bob, &b, k.channel, "/slow").await.unwrap();
+    hears(&bob, &b, k.channel, "finished").await;
+    assert!(!common::reads(
+        &k.alice,
+        &k.a,
+        k.channel,
+        "40 + 2 = 42, bob"
+    ));
+
     assert!(k.ask(&bob, &b, k.channel, "/nothing").await.is_err());
 }
 
@@ -246,7 +263,14 @@ async fn a_bot_talks_in_direct_messages_and_ends_with_its_key() {
     let k = kitchen("bot-dm").await;
     let running = k.run();
     k.known(&k.alice, &k.a).await;
-    let dm = k.alice.rest(&k.a).unwrap().create_dm(vec![k.bot]).await.unwrap().id;
+    let dm = k
+        .alice
+        .rest(&k.a)
+        .unwrap()
+        .create_dm(vec![k.bot])
+        .await
+        .unwrap()
+        .id;
     eventually(&k.alice, "the conversation", |s| {
         s.instance(&k.a).is_some_and(|s| s.dms.contains_key(&dm))
     })
