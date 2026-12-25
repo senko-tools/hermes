@@ -18,14 +18,14 @@ use hermes_proto::api::{
 };
 use hermes_proto::api::{CreateWebhookRequest, CreatedWebhook};
 use hermes_proto::bots::{
-    BotCallRequest, BotEditRequest, BotProfile, BotReplyRequest, BotSelf, BotSendRequest, BotToken,
-    CreateBotRequest, OwnBot, PutSpaceBotRequest, SetBotKeyRequest, SetCommandsRequest, SpaceBot,
-    UpdateBotRequest,
+    BotCallRequest, BotChannelKeys, BotEditRequest, BotProfile, BotReplyRequest, BotSelf,
+    BotSendRequest, BotToken, CreateBotRequest, OwnBot, PutSpaceBotRequest, SetBotKeyRequest,
+    SetCommandsRequest, SpaceBot, UpdateBotRequest,
 };
 use hermes_proto::compat::Lenient;
 use hermes_proto::e2ee::{
-    ChannelKeysResponse, DeclineKeyRequest, DeliverKeysRequest, DeviceQuery, EpochCheck, KeyBackup,
-    KeyLink, KeyLinkStep, KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, PutKeyBackup,
+    ChannelKeysResponse, DeclineKeyRequest, DeliverKeysRequest, DeviceQuery, KeyBackup, KeyLink,
+    KeyLinkStep, KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, PutKeyBackup,
     RegisterDeviceRequest, RequestAllKeysRequest, RequestKeysRequest, SealedChannelKey,
     SignedLetterbox, StartEpochRequest, StartKeyLink, UserDevices,
 };
@@ -508,24 +508,11 @@ impl Rest {
         self.get(&format!("/channels/{channel}/keys/members")).await
     }
 
-    pub async fn start_channel_epoch(
-        &self,
-        channel: Id,
-        epoch: u32,
-        keys: Vec<SealedChannelKey>,
-        check: EpochCheck,
-        letterbox: SignedLetterbox,
-    ) -> Result<()> {
-        let req = StartEpochRequest {
-            epoch,
-            keys,
-            check: Some(check),
-            letterbox: Some(letterbox),
-        };
+    pub async fn start_channel_epoch(&self, channel: Id, req: &StartEpochRequest) -> Result<()> {
         self.empty(
             Method::POST,
             &format!("/channels/{channel}/keys/epochs"),
-            Some(&req),
+            Some(req),
         )
         .await
     }
@@ -1317,6 +1304,17 @@ impl Rest {
             .await
     }
 
+    /// Starts a channel's next key, and lets a bot read what is written with it.
+    pub async fn let_bot_read(&self, channel: Id, bot: Id, req: &StartEpochRequest) -> Result<()> {
+        let path = format!("/channels/{channel}/bots/{bot}/reading");
+        self.empty(Method::PUT, &path, Some(req)).await
+    }
+
+    pub async fn stop_bot_reading(&self, channel: Id, bot: Id) -> Result<()> {
+        let path = format!("/channels/{channel}/bots/{bot}/reading");
+        self.empty::<()>(Method::DELETE, &path, None).await
+    }
+
     pub async fn call_bot(&self, channel: Id, bot: Id, req: &BotCallRequest) -> Result<()> {
         let path = format!("/channels/{channel}/bots/{bot}/calls");
         self.empty(Method::POST, &path, Some(req)).await
@@ -1382,6 +1380,12 @@ impl Rest {
     pub async fn bot_delete(&self, channel: Id, message: Id) -> Result<()> {
         let path = format!("/bot/channels/{channel}/messages/{message}");
         self.empty::<()>(Method::DELETE, &path, None).await
+    }
+
+    pub async fn bot_channel_keys(&self, channel: Id, device: &str) -> Result<BotChannelKeys> {
+        let device = encode(device);
+        self.get(&format!("/bot/channels/{channel}/keys?device={device}"))
+            .await
     }
 
     pub async fn bot_reply(&self, call: &str, req: &BotReplyRequest) -> Result<()> {

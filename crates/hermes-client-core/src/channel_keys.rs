@@ -12,8 +12,9 @@ use std::time::Duration;
 use hermes_proto::ErrorCode;
 use hermes_proto::compat::features;
 use hermes_proto::e2ee::{
-    DeclineKeyRequest, EpochCheck, HeldKeys, KeyHandover, KeyPolicy, KeyPolicyOverride, KeyRequest,
-    MAX_CHANNEL_KEYS, RequestAllKeysRequest, RequestKeysRequest, SealedChannelKey,
+    DeclineKeyRequest, DeviceKeys, EpochCheck, HeldKeys, KeyHandover, KeyPolicy, KeyPolicyOverride,
+    KeyRequest, MAX_CHANNEL_KEYS, RequestAllKeysRequest, RequestKeysRequest, SealedChannelKey,
+    StartEpochRequest,
 };
 use hermes_proto::id::Id;
 use hermes_proto::permissions::Permissions;
@@ -446,6 +447,18 @@ enum Opened {
     Unsure,
 }
 
+/// Whom a new key is for, beyond those who read the channel already.
+#[derive(Clone, Copy)]
+enum Change<'a> {
+    None,
+    /// A device just let in.
+    Device(&'a KeyRequest),
+    /// A bot just let in, with the devices its owner stands for.
+    Reader(Id, &'a [DeviceKeys]),
+    /// Not for this bot, whatever the server says.
+    Without(Id),
+}
+
 /// Per account: channels' states and the requests waiting for someone to approve them.
 #[derive(Default)]
 pub(crate) struct ChannelKeyCache {
@@ -768,16 +781,89 @@ impl Core {
         }
     }
 
-    /// Starts the next key, for everyone it is meant for, and `admit` too: a device just let in.
-    /// Someone else being quicker is fine.
+    /// The bots' devices that someone who holds the current key let in. For a bot that has to be
+    /// proven in every channel, also where people get the keys by themselves: a server could say
+    /// of any bot that it reads the channel.
+    fn proven_bots(
+        &self,
+        inst: &str,
+        keys: &AccountKeys,
+        channel: Id,
+        current: u32,
+        members: &hermes_proto::e2ee::KeyMembers,
+    ) -> HashSet<(Id, String)> {
+        let Some(key) = keys.ring.lock_any().get(channel, current) else {
+            return HashSet::new();
+        };
+        members
+            .handovers
+            .iter()
+            .filter(|h| self.is_bot(inst, h.user_id) && e2ee::proves_handover(&key, channel, h))
+            .map(|h| (h.user_id, h.device.clone()))
+            .collect()
+    }
+
+    fn is_bot(&self, inst: &str, user: Id) -> bool {
+        self.store().instance(inst).is_some_and(|s| s.is_bot(user))
+    }
+
+    /// Lets a bot read what is written in a channel from now on: with a new key, which it is
+    /// handed and nothing older. Only for those with Manage Server.
+    pub async fn let_bot_read(&self, inst: &str, channel: Id, bot: Id) -> Result<()> {
+        let keys = self.account_keys(inst).ok_or(CoreError::NotSignedIn)?;
+        let owner = self
+            .store()
+            .instance(inst)
+            .and_then(|s| s.bot(bot).map(|b| b.owner.id))
+            .ok_or_else(|| CoreError::Refused("This bot is not here any more".into()))?;
+        let devices = self.bot_devices(inst, &keys, bot, owner).await?;
+        // Without the current key the others who read it could not be told from made-up ones.
+        self.key_for_sending(inst, &keys, channel).await?;
+        for _ in 0..3 {
+            let state = self.channel_state(inst, &keys, channel, 0).await?;
+            let change = Change::Reader(bot, &devices);
+            if self
+                .start_epoch(inst, &keys, channel, state, change)
+                .await?
+            {
+                return Ok(());
+            }
+        }
+        Err(CoreError::Refused(
+            "This channel got another new key at the same time. Try again.".into(),
+        ))
+    }
+
+    /// Takes that back, and starts a key without the bot. If this device can't, the next one to
+    /// write does.
+    pub async fn stop_bot_reading(&self, inst: &str, channel: Id, bot: Id) -> Result<()> {
+        self.rest(inst)?.stop_bot_reading(channel, bot).await?;
+        let Some(keys) = self.account_keys(inst) else {
+            return Ok(());
+        };
+        let state = self.channel_state(inst, &keys, channel, 0).await?;
+        if state.current == 0 || keys.ring.lock_any().get(channel, state.current).is_none() {
+            return Ok(());
+        }
+        let started = self
+            .start_epoch(inst, &keys, channel, state, Change::Without(bot))
+            .await;
+        if let Err(err) = started {
+            tracing::warn!("channel {channel} has no key without the bot yet: {err}");
+        }
+        Ok(())
+    }
+
+    /// Starts the next key, for everyone it is meant for and with `change`. `false`: someone else
+    /// was quicker, which is fine unless something was to change.
     async fn start_epoch(
         &self,
         inst: &str,
         keys: &AccountKeys,
         channel: Id,
         state: ChannelState,
-        admit: Option<&KeyRequest>,
-    ) -> Result<()> {
+        change: Change<'_>,
+    ) -> Result<bool> {
         self.refuse_rollback(inst, keys, channel, state).await?;
         let rest = self.rest(inst)?;
         let members = rest.channel_key_members(channel).await?;
@@ -785,12 +871,21 @@ impl Core {
         if !users.contains(&keys.me) {
             users.push(keys.me);
         }
+        let mut readers = self.proven_bots(inst, keys, channel, state.current, &members);
+        if let Change::Reader(bot, _) | Change::Without(bot) = change {
+            // One just let in is added below, with the devices its owner stands for.
+            readers.retain(|(user, _)| *user != bot);
+        }
+        users.retain(|u| !self.is_bot(inst, *u) || readers.iter().any(|(bot, _)| bot == u));
         // Nobody gets an approved channel's key without having been let in.
         let approved = match state.policy.handover {
             KeyHandover::Automatic => None,
             KeyHandover::Approved => {
                 let mut approved = self.approved_devices(keys, channel, state.current, &members);
-                approved.extend(admit.map(|r| (r.user_id, r.device.clone())));
+                if let Change::Device(r) = change {
+                    approved.insert((r.user_id, r.device.clone()));
+                }
+                approved.extend(readers.iter().cloned());
                 users.retain(|u| *u == keys.me || approved.iter().any(|(a, _)| a == u));
                 Some(approved)
             }
@@ -812,9 +907,11 @@ impl Core {
                         .map(move |d| (user, d))
                 })
                 .filter(|(user, d)| {
-                    approved
-                        .as_ref()
-                        .is_none_or(|a| a.contains(&(*user, d.device_id.clone())))
+                    let one = (*user, d.device_id.clone());
+                    if readers.iter().any(|(bot, _)| bot == user) {
+                        return readers.contains(&one);
+                    }
+                    approved.as_ref().is_none_or(|a| a.contains(&one))
                 })
                 .collect()
         };
@@ -823,6 +920,10 @@ impl Core {
             .any(|(_, d)| d.device_id == keys.identity.device_id())
         {
             devices.push((keys.me, keys.identity.public(keys.me)));
+        }
+        if let Change::Reader(bot, its) = change {
+            // First, as only so many go along with the new key itself.
+            devices.splice(0..0, its.iter().map(|d| (bot, d.clone())));
         }
         let mut sealed = Vec::with_capacity(devices.len());
         for (user, device) in devices {
@@ -843,14 +944,21 @@ impl Core {
         let check = e2ee::epoch_check(&keys.identity, keys.me, channel, epoch, &key);
         let letterbox = e2ee::sign_letterbox(&keys.identity, keys.me, channel, epoch, &key);
         keys.ring.lock_any().insert(channel, epoch, key);
-        if let Err(err) = rest
-            .start_channel_epoch(channel, epoch, sealed, check, letterbox)
-            .await
-        {
+        let req = StartEpochRequest {
+            epoch,
+            keys: sealed,
+            check: Some(check),
+            letterbox: Some(letterbox),
+        };
+        let started = match change {
+            Change::Reader(bot, _) => rest.let_bot_read(channel, bot, &req).await,
+            _ => rest.start_channel_epoch(channel, &req).await,
+        };
+        if let Err(err) = started {
             keys.ring.lock_any().remove(channel, epoch);
             Self::forget_state(keys, channel);
             return match err {
-                rest::Error::Api(api) if api.code == ErrorCode::Conflict => Ok(()),
+                rest::Error::Api(api) if api.code == ErrorCode::Conflict => Ok(false),
                 err => Err(err.into()),
             };
         }
@@ -859,7 +967,7 @@ impl Core {
             rest.deliver_channel_keys(channel, chunk.to_vec()).await?;
         }
         Self::forget_state(keys, channel);
-        Ok(())
+        Ok(true)
     }
 
     /// Refuses a server that offers an older key than this device already holds: it would send
@@ -921,7 +1029,8 @@ impl Core {
             .await?;
         self.refuse_rollback(inst, keys, channel, state).await?;
         if state.current == 0 || state.rotate_needed {
-            self.start_epoch(inst, keys, channel, state, None).await?;
+            self.start_epoch(inst, keys, channel, state, Change::None)
+                .await?;
             state = self.channel_state(inst, keys, channel, 0).await?;
         }
         let key = keys.ring.lock_any().get(channel, state.current);
@@ -1141,7 +1250,8 @@ impl Core {
         request: &KeyRequest,
     ) -> Result<()> {
         let channel = request.channel_id;
-        if request.device == keys.identity.device_id() {
+        // A bot never asks: it reads what somebody let it, from then on.
+        if request.device == keys.identity.device_id() || self.is_bot(inst, request.user_id) {
             return Ok(());
         }
         let (mine, hidden) = {
@@ -1205,6 +1315,11 @@ impl Core {
         state: ChannelState,
     ) -> Result<()> {
         let channel = request.channel_id;
+        if self.is_bot(inst, request.user_id) {
+            return Err(CoreError::Refused(
+                "A bot is let in from the server's settings, Bots".into(),
+            ));
+        }
         if !state.policy.new_members_read_history {
             // A new key needs Send Messages or Manage Server; without them the server refuses
             // it, so someone else who has them answers instead.
@@ -1219,8 +1334,9 @@ impl Core {
                 return Ok(());
             }
             return self
-                .start_epoch(inst, keys, channel, state, Some(request))
-                .await;
+                .start_epoch(inst, keys, channel, state, Change::Device(request))
+                .await
+                .map(drop);
         }
         self.fetch_devices(inst, keys, &[request.user_id], 0)
             .await?;
@@ -1288,7 +1404,8 @@ impl Core {
                 "channel {channel}: forgot {forgotten} keys newer than the server's to start anew"
             );
         }
-        self.start_epoch(inst, &keys, channel, state, None).await?;
+        self.start_epoch(inst, &keys, channel, state, Change::None)
+            .await?;
         self.changed(inst, [Changed::Channel(channel)]);
         Ok(())
     }

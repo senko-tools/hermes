@@ -1440,7 +1440,8 @@ impl InstanceStore {
             | ServerEvent::BotReply(_)
             | ServerEvent::BotUpdate {}
             | ServerEvent::BotCall(_)
-            | ServerEvent::BotEvent(_) => vec![],
+            | ServerEvent::BotEvent(_)
+            | ServerEvent::BotRead(_) => vec![],
         }
     }
 

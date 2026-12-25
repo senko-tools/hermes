@@ -324,6 +324,22 @@ impl InstanceStore {
             .find(|b| b.user.id == bot)
     }
 
+    pub fn is_bot(&self, user: Id) -> bool {
+        self.user(user).is_some_and(|u| u.bot.is_some()) || self.bot(user).is_some()
+    }
+
+    /// The bots that get everything written in `channel`; a thread is read with the channel it
+    /// is in.
+    pub fn readers(&self, channel: Id) -> Vec<&BotProfile> {
+        let channel = self.ruling_channel(channel);
+        let space = self.channel(channel).and_then(|c| c.space_id);
+        let here = space.and_then(|space| self.space_bots.get(&space));
+        (here.into_iter().flatten())
+            .filter(|b| b.reads.contains(&channel))
+            .map(|b| &b.bot)
+            .collect()
+    }
+
     fn aside(&mut self, call: &str) -> Option<(Id, &mut Aside)> {
         self.asides
             .iter_mut()
@@ -838,6 +854,7 @@ mod tests {
                 permissions: Permissions::empty(),
                 effective: Permissions::empty(),
                 hears: Hears::default(),
+                reads: Vec::new(),
             }
         };
         let bots = vec![
