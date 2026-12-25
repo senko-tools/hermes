@@ -13,11 +13,16 @@ A one-page map. The desktop client's own guide is `desktop-client.md`; encryptio
   - `view`: member lists (per channel), mention names, role colours, typing lines, sizes.
   - `os_open`: handing links, folders and files to the system.
   - `net`: name lookups, and Happy Eyeballs for the gateway and voice (the family that won goes first next time).
+  - `bots`: using bots and owning them; private answers.
+  - Feature `app` (on unless a crate turns it off): everything only an app for people needs.
   - Feature `testing`: `testing::fixtures`, a store for tests without a server.
 - `hermes-plugins`: plugins of the desktop client ([guide](plugins.md)): `manifest` and `folder` read one,
   `grants` keeps what was allowed, `run` starts its process and watches it, `host` is that process
   (Luau, `prelude.luau` makes the `hermes` table), `lock` takes its rights away. `hermes-gui/src/plugins/`
   checks and does what a plugin asks for: every new message in `protocol.rs` needs its permission in `needs()`.
+- `hermes-bot`: runs a bot ([guide](bots.md)): `folder` reads one, `link` has its key and does the encryption and REST,
+  `run` keeps it connected and answers what the script asks for. The script runs in `hermes-plugins`' locked process
+  (`bot.luau` makes the `bot` table) and never gets the key. It uses `hermes-client-core` without its `app` feature.
 - `hermes-gui`: the desktop client; `hermes-tui`: the terminal client; `hermes-audio`; `hermes-voicebot`.
   In `hermes-gui`, big parts are folders with one file per part (`shell/`, `sidebar/`, `voice/`,
   `form/`, ...): `mod.rs` holds the state and its first lines say what each file does.

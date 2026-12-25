@@ -102,6 +102,28 @@ Two rules decide who gets keys. A server sets them (only its owner); a channel m
 Changing a rule never takes back keys someone already has. Messages from before channels were encrypted stay readable,
 marked "not encrypted". A server may turn the requirement off with `privacy.require_channel_encryption`.
 
+## Bots
+
+A bot has one device, like a person, but its program never has the key of a channel. Its owner's device signs the
+bot's keys (`vouch`), and an app sends a bot nothing unless the owner's known device did: a key the server made up gets
+nothing.
+
+- **To the bot:** a command, with its options, is sealed to the bot's key and signed by the sender's device. The server
+  passes it on and stores nothing. It says when it was made and has an ID, so the bot does not act on it twice.
+- **From the bot, to a channel:** the bot writes into a channel it can't read through its **letterbox**. That is an X25519
+  key pair derived from the channel's current key: whoever has the channel's key can make both halves, and the bot is
+  given the public one, inside the sealed command. The bot seals its answer to it and signs it with its own key, so
+  everyone in the channel can open it, sees that it is the bot's, and the bot itself can't open what others
+  write, not even other bots' answers.
+- When the channel gets a new key, so does the letterbox. A bot answering late asks the app of whoever
+  used the command for the new one.
+- **Only for you:** sealed to the devices of whoever asked and passed on, never stored. The app takes one only as the
+  answer to something it asked, from the bot it asked.
+- **Direct messages** to a bot are sealed like any other, to its vouched key.
+
+The server sees who used which bot, where and when, and the lists of commands bots give it. A bot's owner can read
+what is sent to the bot.
+
 ## Searching
 
 The server cannot search what it cannot read. Each device keeps its own index of the words in the encrypted messages

@@ -114,6 +114,14 @@ The *Mentions* page (in the command bar) lists every message that mentions you.
 - Feeds are **not end-to-end encrypted**, because the posts reach the server in clear. Hermes says so in the channel. An
   existing channel can't be turned into a feed.
 
+## Bots
+
+Bots answer commands: type `/` to see those of the bots here. An answer marked *only you can see this* is just that. Every bot
+has a BOT tag, and its profile says whose it is. A bot sees what you send to it, and nothing else that is written; its
+owner can read that.
+
+Server settings, *Bots*, adds one (needs *Manage Server*); Settings, *Bots*, makes your own: see [bots.md](bots.md).
+
 ## Your server's own emoji
 - *Server settings → Emoji* (needs *Manage Server*): add PNG, JPEG, WebP or GIF pictures. Each gets its
   file's name; rename it there. Still pictures are made small for you; animated ones may have 512 kB.

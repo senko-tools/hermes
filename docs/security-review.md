@@ -88,3 +88,21 @@ Written and reviewed by the same hands; another pair of eyes is still worth havi
 
 Known limits: on Windows the locked process can still open network connections if Luau itself has a
 hole (tried: the system lets it), and `allow_unsafe` programs are not held back by anything.
+
+# Bots (2026-12-25)
+
+Written and reviewed by the same hands. Bots that read channels come only after a check of their own.
+
+| What could go wrong | What stops it | Tested in |
+|---|---|---|
+| A bot learns what it should not | the server's `Auth` refuses bots everywhere, `BotAuth` is only on `/bot/*`; an allow-list of events, not a block-list | `a_bots_token_opens_no_route_made_for_people`, `it/bots.rs` |
+| The server reads commands, or answers in a bot's name | sealed and signed both ways; the owner's device has to vouch for the bot's key | `a_key_the_owner_does_not_stand_for_gets_nothing` |
+| The server hands a bot, or an app, a false letterbox | the bot takes it from the sealed command; an app opens a letter only with the channel's own key | `e2ee.rs` |
+| A command is sent again | time and ID inside the seal, noted by the bot; the server refuses the same ID | `it/bots.rs`, `link.rs` |
+| A bot does more than whoever added it | rights are worked out each time from both; gone when that person is | `it/bots.rs` |
+| A false "only for you" answer | only from the bot that was asked, for a call that is open, in the same channel | `Core::bot_replied` |
+| The bot's own script steals its key or files | it runs locked in, without the key; `bot.json` names what it may reach | `a_bot_reaches_only_what_its_folder_names` |
+| Bots talking to each other forever | they get nothing of each other | `it/bots.rs` |
+
+Known limits: a bot's owner reads what is sent to the bot. The list of commands is in clear, so a hostile server can offer
+commands that a bot does not have; the bot ignores them. The server sees who uses which bot and when.

@@ -34,6 +34,12 @@ How to write it:
 - Plugins: small additions in a `plugins` folder, managed in Settings, *Plugins*. Before one runs, Hermes shows what it could do, and asks again when its files change. Each runs locked away from your files, keys and sign-ins
 - Making a plugin takes two text files: *New plugin* creates one that works, and the plugin guide, opened from the same page, has recipes
 - `hermes --safe-mode` starts without plugins
+- Bots: they answer commands like `/roll 20` in your servers, and what you write to them directly. They always have a BOT tag, and their profile says whose they are
+  - A bot sees only what is sent to it. Commands and answers are encrypted, and the bot never gets a channel's key
+  - Some answers are only for you, shown above the message box
+  - Add them in the server's settings under *Bots*. A bot can never do more there than whoever added it
+- Making a bot takes a text file: create it in Settings, *Bots*, and run it with `hermes-bot`. The bot guide has examples
+- For hosts: `[bots]` in `hermes.toml` says who can make bots, and how many
 - For hosts: `hermes-server setup` asks a few questions and writes the config, and `hermes-server doctor` finds what is wrong and says how to fix it. Admins see the same in Settings, *Administration*, under *Health*
 - For hosts: `hermes-server config update` adds new settings to your `hermes.toml` and keeps the rest, a misspelled setting says what was probably meant, and `check-config` shows what was changed in the app
 - New guides: a server at home, email, moving a server, and troubleshooting, which *About* opens too
