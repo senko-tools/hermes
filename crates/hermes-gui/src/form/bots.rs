@@ -2,7 +2,7 @@
 
 use hermes_client_core::bots::Zeroizing;
 use hermes_client_core::proto::api::UpdateMeRequest;
-use hermes_client_core::proto::bots::{BotProfile, Hears, OwnBot};
+use hermes_client_core::proto::bots::{BotProfile, Hears, OwnBot, SpaceBot};
 
 use super::*;
 use crate::settings::bots_tab::commands_line;
@@ -30,6 +30,24 @@ const MODERATION: (&str, &str) = (
     "Hear of moderation",
     "Who removes, bans or times out whom, and why.",
 );
+
+/// What a bot may do and hears in a server, on one line.
+pub fn allowed_line(bot: &SpaceBot) -> String {
+    let rights = RIGHTS
+        .iter()
+        .filter(|(right, ..)| bot.effective.contains(*right))
+        .map(|(_, label, _)| *label);
+    let hears = [
+        (bot.hears.joins, JOINS.0),
+        (bot.hears.moderation, MODERATION.0),
+    ];
+    let hears = hears.into_iter().filter(|(on, _)| *on).map(|(_, l)| l);
+    let all: Vec<String> = rights.chain(hears).map(str::to_lowercase).collect();
+    if all.is_empty() {
+        return "Can only answer whoever asks, privately".to_owned();
+    }
+    format!("Can {}", all.join(", "))
+}
 
 /// A key that was just made for a bot, on its way to the page that shows it once.
 pub struct NewBotKey {

@@ -21,7 +21,7 @@ use crate::theme::{self, px};
 use crate::ui::ButtonKind;
 
 mod bots;
-pub use bots::NewBotKey;
+pub use bots::{NewBotKey, allowed_line};
 mod fields;
 mod open;
 mod render;

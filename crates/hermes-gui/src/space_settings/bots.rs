@@ -82,6 +82,7 @@ impl Shell {
                     )
                     .child(muted(by))
                     .child(muted(format!("Commands: {}", commands_line(bot))))
+                    .child(muted(crate::form::allowed_line(here)))
                     .when(!less.is_empty(), |d| {
                         d.child(
                             div()

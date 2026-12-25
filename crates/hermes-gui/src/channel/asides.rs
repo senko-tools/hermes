@@ -29,7 +29,7 @@ impl Shell {
             .max_h(px(240.))
             .overflow_y_scroll()
             .mx(px(16.))
-            .mb(px(4.))
+            .my(px(4.))
             .children(rows);
         Some(strip.into_any_element())
     }
