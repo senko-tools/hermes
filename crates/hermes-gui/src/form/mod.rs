@@ -20,6 +20,8 @@ use crate::shell::Shell;
 use crate::theme::{self, px};
 use crate::ui::ButtonKind;
 
+mod bots;
+pub use bots::NewBotKey;
 mod fields;
 mod open;
 mod render;
@@ -140,6 +142,35 @@ pub enum Purpose {
         inst: InstanceId,
         channel: Id,
         webhook: Id,
+    },
+    NewBot(InstanceId),
+    EditBot {
+        inst: InstanceId,
+        bot: Id,
+    },
+    NewBotKey {
+        inst: InstanceId,
+        bot: Id,
+        name: String,
+    },
+    DeleteBot {
+        inst: InstanceId,
+        bot: Id,
+    },
+    /// Finding a bot by name, to add it to a server; then what it may do there.
+    AddBot {
+        inst: InstanceId,
+        space: Id,
+    },
+    AllowBot {
+        inst: InstanceId,
+        space: Id,
+        bot: Id,
+    },
+    RemoveBot {
+        inst: InstanceId,
+        space: Id,
+        bot: Id,
     },
     ServerSetting {
         inst: InstanceId,

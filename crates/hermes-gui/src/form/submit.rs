@@ -143,6 +143,13 @@ impl Shell {
             | Purpose::RenameEmoji { .. }
             | Purpose::RemoveEmoji { .. }
             | Purpose::ViewAsRoles { .. }) => self.submit_server_form(form, purpose, window, cx),
+            purpose @ (Purpose::NewBot(_)
+            | Purpose::EditBot { .. }
+            | Purpose::NewBotKey { .. }
+            | Purpose::DeleteBot { .. }
+            | Purpose::AddBot { .. }
+            | Purpose::AllowBot { .. }
+            | Purpose::RemoveBot { .. }) => self.submit_bot_form(form, purpose, cx),
             purpose @ (Purpose::CreateCategory { .. } | Purpose::CreateChannel { .. }) => {
                 self.submit_create_channel(form, purpose, cx)
             }

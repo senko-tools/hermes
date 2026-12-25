@@ -33,6 +33,7 @@ use crate::settings::{
 use crate::shell::Shell;
 use crate::theme::{self, px};
 
+mod bots;
 mod channels;
 mod emoji;
 mod lists;
@@ -69,6 +70,7 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Roles => assets::SHIELD,
         Tab::Channels => assets::POUND,
         Tab::Members => assets::USERS,
+        Tab::Bots => assets::ROBOT,
         Tab::Encryption => assets::LOCK,
         Tab::Invites => assets::LINK,
         Tab::Bans => assets::BAN,

@@ -43,6 +43,7 @@ pub enum Tab {
     Window,
     Keybinds,
     Plugins,
+    Bots,
     Voice,
     ScreenShare,
     Diagnostics,
@@ -71,6 +72,7 @@ const SECTIONS: [(&str, &[NavTab]); 4] = [
             (Tab::Window, assets::COG, "Window & startup"),
             (Tab::Keybinds, assets::KEYBOARD, "Keybinds"),
             (Tab::Plugins, assets::PUZZLE, "Plugins"),
+            (Tab::Bots, assets::ROBOT, "Bots"),
         ],
     ),
     (
@@ -202,6 +204,7 @@ macro_rules! flag {
 mod about_tab;
 mod account_tab;
 mod appearance_tab;
+pub(crate) mod bots_tab;
 mod chat_tab;
 mod hint;
 mod notifications_tab;
@@ -281,6 +284,7 @@ pub struct SettingsPage {
     pub tab: Tab,
     pub account_inst: Option<InstanceId>,
     pub sessions: Remote<Vec<SessionInfo>>,
+    bots: bots_tab::BotsPage,
     /// Counts the session list loads; only the newest one's answer is shown.
     sessions_load: u64,
     /// The action waiting for a key press, by its config name.

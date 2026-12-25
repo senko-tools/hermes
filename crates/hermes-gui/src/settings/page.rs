@@ -297,6 +297,7 @@ impl Shell {
         self.settings = Some(SettingsPage {
             tab: self.settings_tab,
             // The account of the open server, when one is open (#100).
+            bots: Default::default(),
             account_inst: match &self.selected {
                 crate::shell::Selected::Space(inst, _) => Some(inst.clone()),
                 crate::shell::Selected::Home => None,
@@ -375,6 +376,7 @@ impl Shell {
         match tab {
             Tab::Account => self.load_sessions(cx),
             Tab::Plugins => self.find_plugins(cx),
+            Tab::Bots => self.load_own_bots(cx),
             Tab::Admin => self.load_admin(cx),
             Tab::Voice => {
                 self.load_devices(cx);

@@ -199,6 +199,7 @@ impl Shell {
             color: member.color.map_or(theme::text_secondary(), theme::rgb_u32),
             avatar: self.avatar_with_status(inst, user, theme::AVATAR_SMALL, member.status),
             offline: member.status == Status::Offline,
+            bot: user.is_some_and(|u| u.bot.is_some()),
         };
         Some(self.member_row(inst, line, cx))
     }
@@ -218,6 +219,7 @@ impl Shell {
             color,
             avatar,
             offline,
+            bot,
         } = line;
         let target = Target::Member(inst.clone(), space, user);
         let open = target.clone();
@@ -235,7 +237,8 @@ impl Shell {
             .items_center()
             .gap(px(8.))
             .child(avatar)
-            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(div().min_w_0().truncate().child(name))
+            .when(bot, |d| d.child(crate::ui::tag("BOT")))
             .with_spring(
                 SharedString::from(format!("{id}-dim")),
                 gpui_kit::SpringAnimation::new(theme::paced(crate::hover::HOVER_SPRING)).to(dim),
@@ -345,4 +348,5 @@ struct MemberLine {
     color: gpui_kit::Rgba,
     avatar: AnyElement,
     offline: bool,
+    bot: bool,
 }

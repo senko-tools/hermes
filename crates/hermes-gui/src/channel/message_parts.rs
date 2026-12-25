@@ -141,15 +141,7 @@ impl Shell {
                         .child(name)
                         .child(name_record),
                 )
-                .child(
-                    div()
-                        .px(px(4.))
-                        .rounded(theme::radius_small())
-                        .bg(theme::selected())
-                        .text_size(theme::caption_size())
-                        .text_color(theme::text_secondary())
-                        .child("webhook"),
-                )
+                .child(crate::ui::tag("webhook"))
                 .into_any_element()
         } else if d.hidden {
             div()
@@ -160,7 +152,7 @@ impl Shell {
                 .child(scramble::name(id.0, d.now, d.still))
                 .into_any_element()
         } else {
-            self.author_menu(
+            let who = self.author_menu(
                 div()
                     .id(SharedString::from(format!("author-{id}")))
                     .relative()
@@ -175,8 +167,17 @@ impl Shell {
                 space,
                 msg.author.id,
                 cx,
-            )
-            .into_any_element()
+            );
+            match msg.author.bot {
+                Some(_) => div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(6.))
+                    .child(who)
+                    .child(crate::ui::tag("BOT"))
+                    .into_any_element(),
+                None => who.into_any_element(),
+            }
         };
         // Under the pointer its time says the whole date, and when it was edited. An edited
         // message says so beside it (compact rows: after the text, see `edited_after_text`).

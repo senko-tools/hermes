@@ -23,6 +23,7 @@ mod nav;
 mod radio;
 mod segmented;
 mod switch;
+mod tag;
 mod text;
 mod text_field;
 
@@ -36,6 +37,7 @@ pub use nav::*;
 pub use radio::*;
 pub use segmented::*;
 pub use switch::*;
+pub use tag::*;
 pub use text::*;
 pub use text_field::TextField;
 

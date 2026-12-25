@@ -80,6 +80,9 @@ pub fn describe(s: &InstanceStore, space: Id, entry: &AuditEntry) -> (String, St
             "deleted the webhook {} in {t}",
             detail_name.clone().unwrap_or_default()
         ),
+        A::BotAdd => format!("added the bot {t}"),
+        A::BotUpdate => format!("changed what the bot {t} may do"),
+        A::BotRemove => format!("removed the bot {t}"),
         A::Unknown => format!("did something this version of Hermes doesn't know ({t})"),
     };
     let details = match entry.details.as_object() {

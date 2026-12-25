@@ -89,6 +89,8 @@ impl Shell {
                 live.ready = true;
                 self.reload_plugin_theme(cx);
             }
+            // Bots run in hermes-bot, never here.
+            FromPlugin::Bot { .. } => {}
             FromPlugin::Pong | FromPlugin::Done { .. } => {}
             FromPlugin::Failed { error } => {
                 let ready = live.ready;

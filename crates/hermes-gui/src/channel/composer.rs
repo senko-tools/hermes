@@ -50,6 +50,17 @@ impl Shell {
                 }
             }
         }
+        if let Some(typed) = text.strip_prefix('/')
+            && cursor == text.len()
+            && let Some(s) = self.core.store().instance(&key.0)
+        {
+            let taken: Vec<String> = suggestions.iter().map(|s| s.insert.clone()).collect();
+            for found in bots::suggest(s, key.1, typed) {
+                if suggestions.len() < MAX_SUGGESTIONS && !taken.contains(&found.insert) {
+                    suggestions.push(found);
+                }
+            }
+        }
         let Some(view) = self.chats.get_mut(key) else {
             return;
         };
@@ -303,6 +314,9 @@ impl Shell {
                             self.set_composer_text(&key, "", window, cx);
                             return;
                         }
+                        if self.use_bot_command(&key, &name, args.trim(), &text, window, cx) {
+                            return;
+                        }
                     }
                     self.error(err.to_string(), cx);
                     return;
@@ -359,6 +373,56 @@ impl Shell {
             return;
         }
         self.run_slash_command(inst, channel, command, window, cx);
+    }
+
+    /// `/name` as a bot's command: true when it was one, even if what was typed after it is
+    /// wrong (then it stays in the box).
+    fn use_bot_command(
+        &mut self,
+        key: &ChannelKey,
+        name: &str,
+        args: &str,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let asked = {
+            let store = self.core.store();
+            let Some(s) = store.instance(&key.0) else {
+                return false;
+            };
+            match bots::find_command(s, key.1, name) {
+                Ok(None) => return false,
+                Ok(Some((bot, command))) => bots::parse_options(command, args)
+                    .map(|options| (bot.user.id, command.name.clone(), options)),
+                Err(err) => Err(err),
+            }
+        };
+        let (bot, name, options) = match asked {
+            Ok(asked) => asked,
+            Err(why) => {
+                self.info(why, cx);
+                return true;
+            }
+        };
+        self.set_composer_text(key, "", window, cx);
+        let (core, to, line) = (self.core.clone(), key.clone(), typed.trim().to_owned());
+        let sent = line.clone();
+        self.run(
+            cx,
+            async move {
+                core.use_command(&to.0, to.1, bot, &name, options, &sent)
+                    .await
+                    .map_err(|err| (to, err))
+            },
+            move |this, result, window, cx| {
+                if let Err((to, err)) = result {
+                    this.error(err.to_string(), cx);
+                    this.give_back(&to, line, window, cx);
+                }
+            },
+        );
+        true
     }
 
     fn send_draft(

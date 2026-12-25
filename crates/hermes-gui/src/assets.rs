@@ -19,6 +19,7 @@ pub const LAN_PENDING: &str = "lan-pending";
 pub const LAN_DISCONNECT: &str = "lan-disconnect";
 pub const COG: &str = "cog";
 pub const PUZZLE: &str = "puzzle";
+pub const ROBOT: &str = "robot";
 pub const HANG_UP: &str = "phone-hangup";
 pub const AT: &str = "at";
 pub const PIN: &str = "pin";

@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 use hermes_client_core::InstanceId;
 use hermes_client_core::proto::api::{PICTURE_MAX_BYTES, UpdateMeRequest, UpdateSpaceRequest};
+use hermes_client_core::proto::bots::UpdateBotRequest;
 use hermes_client_core::proto::id::Id;
 
 use crate::images::Picture;
@@ -29,6 +30,8 @@ const MAX_ZOOM: f32 = 5.;
 pub enum CropFor {
     Avatar(InstanceId),
     SpaceIcon(InstanceId, Id),
+    /// The picture of a bot of mine.
+    Bot(InstanceId, Id),
     /// My profile banner, 5:2.
     Banner(InstanceId),
 }
@@ -100,7 +103,7 @@ impl CropFor {
 
     fn shape(&self) -> Shape {
         match self {
-            CropFor::Avatar(_) => Shape {
+            CropFor::Avatar(_) | CropFor::Bot(..) => Shape {
                 width: SQUARE,
                 height: SQUARE,
                 radius: theme::avatar_radius(SQUARE),
@@ -126,7 +129,10 @@ impl CropFor {
 
     fn inst(&self) -> &InstanceId {
         match self {
-            CropFor::Avatar(inst) | CropFor::SpaceIcon(inst, _) | CropFor::Banner(inst) => inst,
+            CropFor::Avatar(inst)
+            | CropFor::Bot(inst, _)
+            | CropFor::SpaceIcon(inst, _)
+            | CropFor::Banner(inst) => inst,
         }
     }
 }
@@ -349,7 +355,7 @@ impl Shell {
     /// Asks for a picture and opens the crop view on it.
     pub fn pick_picture(&mut self, purpose: CropFor, cx: &mut Context<Self>) {
         let title = match purpose {
-            CropFor::Avatar(_) => "Choose a picture",
+            CropFor::Avatar(_) | CropFor::Bot(..) => "Choose a picture",
             CropFor::SpaceIcon(..) => "Choose a server icon",
             CropFor::Banner(_) => "Choose a banner",
         };
@@ -579,6 +585,10 @@ impl Shell {
         id: Id,
         cx: &mut Context<Self>,
     ) {
+        let bot = match purpose {
+            CropFor::Bot(_, bot) => Some(bot),
+            _ => None,
+        };
         self.run(
             cx,
             async move {
@@ -592,6 +602,20 @@ impl Shell {
                         .await
                         .map_err(|e| e.to_string())?;
                         "Avatar changed"
+                    }
+                    CropFor::Bot(_, bot) => {
+                        let profile = UpdateMeRequest {
+                            avatar_id: Some(Some(id)),
+                            ..Default::default()
+                        };
+                        let req = UpdateBotRequest {
+                            public: None,
+                            profile,
+                        };
+                        rest.update_bot(bot, &req)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        "Picture changed"
                     }
                     CropFor::SpaceIcon(_, space) => {
                         rest.update_space(
@@ -632,6 +656,9 @@ impl Shell {
                     .is_some_and(|c| Arc::ptr_eq(&c.bytes, &picked));
                 match result {
                     Ok(text) => {
+                        if let Some(bot) = bot {
+                            this.own_bot_changed(bot, false, cx);
+                        }
                         if same {
                             this.close_later("crop", |s| s.crop = None, cx);
                         }
@@ -764,6 +791,7 @@ impl Shell {
         let saving = crop.saving;
         let title = match crop.purpose {
             CropFor::Avatar(_) => "Crop your picture",
+            CropFor::Bot(..) => "Crop the bot's picture",
             CropFor::SpaceIcon(..) => "Crop the server icon",
             CropFor::Banner(_) => "Crop your banner",
         };

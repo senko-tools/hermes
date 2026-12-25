@@ -302,6 +302,7 @@ impl Shell {
                     .flatten(),
             )
             .children(self.render_unencrypted_bar(&key.0, key.1))
+            .children(self.render_asides(&key.0, key.1, cx))
             .into_any_element()
     }
 

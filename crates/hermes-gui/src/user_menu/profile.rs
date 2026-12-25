@@ -219,6 +219,10 @@ impl Shell {
             .and_then(|u| u.status_text.clone())
             .filter(|t| !t.is_empty());
         let mine = s.me_id() == Some(user);
+        let bot_of = found.and_then(|u| u.bot).map(|owner| {
+            let known = s.bot(user).map(|b| &b.owner).or_else(|| s.user(owner));
+            known.map_or_else(|| "someone here".to_owned(), |u| u.handle())
+        });
         let with_bio = s.has_feature(hermes_client_core::proto::compat::features::BIO);
         let editing = card.field.as_ref().map(|f| (f.field, f.input.clone()));
         let member = card
@@ -285,6 +289,7 @@ impl Shell {
             handle,
             status,
             mine,
+            bot_of,
             with_bio,
             editing,
             joined,
@@ -382,6 +387,7 @@ impl Shell {
             );
         }
         let plain = [
+            ("Bot of", f.bot_of.clone()),
             ("Member since", f.joined.clone()),
             ("Your note", self.core.note(&f.inst, f.user)),
             ("Last online", f.last_online.clone()),
@@ -665,6 +671,9 @@ impl Shell {
                         cx,
                     )))
                 }
+                None if f.bot_of.is_some() => d
+                    .child(div().min_w_0().child(name_text))
+                    .child(crate::ui::tag("BOT")),
                 None => d.child(div().flex_1().min_w_0().child(name_text)),
             })
             .when(
@@ -714,6 +723,8 @@ struct ProfileFacts {
     handle: Option<String>,
     status: Option<String>,
     mine: bool,
+    /// For a bot: whose it is.
+    bot_of: Option<String>,
     with_bio: bool,
     /// The field of my card being changed, and its input.
     editing: Option<(ProfileField, FieldInput)>,

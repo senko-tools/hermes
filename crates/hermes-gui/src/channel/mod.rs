@@ -15,6 +15,7 @@ use gpui_kit::{
     SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, img, list,
     rgba,
 };
+use hermes_client_core::bots;
 use hermes_client_core::commands::{self, SlashCommand};
 use hermes_client_core::proto::id::Id;
 use hermes_client_core::proto::models::{Attachment, Message as ChatMessage};
@@ -32,6 +33,7 @@ use crate::selection::{self, FilePlace, Part};
 use crate::shell::{ChannelKey, FooterKind, Page, Shell};
 use crate::theme::{self, px};
 
+mod asides;
 mod attachment_render;
 mod chat_render;
 mod code_block;

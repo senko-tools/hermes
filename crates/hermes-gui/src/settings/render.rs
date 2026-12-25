@@ -92,6 +92,7 @@ impl Shell {
             Tab::Window => self.tab_window(cx),
             Tab::Keybinds => self.tab_keybinds(page, cx),
             Tab::Plugins => self.tab_plugins(cx),
+            Tab::Bots => self.tab_bots(page, cx),
             Tab::Voice => self.tab_voice(page, cx),
             Tab::ScreenShare => self.tab_screen_share(page, cx),
             Tab::Diagnostics => self.tab_diagnostics(cx),

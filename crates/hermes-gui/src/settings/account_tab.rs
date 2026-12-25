@@ -332,6 +332,60 @@ impl Shell {
         lines
     }
 
+    /// Which account the page is for, when there are several.
+    pub(super) fn account_choice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let instances = self.core.instance_ids();
+        if instances.len() < 2 {
+            return None;
+        }
+        let selected = self.account_instance();
+        // A few, each with who is signed in there: a radio list.
+        let options = instances
+            .iter()
+            .map(|inst| {
+                let username = self
+                    .config
+                    .instances
+                    .iter()
+                    .find(|e| &e.id == inst)
+                    .map(|e| {
+                        SharedString::from(format!(
+                            "@{} · {}",
+                            e.username,
+                            self.core.server_address(inst)
+                        ))
+                    });
+                (SharedString::from(self.core.account_name(inst)), username)
+            })
+            .collect();
+        let chosen = instances.iter().position(|i| Some(i) == selected.as_ref());
+        let pick = instances.clone();
+        Some(group(
+            "Showing",
+            vec![setting_below(
+                "Account",
+                "Which account this page is for.",
+                crate::ui::radio_list(
+                    self,
+                    "account-inst",
+                    options,
+                    chosen,
+                    move |this, n, _, cx| {
+                        if let Some(page) = &mut this.settings {
+                            page.account_inst = pick.get(n).cloned();
+                        }
+                        if this.settings.as_ref().is_some_and(|p| p.tab == Tab::Bots) {
+                            this.load_own_bots(cx);
+                        } else {
+                            this.load_sessions(cx);
+                        }
+                    },
+                    cx,
+                ),
+            )],
+        ))
+    }
+
     pub(super) fn tab_account(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         let instances = self.core.instance_ids();
         if instances.is_empty() {
@@ -344,49 +398,7 @@ impl Shell {
             s.and_then(|s| s.me.clone())
         };
         let mut groups = Vec::new();
-        if instances.len() > 1 {
-            // A few, each with who is signed in there: a radio list.
-            let options = instances
-                .iter()
-                .map(|inst| {
-                    let username = self
-                        .config
-                        .instances
-                        .iter()
-                        .find(|e| &e.id == inst)
-                        .map(|e| {
-                            SharedString::from(format!(
-                                "@{} · {}",
-                                e.username,
-                                self.core.server_address(inst)
-                            ))
-                        });
-                    (SharedString::from(self.core.account_name(inst)), username)
-                })
-                .collect();
-            let chosen = instances.iter().position(|i| Some(i) == selected.as_ref());
-            let pick = instances.clone();
-            groups.push(group(
-                "Showing",
-                vec![setting_below(
-                    "Account",
-                    "Which account this page is for.",
-                    crate::ui::radio_list(
-                        self,
-                        "account-inst",
-                        options,
-                        chosen,
-                        move |this, n, _, cx| {
-                            if let Some(page) = &mut this.settings {
-                                page.account_inst = pick.get(n).cloned();
-                            }
-                            this.load_sessions(cx);
-                        },
-                        cx,
-                    ),
-                )],
-            ));
-        }
+        groups.extend(self.account_choice(cx));
         let Some(me) = me else {
             groups.push(group("Profile", vec![muted("Not signed in.")]));
             groups.push(self.accounts_group(cx));

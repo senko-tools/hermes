@@ -123,6 +123,7 @@ impl Shell {
             Tab::Roles => self.tab_roles(page, s, cx),
             Tab::Channels => self.tab_channels(page, s, cx),
             Tab::Members => self.tab_members(page, s, cx),
+            Tab::Bots => self.tab_bots_here(page, s, cx),
             Tab::Encryption => self.tab_encryption(page, s, cx),
             Tab::Invites => self.tab_invites(page, s, cx),
             Tab::Bans => self.tab_bans(page, s, cx),
