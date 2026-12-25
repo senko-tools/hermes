@@ -336,6 +336,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             patch(bots::edit).delete(bots::delete_message),
         )
         .route("/bot/calls/{call}/replies", post(bots::reply))
+        .route("/bot/spaces/{id}/members/{uid}", delete(bots::kick))
+        .route("/bot/spaces/{id}/members/{uid}/timeout", put(bots::timeout))
+        .route(
+            "/bot/spaces/{id}/bans/{uid}",
+            put(bots::ban).delete(bots::unban),
+        )
         .route("/channels/{id}/typing", post(messages::typing))
         .route("/channels/{id}/ack", post(messages::ack))
         .route("/attachments", post(attachments::upload))

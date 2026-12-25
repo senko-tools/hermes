@@ -588,3 +588,185 @@ async fn a_letterbox_is_not_swapped() {
         .ok();
     assert_eq!(shown().await, "right");
 }
+
+fn may(permissions: Permissions, joins: bool, moderation: bool) -> Value {
+    json!({
+        "permissions": common::bits(permissions),
+        "hears": { "joins": joins, "moderation": moderation },
+    })
+}
+
+const MODERATES: Permissions = Permissions::KICK_MEMBERS.union(Permissions::BAN_MEMBERS);
+
+#[tokio::test]
+async fn a_bot_moderates_only_as_far_as_whoever_added_it() {
+    let server = start("bots-moderate", RegistrationMode::Open).await;
+    let (owner, owner_id, space) = server.owner().await;
+    let (helper, helper_id) = server.member(&owner, &space, "helper").await;
+    let (_, alice) = server.member(&owner, &space, "alice").await;
+    let bot = new_bot(&server, &helper, "guard", 9).await;
+    let there = format!("/spaces/{space}/bots/{}", bot.id);
+    let rights = Permissions::MANAGE_SPACE | Permissions::KICK_MEMBERS;
+    let role = server
+        .post(
+            &format!("/spaces/{space}/roles"),
+            Some(&owner),
+            json!({ "name": "helpers", "permissions": common::bits(rights) }),
+        )
+        .await
+        .ok()["id"]
+        .clone();
+    let roles = |ids: Value| {
+        let path = format!("/spaces/{space}/members/{helper_id}");
+        let (server, owner) = (&server, &owner);
+        async move {
+            (server.patch(&path, Some(owner), json!({ "role_ids": ids })))
+                .await
+                .ok()
+        }
+    };
+    roles(json!([role])).await;
+    // Not what the helper may not do either.
+    let res = server
+        .put(&there, Some(&helper), may(MODERATES, false, false))
+        .await;
+    assert_eq!(res.status, 403);
+    let res = server
+        .put(&there, Some(&helper), may(rights, false, false))
+        .await;
+    assert_eq!(res.status, 400, "no bot can manage a server: {}", res.body);
+    let res = server
+        .put(
+            &there,
+            Some(&helper),
+            may(Permissions::empty(), false, true),
+        )
+        .await;
+    assert_eq!(res.status, 403, "the helper cannot see the audit log");
+    let kicks = may(Permissions::KICK_MEMBERS, true, false);
+    server.put(&there, Some(&helper), kicks).await.ok();
+
+    let token = Some(bot.token.as_str());
+    let member = |who: &str| format!("/bot/spaces/{space}/members/{who}");
+    for (who, why) in [
+        (&owner_id, "the owner"),
+        (&helper_id, "whoever added it"),
+        (&bot.id, "itself"),
+    ] {
+        let res = server.delete(&member(who), token).await;
+        assert!(
+            res.status == 400 || res.status == 403,
+            "{why}: {}",
+            res.body
+        );
+        let res = server
+            .put(
+                &format!("{}/timeout", member(who)),
+                token,
+                json!({ "seconds": 60 }),
+            )
+            .await;
+        assert_eq!(res.status, 403, "{why}: {}", res.body);
+    }
+    let ban = format!("/bot/spaces/{space}/bans/{alice}");
+    assert_eq!(server.put(&ban, token, json!({})).await.status, 403);
+    let timeout = format!("{}/timeout", member(&alice));
+    let minute = json!({ "seconds": 60 });
+    assert_eq!(
+        server.put(&timeout, token, minute.clone()).await.status,
+        204
+    );
+    // The helper loses the right, and the bot with them.
+    roles(json!([])).await;
+    assert_eq!(server.put(&timeout, token, minute).await.status, 403);
+    assert_eq!(server.delete(&member(&alice), token).await.status, 403);
+    // The owner takes it over.
+    server
+        .put(&there, Some(&owner), may(MODERATES, false, false))
+        .await
+        .ok();
+    assert_eq!(server.delete(&member(&alice), token).await.status, 204);
+    let reason = json!({ "reason": "spam" });
+    assert_eq!(server.put(&ban, token, reason).await.status, 204);
+    assert_eq!(server.delete(&ban, token).await.status, 204);
+    // Never itself, nor the one it is held to.
+    let own = format!("/bot/spaces/{space}/bans/{}", bot.id);
+    assert_eq!(server.put(&own, token, json!({})).await.status, 400);
+    let own = format!("/bot/spaces/{space}/bans/{owner_id}");
+    assert_eq!(server.put(&own, token, json!({})).await.status, 400);
+    // All of it is in the log as the bot's.
+    let log = server
+        .get(&format!("/spaces/{space}/audit-log"), Some(&owner))
+        .await
+        .ok()
+        .to_string();
+    for action in [
+        "member_kick",
+        "member_ban",
+        "member_unban",
+        "member_timeout",
+    ] {
+        assert!(log.contains(action), "{action} is missing: {log}");
+    }
+    assert!(log.contains(&bot.id));
+    // Another server is not its business.
+    let other = server
+        .post("/spaces", Some(&owner), json!({ "name": "Other" }))
+        .await
+        .ok();
+    let id = other["space"]["id"].as_str().or(other["id"].as_str());
+    let path = format!("/bot/spaces/{}/members/{alice}", id.unwrap());
+    assert_eq!(server.delete(&path, token).await.status, 404);
+}
+
+#[tokio::test]
+async fn a_bot_hears_only_what_was_ticked() {
+    let server = start("bots-hear", RegistrationMode::Open).await;
+    let (owner, owner_id, space) = server.owner().await;
+    let deaf = new_bot(&server, &owner, "deaf", 8).await;
+    add(&server, &owner, &space, &deaf).await;
+    let bot = new_bot(&server, &owner, "greeter", 9).await;
+    let there = format!("/spaces/{space}/bots/{}", bot.id);
+    let ticks = may(Permissions::empty(), true, false);
+    let put = server.put(&there, Some(&owner), ticks).await.ok();
+    assert_eq!(put["hears"], json!({ "joins": true, "moderation": false }));
+    let (mut hears, _) = server.identify(&bot.token).await;
+    let (mut silent, _) = server.identify(&deaf.token).await;
+
+    let (_, alice) = server.member(&owner, &space, "alice").await;
+    let came = event(&mut hears, "bot_event").await;
+    assert_eq!(came["what"], "joined");
+    assert_eq!(came["user"]["id"], json!(alice));
+    assert_eq!(came["space_id"], json!(space));
+    // A kick is only a leaving, for a bot that hears no moderation.
+    let member = format!("/spaces/{space}/members/{alice}");
+    server.delete(&member, Some(&owner)).await;
+    assert_eq!(event(&mut hears, "bot_event").await["what"], "left");
+
+    let ticks = may(Permissions::empty(), false, true);
+    server.put(&there, Some(&owner), ticks).await.ok();
+    let (_, bob) = server.member(&owner, &space, "bob").await;
+    let timeout = format!("/spaces/{space}/members/{bob}/timeout");
+    server
+        .put(&timeout, Some(&owner), json!({ "seconds": 90 }))
+        .await;
+    let ban = format!("/spaces/{space}/bans/{bob}");
+    server
+        .put(&ban, Some(&owner), json!({ "reason": "spam" }))
+        .await;
+    server.delete(&ban, Some(&owner)).await;
+    let held = event(&mut hears, "bot_event").await;
+    assert_eq!(
+        (&held["what"], &held["seconds"]),
+        (&json!("timed_out"), &json!(90))
+    );
+    assert_eq!(held["by"]["id"], json!(owner_id));
+    let banned = event(&mut hears, "bot_event").await;
+    assert_eq!(
+        (&banned["what"], &banned["reason"]),
+        (&json!("banned"), &json!("spam"))
+    );
+    assert_eq!(event(&mut hears, "bot_event").await["what"], "unbanned");
+    // The other one heard nothing of all this.
+    silent.assert_silent(300).await;
+}

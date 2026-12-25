@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use axum::http::HeaderMap;
-use hermes_proto::bots::{BotCommand, GRANTABLE};
+use hermes_proto::bots::{BotCommand, GRANTABLE, Hears};
 use hermes_proto::gateway::{ServerEvent, SpaceSnapshot};
 use hermes_proto::id::Id;
 use hermes_proto::models::{
@@ -312,6 +312,7 @@ fn for_bots(event: &ServerEvent) -> bool {
             | ServerEvent::DevicesUpdate { .. }
             | ServerEvent::BotUpdate {}
             | ServerEvent::BotCall(_)
+            | ServerEvent::BotEvent(_)
     )
 }
 
@@ -328,6 +329,7 @@ pub struct BotState {
 pub struct SpaceBotState {
     pub added_by: Id,
     pub permissions: Permissions,
+    pub hears: Hears,
 }
 
 /// What a member in a timeout cannot do.
@@ -627,8 +629,31 @@ impl Cache {
             SpaceBotState {
                 added_by: row.added_by,
                 permissions: row.permissions,
+                hears: row.hears,
             },
         );
+    }
+
+    /// The bots of a space that are told of this, as long as whoever added them could see it.
+    pub fn bots_hearing(&self, space_id: Id, moderation: bool) -> Vec<Id> {
+        (self.space_bots.iter())
+            .filter(|((space, bot), there)| {
+                let member = (self.spaces.get(space))
+                    .is_some_and(|s| s.members.contains_key(&there.added_by));
+                *space == space_id
+                    && self.bot_active(*bot)
+                    && member
+                    && if moderation {
+                        there.hears.moderation
+                            && self
+                                .space_permissions(*space, there.added_by)
+                                .contains(Permissions::VIEW_AUDIT_LOG)
+                    } else {
+                        there.hears.joins
+                    }
+            })
+            .map(|((_, bot), _)| *bot)
+            .collect()
     }
 
     /// The bots in a space.

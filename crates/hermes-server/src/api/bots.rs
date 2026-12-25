@@ -10,13 +10,12 @@ use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use hermes_proto::api::EditMessageRequest;
-use hermes_proto::api::SendMessageRequest;
+use hermes_proto::api::{BanRequest, EditMessageRequest, SendMessageRequest, TimeoutRequest};
 use hermes_proto::bots::{
-    BotCallEvent, BotCallRequest, BotChannel, BotEditRequest, BotProfile, BotReplyEvent,
+    BotCallEvent, BotCallRequest, BotChannel, BotEditRequest, BotEvent, BotProfile, BotReplyEvent,
     BotReplyRequest, BotSelf, BotSendRequest, BotSpace, BotToken, CALL_TTL_MS, CreateBotRequest,
-    GRANTABLE, MAX_MAIL_BYTES, OwnBot, PutSpaceBotRequest, REPLIES_PER_CALL, SetBotKeyRequest,
-    SetCommandsRequest, SpaceBot, UpdateBotRequest, check_commands,
+    GRANTABLE, Happened, MAX_MAIL_BYTES, OwnBot, PutSpaceBotRequest, REPLIES_PER_CALL,
+    SetBotKeyRequest, SetCommandsRequest, SpaceBot, UpdateBotRequest, check_commands,
 };
 use hermes_proto::e2ee::{DeviceQuery, Envelope, SignedLetterbox, UserDevices};
 use hermes_proto::gateway::ServerEvent;
@@ -26,8 +25,9 @@ use hermes_proto::permissions::Permissions;
 use hermes_proto::{ApiError, ErrorCode};
 use serde_json::json;
 
+use super::perms::Actor;
 use super::{
-    ApiResult, Error, Json, Path, audit, channel_keys, devices, messages, perms, validate,
+    ApiResult, Error, Json, Path, audit, channel_keys, devices, members, messages, perms, validate,
 };
 use crate::auth::{Auth, BotAuth, new_token, token_hash};
 use crate::config::WhoMakesBots;
@@ -382,6 +382,7 @@ fn space_bot(cache: &Cache, space: Id, bot: Id, about: Option<String>) -> Option
         added_by: there.added_by,
         permissions: there.permissions,
         effective: cache.bot_space_rights(space, bot),
+        hears: there.hears,
     })
 }
 
@@ -430,6 +431,11 @@ pub async fn put(
                 "You can't allow a bot what you may not do yourself",
             ));
         }
+        if req.hears.moderation && !access.may_grant(Permissions::VIEW_AUDIT_LOG) {
+            return Err(Error::forbidden(
+                "A bot can only hear of moderation if you can see the audit log",
+            ));
+        }
         let there = cache.space_bots.contains_key(&(space, bot));
         if !there && (!state.config().bots.enabled || !cache.may_add_bot(bot, auth.user_id)) {
             return Err(unknown_bot());
@@ -445,6 +451,7 @@ pub async fn put(
             bot_id: bot,
             added_by: auth.user_id,
             permissions: req.permissions,
+            hears: req.hears,
         },
         now_ms(),
     );
@@ -464,7 +471,7 @@ pub async fn put(
             AuditAction::BotAdd
         },
         Some(bot),
-        json!({ "permissions": req.permissions }),
+        json!({ "permissions": req.permissions, "hears": req.hears }),
     )
     .await?;
     tx.commit().await?;
@@ -507,6 +514,55 @@ pub async fn remove(
     state.cache_mut().remove_member(space, bot);
     super::members::publish_removal(&state, space, bot);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Tells the bots that hear of it that someone came or went.
+pub fn happened(state: &AppState, space: Id, user: Id, what: Happened) {
+    tell(state, space, user, false, |_| Some(what));
+}
+
+/// Tells the bots that hear of it what was done to someone.
+pub fn moderated(
+    state: &AppState,
+    space: Id,
+    user: Id,
+    by: Id,
+    what: impl FnOnce(User) -> Happened,
+) {
+    tell(state, space, user, true, |cache| {
+        Some(what(cache.users.get(&by)?.user.clone()))
+    });
+}
+
+fn tell(
+    state: &AppState,
+    space_id: Id,
+    user: Id,
+    moderation: bool,
+    what: impl FnOnce(&Cache) -> Option<Happened>,
+) {
+    let (event, bots) = {
+        let cache = state.cache();
+        let bots = cache.bots_hearing(space_id, moderation);
+        // Bots do not hear of each other.
+        let Some(user) = (cache.users.get(&user))
+            .map(|u| u.user.clone())
+            .filter(|u| u.bot.is_none() && !bots.is_empty())
+        else {
+            return;
+        };
+        let Some(what) = what(&cache) else { return };
+        let event = BotEvent {
+            space_id,
+            user,
+            what,
+        };
+        (event, bots)
+    };
+    state.publish(
+        ServerEvent::BotEvent(Box::new(event)),
+        Audience::Users(bots),
+    );
 }
 
 /// Tells the members, and `bot` or every bot there, to look again.
@@ -566,7 +622,7 @@ pub async fn call(
     check_call(&req.call)?;
     check_mail(&req.sealed)?;
     state.throttle(auth.user_id, Action::BotCall)?;
-    let user = {
+    let (user, permissions, space_id) = {
         let cache = state.cache();
         let access = perms::require_channel(
             &cache,
@@ -589,9 +645,10 @@ pub async fn call(
         if !state.gateway.is_connected(bot) {
             return Err(Error::bad_request("This bot is not running at the moment"));
         }
-        (cache.users.get(&auth.user_id))
+        let user = (cache.users.get(&auth.user_id))
             .map(|u| u.user.clone())
-            .ok_or_else(|| Error::not_found("user"))?
+            .ok_or_else(|| Error::not_found("user"))?;
+        (user, access.perms, access.channel.space_id)
     };
     if !(state.bot_calls).open(bot, &req.call, auth.user_id, channel, now_ms()) {
         return Err(Error::new(ErrorCode::Conflict, "This was sent already"));
@@ -599,7 +656,9 @@ pub async fn call(
     let event = BotCallEvent {
         call: req.call,
         channel_id: channel,
+        space_id,
         user,
+        permissions,
         sealed: req.sealed,
     };
     state.publish(ServerEvent::BotCall(Box::new(event)), Audience::User(bot));
@@ -754,6 +813,48 @@ pub async fn delete_message(
     Path((channel, message)): Path<(Id, Id)>,
 ) -> ApiResult<StatusCode> {
     messages::delete_as(&state, auth.user_id, channel, message).await
+}
+
+/// Its rights are those left of whoever added it, and it reaches only whom they could.
+pub async fn kick(
+    State(state): State<Arc<AppState>>,
+    auth: BotAuth,
+    Path((space, user)): Path<(Id, Id)>,
+) -> ApiResult<StatusCode> {
+    state.throttle(auth.user_id, Action::BotModerates)?;
+    if user == auth.user_id {
+        return Err(Error::bad_request("A bot cannot remove itself"));
+    }
+    members::remove_as(&state, Actor::Bot(auth.user_id), space, user).await
+}
+
+pub async fn timeout(
+    State(state): State<Arc<AppState>>,
+    auth: BotAuth,
+    Path((space, user)): Path<(Id, Id)>,
+    Json(req): Json<TimeoutRequest>,
+) -> ApiResult<StatusCode> {
+    state.throttle(auth.user_id, Action::BotModerates)?;
+    members::timeout_as(&state, Actor::Bot(auth.user_id), space, user, req).await
+}
+
+pub async fn ban(
+    State(state): State<Arc<AppState>>,
+    auth: BotAuth,
+    Path((space, user)): Path<(Id, Id)>,
+    Json(req): Json<BanRequest>,
+) -> ApiResult<StatusCode> {
+    state.throttle(auth.user_id, Action::BotModerates)?;
+    members::ban_as(&state, Actor::Bot(auth.user_id), space, user, req).await
+}
+
+pub async fn unban(
+    State(state): State<Arc<AppState>>,
+    auth: BotAuth,
+    Path((space, user)): Path<(Id, Id)>,
+) -> ApiResult<StatusCode> {
+    state.throttle(auth.user_id, Action::BotModerates)?;
+    members::unban_as(&state, Actor::Bot(auth.user_id), space, user).await
 }
 
 /// An answer only whoever called gets.

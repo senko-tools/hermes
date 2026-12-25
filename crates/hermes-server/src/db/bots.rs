@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use hermes_proto::bots::BotCommand;
+use hermes_proto::bots::{BotCommand, Hears};
 use hermes_proto::e2ee::{Letterbox, SignedLetterbox};
 use hermes_proto::id::Id;
 use hermes_proto::permissions::Permissions;
@@ -25,6 +25,7 @@ pub struct SpaceBotRow {
     pub bot_id: Id,
     pub added_by: Id,
     pub permissions: Permissions,
+    pub hears: Hears,
 }
 
 pub async fn all(pool: &SqlitePool) -> Result<Vec<BotRow>, sqlx::Error> {
@@ -44,18 +45,25 @@ pub async fn all(pool: &SqlitePool) -> Result<Vec<BotRow>, sqlx::Error> {
         .collect())
 }
 
+const JOINS: i64 = 1;
+const MODERATION: i64 = 2;
+
 pub async fn in_spaces(pool: &SqlitePool) -> Result<Vec<SpaceBotRow>, sqlx::Error> {
-    let rows: Vec<(i64, i64, i64, i64)> =
-        sqlx::query_as("SELECT space_id, bot_id, added_by, permissions FROM space_bots")
+    let rows: Vec<(i64, i64, i64, i64, i64)> =
+        sqlx::query_as("SELECT space_id, bot_id, added_by, permissions, hears FROM space_bots")
             .fetch_all(pool)
             .await?;
     Ok(rows
         .into_iter()
-        .map(|(space, bot, by, permissions)| SpaceBotRow {
+        .map(|(space, bot, by, permissions, hears)| SpaceBotRow {
             space_id: Id::from_i64(space),
             bot_id: Id::from_i64(bot),
             added_by: Id::from_i64(by),
             permissions: Permissions::from_bits_retain(permissions as u64),
+            hears: Hears {
+                joins: hears & JOINS != 0,
+                moderation: hears & MODERATION != 0,
+            },
         })
         .collect())
 }
@@ -108,16 +116,18 @@ pub async fn put_in_space(
     now: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO space_bots (space_id, bot_id, added_by, permissions, added_at)
-         VALUES (?, ?, ?, ?, ?)
+        "INSERT INTO space_bots (space_id, bot_id, added_by, permissions, added_at, hears)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (space_id, bot_id) DO UPDATE
-         SET added_by = excluded.added_by, permissions = excluded.permissions",
+         SET added_by = excluded.added_by, permissions = excluded.permissions,
+             hears = excluded.hears",
     )
     .bind(row.space_id.to_i64())
     .bind(row.bot_id.to_i64())
     .bind(row.added_by.to_i64())
     .bind(row.permissions.bits() as i64)
     .bind(now)
+    .bind(i64::from(row.hears.joins) * JOINS + i64::from(row.hears.moderation) * MODERATION)
     .execute(conn)
     .await?;
     Ok(())

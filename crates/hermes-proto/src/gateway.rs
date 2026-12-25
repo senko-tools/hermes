@@ -443,6 +443,8 @@ pub enum ServerEvent {
     BotUpdate {},
     /// Only to bots.
     BotCall(Box<crate::bots::BotCallEvent>),
+    /// Only to bots.
+    BotEvent(Box<crate::bots::BotEvent>),
     /// A bot's answer only for me.
     BotReply(Box<crate::bots::BotReplyEvent>),
     /// A link between two of my devices moved on, or ended (`gone`). Own sessions only.

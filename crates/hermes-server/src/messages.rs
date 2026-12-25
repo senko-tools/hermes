@@ -241,6 +241,7 @@ pub async fn parts_to_wire(
             e2ee: e2ee_of(r.e2ee.as_deref()),
             lock: MessageLock::Plain,
             message_key: None,
+            controls: Vec::new(),
         })
         .collect())
 }

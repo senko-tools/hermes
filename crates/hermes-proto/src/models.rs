@@ -383,6 +383,9 @@ pub struct Message {
     /// Never on the wire.
     #[serde(skip)]
     pub message_key: Option<String>,
+    /// What can be pressed under a bot's message, once opened. Never on the wire.
+    #[serde(skip)]
+    pub controls: Vec<crate::bots::Control>,
 }
 
 impl Message {
@@ -829,6 +832,7 @@ pub(crate) mod tests {
             e2ee: None,
             lock: Default::default(),
             message_key: None,
+            controls: Vec::new(),
         };
         let value = serde_json::to_value(&msg).unwrap();
         assert!(value.get("nonce").is_none());

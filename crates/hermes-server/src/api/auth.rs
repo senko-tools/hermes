@@ -8,6 +8,7 @@ use hermes_proto::api::{
     AuthResponse, DeviceDetails, EmailMode, LoginRequest, PreloginRequest, PreloginResponse,
     RegisterRequest, SessionInfo, SessionPatch,
 };
+use hermes_proto::bots::Happened;
 use hermes_proto::e2ee::KeyLocks;
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
@@ -257,6 +258,7 @@ pub async fn register(
         };
         if let Some(member) = member {
             state.publish(ServerEvent::MemberAdd(member), Audience::space(space_id));
+            super::bots::happened(&state, space_id, user_id, Happened::Joined);
         }
     }
     tracing::debug!(user_id = %user_id, session_id = %session_id, "registered");

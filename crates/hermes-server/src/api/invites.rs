@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use hermes_proto::ErrorCode;
 use hermes_proto::api::CreateInviteRequest;
+use hermes_proto::bots::Happened;
 use hermes_proto::gateway::{ServerEvent, SpaceSnapshot};
 use hermes_proto::id::Id;
 use hermes_proto::models::{AuditAction, Invite};
@@ -232,6 +233,7 @@ pub async fn join(
             Audience::space(space_id),
             auth.user_id,
         );
+        super::bots::happened(&state, space_id, auth.user_id, Happened::Joined);
     }
     presence::joined_space(&state, space_id, auth.user_id);
     Ok(Json(snapshot))

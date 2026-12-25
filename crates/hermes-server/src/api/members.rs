@@ -7,14 +7,16 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use hermes_proto::api::{BanRequest, Pagination, TimeoutRequest, UpdateMemberRequest};
+use hermes_proto::bots::Happened;
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use hermes_proto::models::{AuditAction, Ban, Member};
 use hermes_proto::permissions::Permissions;
 use serde_json::{Map, Value, json};
 
+use super::perms::Actor;
 use super::validate::{self, Fields};
-use super::{ApiResult, Error, Json, Path, Query, audit, perms, user_ref};
+use super::{ApiResult, Error, Json, Path, Query, audit, bots, perms, user_ref};
 use crate::auth::Auth;
 use crate::db;
 use crate::gateway::bus::Audience;
@@ -186,19 +188,28 @@ pub async fn remove(
     Path((space_id, uid)): Path<(Id, String)>,
 ) -> ApiResult<StatusCode> {
     let user_id = user_ref(&uid, auth.user_id)?;
-    let leaving = user_id == auth.user_id;
+    remove_as(&state, Actor::Person(auth.user_id), space_id, user_id).await
+}
+
+pub async fn remove_as(
+    state: &AppState,
+    actor: Actor,
+    space_id: Id,
+    user_id: Id,
+) -> ApiResult<StatusCode> {
+    let leaving = user_id == actor.id();
     let _writes = state.writes.lock().await;
     {
         let cache = state.cache();
-        let access = perms::space(&cache, space_id, auth.user_id)?;
         if leaving {
+            let access = perms::space(&cache, space_id, actor.id())?;
             if access.is_owner() {
                 return Err(Error::bad_request(
                     "The owner cannot leave the space; transfer or delete it instead",
                 ));
             }
         } else {
-            access.require(Permissions::KICK_MEMBERS)?;
+            let access = perms::acting(&cache, space_id, actor, Permissions::KICK_MEMBERS)?;
             let target = cache
                 .member(space_id, user_id)
                 .ok_or_else(|| Error::not_found("member"))?;
@@ -212,9 +223,9 @@ pub async fn remove(
     if !leaving {
         audit::record(
             &mut tx,
-            &state,
+            state,
             space_id,
-            auth.user_id,
+            actor.id(),
             AuditAction::MemberKick,
             Some(user_id),
             json!({}),
@@ -223,7 +234,12 @@ pub async fn remove(
     }
     tx.commit().await?;
     state.cache_mut().remove_member(space_id, user_id);
-    publish_removal(&state, space_id, user_id);
+    publish_removal(state, space_id, user_id);
+    if !leaving {
+        bots::moderated(state, space_id, user_id, actor.id(), |by| {
+            Happened::Kicked { by }
+        });
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -238,6 +254,7 @@ pub(crate) fn publish_removal(state: &AppState, space_id: Id, user_id: Id) {
         Audience::User(user_id),
     );
     state.voice.revalidate(state);
+    bots::happened(state, space_id, user_id, Happened::Left);
 }
 
 /// `BAN_MEMBERS`. Oldest first.
@@ -276,18 +293,27 @@ pub async fn timeout(
     Path((space_id, user_id)): Path<(Id, Id)>,
     Json(req): Json<TimeoutRequest>,
 ) -> ApiResult<StatusCode> {
+    timeout_as(&state, Actor::Person(auth.user_id), space_id, user_id, req).await
+}
+
+pub async fn timeout_as(
+    state: &AppState,
+    actor: Actor,
+    space_id: Id,
+    user_id: Id,
+    req: TimeoutRequest,
+) -> ApiResult<StatusCode> {
     if req.seconds > TimeoutRequest::MAX_SECONDS {
         return Err(validate::field_error("seconds", "must be at most 28 days"));
     }
     let _writes = state.writes.lock().await;
     {
         let cache = state.cache();
-        let access =
-            perms::require_space(&cache, space_id, auth.user_id, Permissions::KICK_MEMBERS)?;
+        let access = perms::acting(&cache, space_id, actor, Permissions::KICK_MEMBERS)?;
         let member = cache
             .member(space_id, user_id)
             .ok_or_else(|| Error::not_found("member"))?;
-        if user_id == auth.user_id || !access.outranks_member(&member) {
+        if user_id == actor.id() || !access.outranks_member(&member) {
             return Err(access.hierarchy_error("members"));
         }
     }
@@ -296,9 +322,9 @@ pub async fn timeout(
     db::members::set_timeout(&mut tx, space_id, user_id, until).await?;
     audit::record(
         &mut tx,
-        &state,
+        state,
         space_id,
-        auth.user_id,
+        actor.id(),
         AuditAction::MemberTimeout,
         Some(user_id),
         json!({ "seconds": req.seconds }),
@@ -313,6 +339,10 @@ pub async fn timeout(
     {
         member.timeout_until = until;
     }
+    let seconds = req.seconds;
+    bots::moderated(state, space_id, user_id, actor.id(), |by| {
+        Happened::TimedOut { by, seconds }
+    });
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -324,6 +354,16 @@ pub async fn ban(
     auth: Auth,
     Path((space_id, user_id)): Path<(Id, Id)>,
     Json(req): Json<BanRequest>,
+) -> ApiResult<StatusCode> {
+    ban_as(&state, Actor::Person(auth.user_id), space_id, user_id, req).await
+}
+
+pub async fn ban_as(
+    state: &AppState,
+    actor: Actor,
+    space_id: Id,
+    user_id: Id,
+    req: BanRequest,
 ) -> ApiResult<StatusCode> {
     let mut fields = Fields::new();
     let reason = match &req.reason {
@@ -346,9 +386,8 @@ pub async fn ban(
     let _writes = state.writes.lock().await;
     let was_member = {
         let cache = state.cache();
-        let access =
-            perms::require_space(&cache, space_id, auth.user_id, Permissions::BAN_MEMBERS)?;
-        if user_id == auth.user_id {
+        let access = perms::acting(&cache, space_id, actor, Permissions::BAN_MEMBERS)?;
+        if user_id == actor.id() || user_id == access.actor.user.id {
             return Err(Error::bad_request("You cannot ban yourself"));
         }
         if !cache.users.contains_key(&user_id) {
@@ -374,7 +413,7 @@ pub async fn ban(
         space_id,
         user_id,
         reason.as_deref(),
-        auth.user_id,
+        actor.id(),
         now,
         expires_at,
     )
@@ -395,9 +434,9 @@ pub async fn ban(
     let last = db::messages::refresh_last_message_ids(&mut tx, &touched).await?;
     audit::record(
         &mut tx,
-        &state,
+        state,
         space_id,
-        auth.user_id,
+        actor.id(),
         AuditAction::MemberBan,
         Some(user_id),
         json!({
@@ -410,8 +449,11 @@ pub async fn ban(
     tx.commit().await?;
     state.cache_mut().remove_member(space_id, user_id);
     if was_member {
-        publish_removal(&state, space_id, user_id);
+        publish_removal(state, space_id, user_id);
     }
+    bots::moderated(state, space_id, user_id, actor.id(), |by| {
+        Happened::Banned { by, reason }
+    });
     let mut by_channel: HashMap<Id, Vec<Id>> = HashMap::new();
     for (message_id, channel_id) in deleted {
         by_channel.entry(channel_id).or_default().push(message_id);
@@ -423,7 +465,7 @@ pub async fn ban(
             Audience::Channel(channel_id),
         );
     }
-    crate::messages::publish_last_messages(&state, &last).await;
+    crate::messages::publish_last_messages(state, &last).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -433,26 +475,33 @@ pub async fn unban(
     auth: Auth,
     Path((space_id, user_id)): Path<(Id, Id)>,
 ) -> ApiResult<StatusCode> {
-    perms::require_space(
-        &state.cache(),
-        space_id,
-        auth.user_id,
-        Permissions::BAN_MEMBERS,
-    )?;
+    unban_as(&state, Actor::Person(auth.user_id), space_id, user_id).await
+}
+
+pub async fn unban_as(
+    state: &AppState,
+    actor: Actor,
+    space_id: Id,
+    user_id: Id,
+) -> ApiResult<StatusCode> {
+    perms::acting(&state.cache(), space_id, actor, Permissions::BAN_MEMBERS)?;
     let mut tx = state.db.write.begin().await?;
     if !db::members::delete_ban(&mut tx, space_id, user_id).await? {
         return Err(Error::not_found("ban"));
     }
     audit::record(
         &mut tx,
-        &state,
+        state,
         space_id,
-        auth.user_id,
+        actor.id(),
         AuditAction::MemberUnban,
         Some(user_id),
         json!({}),
     )
     .await?;
     tx.commit().await?;
+    bots::moderated(state, space_id, user_id, actor.id(), |by| {
+        Happened::Unbanned { by }
+    });
     Ok(StatusCode::NO_CONTENT)
 }

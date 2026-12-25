@@ -12,7 +12,9 @@ use crate::models::{ChannelKind, Mentions, User};
 use crate::permissions::Permissions;
 
 /// What a bot can be allowed in a server. Never more than whoever added it has.
-pub const GRANTABLE: Permissions = Permissions::SEND_MESSAGES;
+pub const GRANTABLE: Permissions = Permissions::SEND_MESSAGES
+    .union(Permissions::KICK_MEMBERS)
+    .union(Permissions::BAN_MEMBERS);
 
 pub const MAX_COMMANDS: usize = 100;
 pub const MAX_OPTIONS: usize = 10;
@@ -24,6 +26,12 @@ pub const MAX_MAIL_BYTES: usize = 64 * 1024;
 /// How long a bot may answer a call, and how often.
 pub const CALL_TTL_MS: i64 = 15 * 60 * 1000;
 pub const REPLIES_PER_CALL: u32 = 20;
+/// Buttons, links and lists under a message.
+pub const MAX_CONTROLS: usize = 25;
+pub const LABEL_CHARS: usize = 80;
+/// The longest ID of a control, and the longest value of a choice.
+pub const CONTROL_ID_BYTES: usize = 100;
+const LINK_BYTES: usize = 2048;
 
 /// What an option of a command takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +41,8 @@ pub enum OptionKind {
     YesNo,
     /// One of [`CommandOption::choices`].
     Choice,
+    /// Someone in the chat, as a [`Person`].
+    User,
     /// Also any kind from a newer server.
     #[default]
     #[serde(other)]
@@ -59,6 +69,112 @@ pub struct BotCommand {
     pub description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<CommandOption>,
+}
+
+/// Someone named in an option, as the asker's app knows them. Only the ID says who it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub id: Id,
+    pub name: String,
+    pub username: String,
+}
+
+// ---- under a message -------------------------------------------------------------------------
+
+/// Something to press under a bot's message. It is inside the message's envelope, and apps draw
+/// it themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Control {
+    Button {
+        id: String,
+        label: String,
+        #[serde(default)]
+        style: ButtonStyle,
+    },
+    /// Opens a page. Apps show where it leads before they do.
+    Link { label: String, url: String },
+    /// A list to choose one from.
+    Choice {
+        id: String,
+        label: String,
+        choices: Vec<String>,
+    },
+    /// From a newer bot.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonStyle {
+    Primary,
+    Danger,
+    #[default]
+    #[serde(other)]
+    Normal,
+}
+
+/// What is wrong with the controls of a message, in words for whoever writes the bot. Apps show
+/// none of them when something is.
+pub fn check_controls(controls: &[Control]) -> Result<(), String> {
+    fn label(text: &str) -> Result<(), String> {
+        let count = text.chars().count();
+        if text.trim().is_empty() || count > LABEL_CHARS || text.chars().any(char::is_control) {
+            return Err(format!(
+                "a label has 1 to {LABEL_CHARS} characters, on one line"
+            ));
+        }
+        Ok(())
+    }
+    if controls.len() > MAX_CONTROLS {
+        return Err(format!("a message has at most {MAX_CONTROLS} buttons"));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut id = |id: &str| {
+        if id.is_empty() || id.len() > CONTROL_ID_BYTES {
+            return Err(format!(
+                "the ID of a button has 1 to {CONTROL_ID_BYTES} bytes"
+            ));
+        }
+        match seen.insert(id.to_owned()) {
+            true => Ok(()),
+            false => Err(format!("two buttons have the ID \"{id}\"")),
+        }
+    };
+    for control in controls {
+        match control {
+            Control::Button {
+                id: name,
+                label: text,
+                ..
+            } => {
+                id(name)?;
+                label(text)?;
+            }
+            Control::Link { label: text, url } => {
+                label(text)?;
+                let web = url.starts_with("https://") || url.starts_with("http://");
+                if !web || url.len() > LINK_BYTES || !url.bytes().all(|b| b.is_ascii_graphic()) {
+                    return Err("a link starts with https:// and has no spaces".into());
+                }
+            }
+            Control::Choice {
+                id: name,
+                label: text,
+                choices,
+            } => {
+                id(name)?;
+                label(text)?;
+                if choices.is_empty() || choices.len() > MAX_CHOICES {
+                    return Err(format!("a list has 1 to {MAX_CHOICES} choices"));
+                }
+                choices.iter().try_for_each(|c| label(c))?;
+            }
+            Control::Unknown => {}
+        }
+    }
+    Ok(())
 }
 
 /// Whether a command or an option can be called this: `a` to `z`, digits, `-` and `_`.
@@ -205,6 +321,20 @@ pub struct SpaceBot {
     pub permissions: Permissions,
     /// What is left of that: whoever added it may have lost some.
     pub effective: Permissions,
+    #[serde(default)]
+    pub hears: Hears,
+}
+
+/// What a bot is told of a server, beyond what people send it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hears {
+    /// Who joins and leaves.
+    #[serde(default)]
+    pub joins: bool,
+    /// Who is timed out, removed or banned, and by whom. Only while whoever added the bot can see
+    /// the audit log.
+    #[serde(default)]
+    pub moderation: bool,
 }
 
 /// `PUT /spaces/{id}/bots/{bot}`: adds it, or changes what it may do. Whoever does that is the
@@ -212,6 +342,8 @@ pub struct SpaceBot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutSpaceBotRequest {
     pub permissions: Permissions,
+    #[serde(default)]
+    pub hears: Hears,
 }
 
 /// `POST /channels/{id}/bots/{bot}/calls`: a command for a bot, sealed to its key
@@ -292,8 +424,50 @@ pub struct BotReplyRequest {
 pub struct BotCallEvent {
     pub call: String,
     pub channel_id: Id,
+    /// None in a direct message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<Id>,
     pub user: User,
+    /// What they may do in that channel, so that a bot does nothing for somebody that they could
+    /// not do themselves.
+    #[serde(default = "Permissions::empty")]
+    pub permissions: Permissions,
     pub sealed: Envelope,
+}
+
+/// To the bot: something happened in a server, of what it was allowed to hear ([`Hears`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotEvent {
+    pub space_id: Id,
+    pub user: User,
+    #[serde(flatten)]
+    pub what: Happened,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Happened {
+    Joined,
+    /// By themselves or not.
+    Left,
+    Kicked {
+        by: User,
+    },
+    Banned {
+        by: User,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    Unbanned {
+        by: User,
+    },
+    /// 0 seconds: a timeout was taken back.
+    TimedOut {
+        by: User,
+        seconds: u32,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 /// To the person: an answer only for them.
@@ -331,6 +505,15 @@ pub enum Call {
         #[serde(default)]
         options: BTreeMap<String, serde_json::Value>,
     },
+    /// A button, or a choice from a list, under a message of the bot.
+    Press {
+        message: Id,
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choice: Option<String>,
+    },
+    /// Somebody wrote a message that names the bot. Only that message comes to it.
+    Mention { message: Id, text: String },
     /// Only the letterbox: the channel's key changed before the bot had answered.
     Letterbox,
     /// From a newer app.
@@ -353,6 +536,8 @@ pub enum Reply {
     Text {
         text: String,
     },
+    /// It has done what it was asked and has nothing to say.
+    Done,
     /// It needs the letterbox of the channel's new key.
     NeedsLetterbox,
     #[serde(other)]
@@ -379,6 +564,51 @@ mod tests {
             choices: choices.iter().map(|c| (*c).to_owned()).collect(),
             ..CommandOption::default()
         }
+    }
+
+    #[test]
+    fn controls_are_checked_in_words() {
+        let button = |id: &str, label: &str| Control::Button {
+            id: id.into(),
+            label: label.into(),
+            style: ButtonStyle::Normal,
+        };
+        let link = |url: &str| Control::Link {
+            label: "Look".into(),
+            url: url.into(),
+        };
+        let list = |choices: &[&str]| Control::Choice {
+            id: "list".into(),
+            label: "Which".into(),
+            choices: choices.iter().map(|c| (*c).to_owned()).collect(),
+        };
+        let fine = [
+            button("a", "Yes"),
+            link("https://example.org/x?y=1"),
+            list(&["one", "two"]),
+            Control::Unknown,
+        ];
+        assert_eq!(check_controls(&fine), Ok(()));
+        for wrong in [
+            vec![button("a", "Yes"), button("a", "No")],
+            vec![button("", "Yes")],
+            vec![button("a", " ")],
+            vec![button("a", "two\nlines")],
+            vec![button("a", &"x".repeat(81))],
+            vec![link("file:///etc/passwd")],
+            vec![link("javascript:alert(1)")],
+            vec![link("https://example.org/ evil")],
+            vec![list(&[])],
+            vec![Control::Unknown; 26],
+        ] {
+            assert!(check_controls(&wrong).is_err(), "{wrong:?}");
+        }
+        // Newer kinds do not take the message with them.
+        let newer: Vec<Control> = serde_json::from_str(
+            r#"[{"kind":"slider","id":"x"},{"kind":"button","id":"a","label":"A","style":"loud"}]"#,
+        )
+        .unwrap();
+        assert_eq!(newer, [Control::Unknown, button("a", "A")]);
     }
 
     #[test]

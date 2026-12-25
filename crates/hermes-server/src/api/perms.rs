@@ -49,6 +49,41 @@ pub fn require_space(
     Ok(access)
 }
 
+/// Who does something to members: a person, or a bot, which can do only what whoever added it can,
+/// and only to those they could do it to.
+#[derive(Debug, Clone, Copy)]
+pub enum Actor {
+    Person(Id),
+    Bot(Id),
+}
+
+impl Actor {
+    pub const fn id(self) -> Id {
+        match self {
+            Actor::Person(id) | Actor::Bot(id) => id,
+        }
+    }
+}
+
+/// [`require_space`] for either. A bot's [`SpaceAccess::actor`] is whoever added it.
+pub fn acting(
+    cache: &Cache,
+    space_id: Id,
+    actor: Actor,
+    perm: Permissions,
+) -> ApiResult<SpaceAccess<'_>> {
+    let bot = match actor {
+        Actor::Person(id) => return require_space(cache, space_id, id, perm),
+        Actor::Bot(id) => id,
+    };
+    let there =
+        (cache.space_bots.get(&(space_id, bot))).ok_or_else(|| Error::not_found("space"))?;
+    let mut access = space(cache, space_id, there.added_by)?;
+    access.perms = cache.bot_space_rights(space_id, bot);
+    access.require(perm)?;
+    Ok(access)
+}
+
 impl SpaceAccess<'_> {
     pub fn require(&self, perm: Permissions) -> ApiResult<()> {
         if self.perms.contains(perm) {
