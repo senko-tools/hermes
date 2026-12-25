@@ -102,7 +102,7 @@ async fn send(dir: &std::path::Path, channel: &str, mut text: String) -> Result<
     let folder = Folder::read(dir)?;
     let key = folder.key()?;
     folder.make_data()?;
-    let link = Link::new(&key, folder.devices())?;
+    let link = Link::new(&key, &folder.data())?;
     let place = link.channel(channel).await?;
     let writing = Writing {
         text,

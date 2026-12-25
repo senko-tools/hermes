@@ -59,7 +59,7 @@ pub async fn run(folder: Folder, key: BotKey, options: Options) -> Result<()> {
         folder.has_main()?;
     }
     folder.make_data()?;
-    let link = Link::new(&key, folder.devices())?;
+    let link = Link::new(&key, &folder.data())?;
     let trust = key.pin.map_or(Trust::Ca, Trust::Pinned);
     let bot = Arc::new(Bot {
         folder,

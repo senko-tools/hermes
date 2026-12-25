@@ -148,9 +148,9 @@ impl Folder {
         write_atomic_with(path, bytes, options).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Where it keeps the keys it has seen people use.
-    pub fn devices(&self) -> PathBuf {
-        self.dir.join(DATA).join("devices.json")
+    /// Where it keeps what it stores and the keys it has seen people use.
+    pub fn data(&self) -> PathBuf {
+        self.dir.join(DATA)
     }
 
     fn storage_path(&self) -> PathBuf {

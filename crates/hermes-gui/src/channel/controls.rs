@@ -9,6 +9,10 @@ use crate::ui::ButtonKind;
 
 /// How wide the buttons get before they wrap.
 const WIDTH: f32 = 520.;
+/// How much of a label shows, and of one that a host follows.
+const LABEL_CHARS: usize = 50;
+const LINK_LABEL_CHARS: usize = 24;
+const HOST_CHARS: usize = 36;
 
 /// Where a link leads: what is before an `@` in it is not the address.
 fn host(url: &str) -> &str {
@@ -16,6 +20,24 @@ fn host(url: &str) -> &str {
     let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
     let rest = &rest[..end];
     rest.rsplit_once('@').map_or(rest, |(_, host)| host)
+}
+
+/// At most `max` characters, so that a long text can't push what follows out of sight.
+fn short(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    text.chars().take(max - 1).chain(['…']).collect()
+}
+
+/// A host's end says whose it is, so a long one loses its start.
+fn short_host(host: &str) -> String {
+    let count = host.chars().count();
+    if count <= HOST_CHARS {
+        return host.to_owned();
+    }
+    let end = host.chars().skip(count - HOST_CHARS + 1);
+    ['…'].into_iter().chain(end).collect()
 }
 
 impl Shell {
@@ -46,14 +68,17 @@ impl Shell {
                 .children(choices.iter().enumerate().map(|(n, choice)| {
                     let (inst, channel, message) = (d.inst.clone(), d.channel, d.id);
                     let (id, picked) = (id.clone(), choice.clone());
-                    crate::ui::Button::new(format!("choice-{message}-{n}"), choice.clone())
-                        .small()
-                        .on_click(move |this, _, cx| {
-                            this.choose_from(&inst, channel, message, None, cx);
-                            let picked = Some(picked.clone());
-                            this.press(inst.clone(), channel, message, id.clone(), picked, cx);
-                        })
-                        .render(self, cx)
+                    crate::ui::Button::new(
+                        format!("choice-{message}-{n}"),
+                        short(choice, LABEL_CHARS),
+                    )
+                    .small()
+                    .on_click(move |this, _, cx| {
+                        this.choose_from(&inst, channel, message, None, cx);
+                        let picked = Some(picked.clone());
+                        this.press(inst.clone(), channel, message, id.clone(), picked, cx);
+                    })
+                    .render(self, cx)
                 }))
         });
         Some(
@@ -82,8 +107,8 @@ impl Shell {
         // Until the bot has done what was pressed.
         let busy = |id: &str| d.s.is_pressed(channel, message, id);
         let label = |label: &str, busy: bool| match busy {
-            true => format!("{label} …"),
-            false => label.to_owned(),
+            true => format!("{} …", short(label, LABEL_CHARS)),
+            false => short(label, LABEL_CHARS),
         };
         let element = match control {
             Control::Button {
@@ -108,15 +133,18 @@ impl Shell {
             }
             Control::Link { label, url } => {
                 let to = url.clone();
-                crate::ui::Button::new(name, format!("{label} · {}", host(url)))
-                    .small()
-                    .on_click(move |this, _, cx| {
-                        if let Err(err) = crate::open::url(&to) {
-                            this.error(format!("Could not open the link: {err}"), cx);
-                        }
-                    })
-                    .render(self, cx)
-                    .tooltip(crate::ui::tip(url.clone()))
+                crate::ui::Button::new(name, {
+                    let label = short(label, LINK_LABEL_CHARS);
+                    format!("{label} · {}", short_host(host(url)))
+                })
+                .small()
+                .on_click(move |this, _, cx| {
+                    if let Err(err) = crate::open::url(&to) {
+                        this.error(format!("Could not open the link: {err}"), cx);
+                    }
+                })
+                .render(self, cx)
+                .tooltip(crate::ui::tip(url.clone()))
             }
             Control::Choice {
                 id, label: text, ..
@@ -214,4 +242,8 @@ fn a_link_says_where_it_really_leads() {
     assert_eq!(host("https://example.org@evil.net/x"), "evil.net");
     assert_eq!(host("https://a.net?u=https://b.net/@c"), "a.net");
     assert_eq!(host("http://10.0.0.1:8080"), "10.0.0.1:8080");
+    let long = format!("www.example.org.{}.evil.net", "a".repeat(60));
+    assert!(short_host(&long).ends_with(".evil.net"));
+    assert_eq!(short_host(&long).chars().count(), HOST_CHARS);
+    assert_eq!(short("a long label", 6), "a lon…");
 }

@@ -91,7 +91,9 @@ hole (tried: the system lets it), and `allow_unsafe` programs are not held back 
 
 # Bots (2026-12-25)
 
-Written and reviewed by the same hands. Bots that read channels come only after a check of their own.
+Written and reviewed by the same hands. Looked through again after buttons, own posts and moderation, before bots could
+read channels. Found and closed then: a long label could push where a link leads out of sight, invisible characters could
+turn it around, and a program that posts and ends forgot which channel keys it had seen.
 
 | What could go wrong | What stops it | Tested in |
 |---|---|---|

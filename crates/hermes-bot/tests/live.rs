@@ -536,11 +536,8 @@ async fn one_message_from_a_script() {
     let why = send("nowhere", "x").await.unwrap_err();
     assert!(why.contains("may not write in a channel called"), "{why}");
 
-    let link = hermes_bot::link::Link::new(
-        &BotKey::parse(&k.line).unwrap(),
-        k.dir.join("data/other.json"),
-    )
-    .unwrap();
+    let key = BotKey::parse(&k.line).unwrap();
+    let link = hermes_bot::link::Link::new(&key, &k.dir.join("data")).unwrap();
     link.channel("general").await.unwrap();
     let place = link.whereabouts().await.unwrap();
     let mut signed = place.spaces[0].channels[0].letterbox.clone().unwrap();
@@ -553,6 +550,20 @@ async fn one_message_from_a_script() {
     let why = link.channel("general").await.unwrap_err();
     assert!(why.contains("not confirmed by a member"), "{why}");
     assert!(send("general", "secret").await.is_err());
+    // Nor what a member's device did sign, once the bot knows another one for this key.
+    let mallory = hermes_client_core::e2ee::Identity::generate();
+    signed = hermes_client_core::e2ee::sign_letterbox(
+        &mallory,
+        signed.user_id,
+        k.channel,
+        signed.letterbox.epoch,
+        &[7; 32],
+    );
+    link.devices_changed(signed.user_id, vec![mallory.public(signed.user_id)]);
+    rest.put_letterbox(k.channel, &signed).await.unwrap();
+    let why = link.channel("general").await.unwrap_err();
+    assert!(why.contains("another key than before"), "{why}");
+    let mut signed = place.spaces[0].channels[0].letterbox.clone().unwrap();
     signed.letterbox.key = real;
     rest.put_letterbox(k.channel, &signed).await.unwrap();
     send("general", "Third").await.unwrap();

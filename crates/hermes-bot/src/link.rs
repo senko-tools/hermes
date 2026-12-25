@@ -2,11 +2,13 @@
 //! what it answers.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hermes_client_core::bot_key::BotKey;
+use hermes_client_core::disk::{WriteOptions, write_atomic_with};
 use hermes_client_core::e2ee::{self, BotMail, Directory, Identity, Inner};
 use hermes_client_core::rest::{self, Rest};
 use hermes_client_core::tls::Trust;
@@ -118,8 +120,9 @@ pub struct Link {
     /// The calls seen lately, so that none is done twice.
     seen: Mutex<Seen>,
     /// The newest letterbox seen of each channel. The server cannot go back to an older one,
-    /// whose key somebody who left may have.
+    /// whose key somebody who left may have. Kept in the bot's folder.
     letterboxes: Mutex<HashMap<Id, Letterbox>>,
+    letterboxes_path: PathBuf,
 }
 
 /// What went wrong, in words for whoever runs the bot.
@@ -129,12 +132,23 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The letterboxes seen before. A file that can't be read is not taken for none.
+fn kept(path: &Path) -> Result<HashMap<Id, Letterbox>> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 fn words(err: impl std::fmt::Display) -> String {
     err.to_string()
 }
 
 impl Link {
-    pub fn new(key: &BotKey, devices: std::path::PathBuf) -> Result<Link> {
+    /// `data`: where it keeps the keys it has seen.
+    pub fn new(key: &BotKey, data: &Path) -> Result<Link> {
+        let path = data.join("letterboxes.json");
         let trust = key.pin.map_or(Trust::Ca, Trust::Pinned);
         Ok(Link {
             rest: Rest::new(&key.server, trust)
@@ -143,9 +157,10 @@ impl Link {
             me: key.bot,
             identity: Identity::from_secret(&key.secret)
                 .ok_or("the bot key is damaged: make a new one in Settings, Bots")?,
-            directory: Mutex::new(Directory::load(Some(devices))),
+            directory: Mutex::new(Directory::load(Some(data.join("devices.json")))),
             seen: Mutex::default(),
-            letterboxes: Mutex::default(),
+            letterboxes: Mutex::new(kept(&path)?),
+            letterboxes_path: path,
         })
     }
 
@@ -321,10 +336,20 @@ impl Link {
         if known.epoch > signed.letterbox.epoch
             || (known.epoch == signed.letterbox.epoch && known.key != signed.letterbox.key)
         {
-            return Err("the server named an older or another key than before".into());
+            return Err(format!(
+                "the server named an older or another key than before. If someone who manages the \
+                 server has corrected it, delete {}",
+                self.letterboxes_path.display()
+            ));
         }
         *known = signed.letterbox.clone();
-        Ok(known.clone())
+        let (found, bytes) = (known.clone(), serde_json::to_vec(&*all).map_err(words)?);
+        let options = WriteOptions {
+            durable: true,
+            private: true,
+        };
+        write_atomic_with(&self.letterboxes_path, &bytes, options).map_err(words)?;
+        Ok(found)
     }
 
     pub fn new_letterbox(place: &Place, letterbox: Letterbox) {

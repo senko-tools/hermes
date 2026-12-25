@@ -120,7 +120,7 @@ pub enum ButtonStyle {
 pub fn check_controls(controls: &[Control]) -> Result<(), String> {
     fn label(text: &str) -> Result<(), String> {
         let count = text.chars().count();
-        if text.trim().is_empty() || count > LABEL_CHARS || text.chars().any(char::is_control) {
+        if text.trim().is_empty() || count > LABEL_CHARS || text.chars().any(misleads) {
             return Err(format!(
                 "a label has 1 to {LABEL_CHARS} characters, on one line"
             ));
@@ -177,6 +177,13 @@ pub fn check_controls(controls: &[Control]) -> Result<(), String> {
     Ok(())
 }
 
+/// Characters that would make a text read as something else: line breaks, and invisible ones that
+/// turn or hide what follows.
+fn misleads(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
 /// Whether a command or an option can be called this: `a` to `z`, digits, `-` and `_`.
 pub fn valid_name(name: &str) -> bool {
     (1..=COMMAND_NAME_CHARS).contains(&name.len())
@@ -188,7 +195,7 @@ pub fn valid_name(name: &str) -> bool {
 /// What is wrong with a bot's commands, in words for whoever writes the bot.
 pub fn check_commands(commands: &[BotCommand]) -> Result<(), String> {
     fn text(what: &str, text: &str) -> Result<(), String> {
-        if text.chars().count() > DESCRIPTION_CHARS || text.chars().any(char::is_control) {
+        if text.chars().count() > DESCRIPTION_CHARS || text.chars().any(misleads) {
             return Err(format!(
                 "{what}: at most {DESCRIPTION_CHARS} characters, on one line"
             ));
@@ -595,6 +602,7 @@ mod tests {
             vec![button("a", " ")],
             vec![button("a", "two\nlines")],
             vec![button("a", &"x".repeat(81))],
+            vec![button("a", "gro.elpmaxe\u{202e}")],
             vec![link("file:///etc/passwd")],
             vec![link("javascript:alert(1)")],
             vec![link("https://example.org/ evil")],

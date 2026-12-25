@@ -12,7 +12,8 @@ const RIGHTS: [(Permissions, &str, &str); 3] = [
     (
         Permissions::SEND_MESSAGES,
         "Write messages",
-        "Also by itself, like a reminder. Without this it can only answer whoever asked, privately.",
+        "In every channel you can write in, also by itself. Without this it can only answer whoever \
+         asked, privately.",
     ),
     (
         Permissions::KICK_MEMBERS,

@@ -62,7 +62,7 @@ What you can tick:
 
 | | |
 |---|---|
-| Write messages | Without it, only whoever used a command sees the answer |
+| Write messages | In every channel that whoever adds it can write in. Without it, only whoever used a command sees the answer |
 | Remove people | Also timeouts. Like you, it can't touch the owner or people with a role as high as yours |
 | Ban people | |
 | Hear who joins and leaves | |
@@ -159,6 +159,8 @@ end)
 - An ID like `vote:12` runs `on_press("vote", …)`, and `press.value` is `12`. That way old buttons work after
   the bot was started again.
 - **Everyone can press.** Check who did: `if not press.can("ban_members") then return "Not for you." end`
+- **What was pressed is only what somebody's app says.** A changed app can press an ID, or name a choice or a message, that
+  isn't there. Look at `press.value` and `press.choice` before you act on them.
 
 ## Writing by itself
 
@@ -204,7 +206,8 @@ hermes-bot send "#general" "Backup done" --bot /path/to/my-bot
 df -h | hermes-bot send "My server/alerts" - --bot /path/to/my-bot
 ```
 
-It is encrypted like any other. The folder only needs the bot's key. `-` takes the text from the input.
+It is encrypted like any other. The folder only needs the bot's key. `-` takes the text from the input; what is typed
+after `send` others on that computer could see in the list of programs.
 
 ## Bots in other languages
 
