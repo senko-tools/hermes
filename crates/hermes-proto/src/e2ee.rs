@@ -8,6 +8,8 @@ use crate::id::Id;
 
 /// The version of the format below.
 pub const VERSION: u8 = 1;
+/// An [`Envelope`] whose key is sealed to the channel's [`Letterbox`]: written by a bot.
+pub const LETTERBOX_VERSION: u8 = 2;
 /// Largest [`Envelope`], serialized, that the server stores: a message at the longest length, with
 /// room for the keys of a large group's devices.
 pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
@@ -131,6 +133,25 @@ pub struct KeyPolicyOverride {
     pub handover: Option<KeyHandover>,
     #[serde(default)]
     pub new_members_read_history: Option<bool>,
+}
+
+/// Where a bot puts messages for a channel it cannot read: a public key made from the channel's
+/// key, whose other half everyone who holds that key can make.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Letterbox {
+    pub epoch: u32,
+    /// X25519 public key.
+    pub key: String,
+}
+
+/// A letterbox and the member who says it is the channel's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedLetterbox {
+    pub letterbox: Letterbox,
+    pub user_id: Id,
+    pub device: String,
+    /// `device`'s signature over all of the above and the channel.
+    pub sig: String,
 }
 
 /// A channel's key of one epoch, sealed by one device for one device.

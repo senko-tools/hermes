@@ -23,8 +23,8 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, XChaCha20Poly1305};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
 use hermes_proto::e2ee::{
-    DeviceKeys, Envelope, EpochCheck, RegisterDeviceRequest, SealedChannelKey, VERSION, VoiceKey,
-    Vouch, WrappedKey,
+    DeviceKeys, Envelope, EpochCheck, LETTERBOX_VERSION, Letterbox, RegisterDeviceRequest,
+    SealedChannelKey, SignedLetterbox, VERSION, VoiceKey, Vouch, WrappedKey,
 };
 use hermes_proto::id::Id;
 use hermes_proto::voice::{AudioHeader, AudioKind, HEADER_LEN, MAX_DATAGRAM, VIDEO_HEADER_LEN};
@@ -59,6 +59,16 @@ const HANDOVER_PROOF: &[u8] = b"hermes-e2ee/v1/handover-proof";
 const EPOCH_HASH: &[u8] = b"hermes-e2ee/v1/epoch-hash";
 const EPOCH_CHECK_SIG: &[u8] = b"hermes-e2ee/v1/epoch-check";
 const REACTION_INFO: &[u8] = b"hermes-e2ee/v1/reaction";
+/// A channel's letterbox: its secret, wrapping a message's key for it, and signing such a message.
+const LETTERBOX_SECRET: &[u8] = b"hermes-e2ee/v1/letterbox";
+const LETTERBOX_WRAP: &[u8] = b"hermes-e2ee/v1/letterbox-wrap";
+const LETTERBOX_MESSAGE_SIG: &[u8] = b"hermes-e2ee/v1/letterbox-message";
+const LETTERBOX_SIG: &[u8] = b"hermes-e2ee/v1/letterbox-key";
+/// What people and bots send each other outside of messages.
+const BOT_CALL_SIG: &[u8] = b"hermes-e2ee/v1/bot-call";
+const BOT_REPLY_SIG: &[u8] = b"hermes-e2ee/v1/bot-reply";
+/// The owner's word for a bot's keys.
+const BOT_VOUCH_SIG: &[u8] = b"hermes-e2ee/v1/bot-vouch";
 const LOCAL_AAD: &[u8] = b"hermes-e2ee/v1/local";
 /// A sealed reaction starts with this, so it cannot be mistaken for an emoji.
 pub const REACTION_PREFIX: &str = hermes_proto::e2ee::SEALED_REACTION_PREFIX;
@@ -424,7 +434,7 @@ fn message_aad(channel: Id, author: Id, device: &str) -> Vec<u8> {
 /// Encrypts a message for `devices` and signs it. `devices` must include my own, or I cannot read
 /// it back.
 /// A message as bytes to encrypt: its length, its JSON, and padding.
-fn padded(inner: &Inner) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
+fn padded(inner: &impl Serialize) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
     let json = Zeroizing::new(serde_json::to_vec(inner).map_err(|_| E2eeError::Malformed)?);
     let mut plain = Zeroizing::new(Vec::with_capacity(json.len() + 4 + MESSAGE_PADDING));
     plain.extend_from_slice(&(json.len() as u32).to_be_bytes());
@@ -435,7 +445,7 @@ fn padded(inner: &Inner) -> Result<Zeroizing<Vec<u8>>, E2eeError> {
 }
 
 /// Undoes [`padded`].
-fn unpadded(plain: &[u8]) -> Result<Inner, E2eeError> {
+fn unpadded<T: serde::de::DeserializeOwned>(plain: &[u8]) -> Result<T, E2eeError> {
     if plain.len() < 4 {
         return Err(E2eeError::Malformed);
     }
@@ -645,9 +655,14 @@ pub fn open_channel_message(
     epoch_key: &[u8; 32],
 ) -> Result<(Inner, Zeroizing<String>), E2eeError> {
     let epoch = envelope.epoch.ok_or(E2eeError::Malformed)?;
-    if envelope.v != VERSION || envelope.device != sender.device_id {
+    if envelope.device != sender.device_id {
         return Err(E2eeError::Malformed);
     }
+    let by_letterbox = match envelope.v {
+        VERSION => false,
+        LETTERBOX_VERSION => true,
+        _ => return Err(E2eeError::Malformed),
+    };
     let digest = message_transcript(
         channel,
         author,
@@ -657,11 +672,45 @@ pub fn open_channel_message(
         &envelope.ciphertext,
         &envelope.keys,
     );
-    verify(sender, &channel_digest(&digest, epoch), &envelope.sig)?;
+    let signed = if by_letterbox {
+        letterbox_digest(&digest, epoch)
+    } else {
+        channel_digest(&digest, epoch)
+    };
+    verify(sender, &signed, &envelope.sig)?;
     let [wrapped] = envelope.keys.as_slice() else {
         return Err(E2eeError::Malformed);
     };
-    let wrapped = unb64(&wrapped.key)?;
+    let key = if by_letterbox {
+        let eph: [u8; 32] = unb64_array(&envelope.eph)?;
+        open_letter(epoch_key, channel, epoch, &eph, &unb64(&wrapped.key)?)?
+    } else {
+        open_channel_wrap(epoch_key, channel, epoch, &unb64(&wrapped.key)?)?
+    };
+    let nonce: [u8; 24] = unb64_array(&envelope.nonce)?;
+    let ciphertext = unb64(&envelope.ciphertext)?;
+    let aad = message_aad(channel, author, &envelope.device);
+    let plain = Zeroizing::new(
+        XChaCha20Poly1305::new(&(*key).into())
+            .decrypt(
+                &nonce.into(),
+                Payload {
+                    msg: &ciphertext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| E2eeError::Tampered)?,
+    );
+    Ok((unpadded(&plain)?, encode_key(&key)))
+}
+
+/// The message key a member sealed under the channel's key.
+fn open_channel_wrap(
+    epoch_key: &[u8; 32],
+    channel: Id,
+    epoch: u32,
+    wrapped: &[u8],
+) -> Result<Zeroizing<[u8; 32]>, E2eeError> {
     if wrapped.len() < 24 {
         return Err(E2eeError::Malformed);
     }
@@ -682,22 +731,305 @@ pub fn open_channel_message(
         .as_slice()
         .try_into()
         .map_err(|_| E2eeError::Tampered)?;
-    let key = Zeroizing::new(key);
-    let nonce: [u8; 24] = unb64_array(&envelope.nonce)?;
-    let ciphertext = unb64(&envelope.ciphertext)?;
-    let aad = message_aad(channel, author, &envelope.device);
-    let plain = Zeroizing::new(
-        XChaCha20Poly1305::new(&(*key).into())
-            .decrypt(
-                &nonce.into(),
-                Payload {
-                    msg: &ciphertext,
-                    aad: &aad,
-                },
-            )
-            .map_err(|_| E2eeError::Tampered)?,
+    Ok(Zeroizing::new(key))
+}
+
+// ---- letterboxes and bots --------------------------------------------------------------------
+
+/// The key pair of a channel's letterbox. Whoever holds the channel's key can make it; its public
+/// half lets a bot put messages in without being able to read any.
+fn letterbox_secret(epoch_key: &[u8; 32], channel: Id, epoch: u32) -> StaticSecret {
+    let mut secret = Zeroizing::new([0u8; 32]);
+    Hkdf::<Sha256>::new(None, epoch_key)
+        .expand(
+            &transcript(
+                LETTERBOX_SECRET,
+                &[&channel.0.to_be_bytes(), &epoch.to_be_bytes()],
+            ),
+            secret.as_mut(),
+        )
+        .expect("32 bytes is a valid length");
+    StaticSecret::from(*secret)
+}
+
+/// The public half of a channel's letterbox.
+pub fn letterbox(epoch_key: &[u8; 32], channel: Id, epoch: u32) -> Letterbox {
+    let public = PublicKey::from(&letterbox_secret(epoch_key, channel, epoch));
+    Letterbox {
+        epoch,
+        key: b64(public.as_bytes()),
+    }
+}
+
+fn letterbox_transcript(channel: Id, user: Id, device: &str, letterbox: &Letterbox) -> Vec<u8> {
+    transcript(
+        LETTERBOX_SIG,
+        &[
+            &channel.0.to_be_bytes(),
+            &user.0.to_be_bytes(),
+            device.as_bytes(),
+            &letterbox.epoch.to_be_bytes(),
+            letterbox.key.as_bytes(),
+        ],
+    )
+}
+
+/// The letterbox with a member's word for it, for the server to pass on to bots.
+pub fn sign_letterbox(
+    identity: &Identity,
+    me: Id,
+    channel: Id,
+    epoch: u32,
+    epoch_key: &[u8; 32],
+) -> SignedLetterbox {
+    let letterbox = letterbox(epoch_key, channel, epoch);
+    let signed = letterbox_transcript(channel, me, &identity.device_id, &letterbox);
+    SignedLetterbox {
+        letterbox,
+        user_id: me,
+        device: identity.device_id.clone(),
+        sig: b64(&identity.sign.sign(&signed).to_bytes()),
+    }
+}
+
+/// Whether `signer` stands for this letterbox.
+pub fn letterbox_is_signed(channel: Id, signed: &SignedLetterbox, signer: &DeviceKeys) -> bool {
+    let said = letterbox_transcript(channel, signed.user_id, &signed.device, &signed.letterbox);
+    signed.device == signer.device_id && verify(signer, &said, &signed.sig).is_ok()
+}
+
+fn letterbox_digest(envelope_digest: &[u8], epoch: u32) -> Vec<u8> {
+    transcript(
+        LETTERBOX_MESSAGE_SIG,
+        &[envelope_digest, &epoch.to_be_bytes()],
+    )
+}
+
+fn letter_aad(channel: Id, epoch: u32) -> Vec<u8> {
+    transcript(
+        LETTERBOX_WRAP,
+        &[&channel.0.to_be_bytes(), &epoch.to_be_bytes()],
+    )
+}
+
+fn open_letter(
+    epoch_key: &[u8; 32],
+    channel: Id,
+    epoch: u32,
+    eph: &[u8; 32],
+    wrapped: &[u8],
+) -> Result<Zeroizing<[u8; 32]>, E2eeError> {
+    let secret = letterbox_secret(epoch_key, channel, epoch);
+    let shared = secret.diffie_hellman(&PublicKey::from(*eph));
+    if !shared.was_contributory() {
+        return Err(E2eeError::Tampered);
+    }
+    let wrap = wrap_key(shared.as_bytes(), eph, PublicKey::from(&secret).as_bytes());
+    let opened = wrap_cipher(&wrap)
+        .decrypt(
+            &[0u8; 12].into(),
+            Payload {
+                msg: wrapped,
+                aad: &letter_aad(channel, epoch),
+            },
+        )
+        .map(Zeroizing::new)
+        .map_err(|_| E2eeError::Tampered)?;
+    <[u8; 32]>::try_from(opened.as_slice())
+        .map(Zeroizing::new)
+        .map_err(|_| E2eeError::Tampered)
+}
+
+/// Seals a message for a server channel whose key the author does not have, only its letterbox.
+/// Everyone who holds the channel's key opens it like any other ([`open_channel_message`]).
+pub fn seal_letter(
+    identity: &Identity,
+    author: Id,
+    channel: Id,
+    letterbox: &Letterbox,
+    inner: &Inner,
+) -> Result<Envelope, E2eeError> {
+    let plain = padded(inner)?;
+    let key = Zeroizing::new(random::<32>());
+    let nonce: [u8; 24] = random();
+    let ciphertext = XChaCha20Poly1305::new(&(*key).into())
+        .encrypt(
+            &nonce.into(),
+            Payload {
+                msg: &plain,
+                aad: &message_aad(channel, author, &identity.device_id),
+            },
+        )
+        .map_err(|_| E2eeError::Malformed)?;
+    let recipient: [u8; 32] = unb64_array(&letterbox.key)?;
+    // One-time, as in `wrap_for`.
+    let eph_secret = StaticSecret::from(random::<32>());
+    let eph = PublicKey::from(&eph_secret).to_bytes();
+    let shared = eph_secret.diffie_hellman(&PublicKey::from(recipient));
+    if !shared.was_contributory() {
+        return Err(E2eeError::Malformed);
+    }
+    let wrapped = wrap_cipher(&wrap_key(shared.as_bytes(), &eph, &recipient))
+        .encrypt(
+            &[0u8; 12].into(),
+            Payload {
+                msg: key.as_slice(),
+                aad: &letter_aad(channel, letterbox.epoch),
+            },
+        )
+        .map_err(|_| E2eeError::Malformed)?;
+    let keys = vec![WrappedKey {
+        device: String::new(),
+        key: b64(&wrapped),
+    }];
+    let (eph, nonce, ciphertext) = (b64(&eph), b64(&nonce), b64(&ciphertext));
+    let device = &identity.device_id;
+    let digest = message_transcript(channel, author, device, &eph, &nonce, &ciphertext, &keys);
+    let signature = identity
+        .sign
+        .sign(&letterbox_digest(&digest, letterbox.epoch));
+    Ok(Envelope {
+        v: LETTERBOX_VERSION,
+        device: device.clone(),
+        eph,
+        nonce,
+        ciphertext,
+        keys,
+        sig: b64(&signature.to_bytes()),
+        epoch: Some(letterbox.epoch),
+    })
+}
+
+/// Which way something between a person and a bot goes. Each signs differently, so the server
+/// cannot turn one into the other, or into a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BotMail {
+    /// From a person to the bot.
+    Call,
+    /// From the bot to one person.
+    Reply,
+}
+
+impl BotMail {
+    fn digest(self, envelope_digest: &[u8], to: Id) -> Vec<u8> {
+        let domain = match self {
+            BotMail::Call => BOT_CALL_SIG,
+            BotMail::Reply => BOT_REPLY_SIG,
+        };
+        transcript(domain, &[envelope_digest, &to.0.to_be_bytes()])
+    }
+}
+
+/// Seals `body` from `from` to `to`'s devices, about `channel`.
+pub fn seal_bot_mail(
+    identity: &Identity,
+    mail: BotMail,
+    from: Id,
+    to: Id,
+    channel: Id,
+    devices: &[DeviceKeys],
+    body: &impl Serialize,
+) -> Result<Envelope, E2eeError> {
+    if devices.is_empty() {
+        return Err(E2eeError::NoDevices(to));
+    }
+    let plain = padded(body)?;
+    let key = Zeroizing::new(random::<32>());
+    let nonce: [u8; 24] = random();
+    let device = &identity.device_id;
+    let ciphertext = XChaCha20Poly1305::new(&(*key).into())
+        .encrypt(
+            &nonce.into(),
+            Payload {
+                msg: &plain,
+                aad: &message_aad(channel, from, device),
+            },
+        )
+        .map_err(|_| E2eeError::Malformed)?;
+    let (eph, keys) = wrap_for(&key, devices)?;
+    let (eph, nonce, ciphertext) = (b64(&eph), b64(&nonce), b64(&ciphertext));
+    let digest = message_transcript(channel, from, device, &eph, &nonce, &ciphertext, &keys);
+    let signature = identity.sign.sign(&mail.digest(&digest, to));
+    Ok(Envelope {
+        v: VERSION,
+        device: device.clone(),
+        eph,
+        nonce,
+        ciphertext,
+        keys,
+        sig: b64(&signature.to_bytes()),
+        epoch: None,
+    })
+}
+
+/// Checks and opens what [`seal_bot_mail`] sealed. `sender` is the pinned device it names.
+pub fn open_bot_mail<T: serde::de::DeserializeOwned>(
+    identity: &Identity,
+    mail: BotMail,
+    from: Id,
+    to: Id,
+    channel: Id,
+    sender: &DeviceKeys,
+    envelope: &Envelope,
+) -> Result<T, E2eeError> {
+    if envelope.v != VERSION || envelope.device != sender.device_id || envelope.epoch.is_some() {
+        return Err(E2eeError::Malformed);
+    }
+    let digest = message_transcript(
+        channel,
+        from,
+        &envelope.device,
+        &envelope.eph,
+        &envelope.nonce,
+        &envelope.ciphertext,
+        &envelope.keys,
     );
-    Ok((unpadded(&plain)?, encode_key(&key)))
+    verify(sender, &mail.digest(&digest, to), &envelope.sig)?;
+    let eph: [u8; 32] = unb64_array(&envelope.eph)?;
+    let key = identity.unwrap(&eph, &envelope.keys)?;
+    let nonce: [u8; 24] = unb64_array(&envelope.nonce)?;
+    let plain = XChaCha20Poly1305::new(&(*key).into())
+        .decrypt(
+            &nonce.into(),
+            Payload {
+                msg: &unb64(&envelope.ciphertext)?,
+                aad: &message_aad(channel, from, &envelope.device),
+            },
+        )
+        .map(Zeroizing::new)
+        .map_err(|_| E2eeError::Tampered)?;
+    unpadded(&plain)
+}
+
+fn bot_vouch_transcript(owner: Id, bot: Id, device: &str) -> Vec<u8> {
+    transcript(
+        BOT_VOUCH_SIG,
+        &[
+            &owner.0.to_be_bytes(),
+            &bot.0.to_be_bytes(),
+            device.as_bytes(),
+        ],
+    )
+}
+
+impl Identity {
+    /// The word of a bot's owner that these are the bot's keys.
+    pub fn vouch_for_bot(&self, owner: Id, bot: Id, device: &str) -> Vouch {
+        let signed = bot_vouch_transcript(owner, bot, device);
+        Vouch {
+            by: self.device_id.clone(),
+            signature: b64(&self.sign.sign(&signed).to_bytes()),
+        }
+    }
+}
+
+/// Whether `owner_device` stands for this device of the bot.
+pub fn bot_is_vouched(owner: Id, bot: Id, device: &DeviceKeys, owner_device: &DeviceKeys) -> bool {
+    device.vouch.as_ref().is_some_and(|vouch| {
+        let signed = bot_vouch_transcript(owner, bot, &device.device_id);
+        vouch.by == owner_device.device_id
+            && verify(owner_device, &signed, &vouch.signature).is_ok()
+    })
 }
 
 fn channel_key_transcript(channel: Id, sealed: &SealedChannelKey) -> Vec<u8> {
@@ -1935,6 +2267,116 @@ mod tests {
             open_message(&eve, ALICE, CHANNEL, &sender, &env),
             Err(E2eeError::NotForThisDevice)
         );
+    }
+
+    #[test]
+    fn a_letter_opens_with_the_channels_key_and_nothing_else() {
+        const BOT: Id = Id(9);
+        let bot = Identity::generate();
+        let sender = bot.public(BOT);
+        let key = new_channel_key();
+        let to = letterbox(&key, CHANNEL, 3);
+        let env = seal_letter(&bot, BOT, CHANNEL, &to, &inner("hello")).unwrap();
+        assert!(!serde_json::to_string(&env).unwrap().contains("hello"));
+        let open = |channel, author, env: &Envelope, key: &[u8; 32]| {
+            open_channel_message(author, channel, &sender, env, key).map(|(i, _)| i.content)
+        };
+        assert_eq!(open(CHANNEL, BOT, &env, &key).unwrap(), "hello");
+        // Another key, channel or author.
+        assert!(open(CHANNEL, BOT, &env, &new_channel_key()).is_err());
+        assert!(open(Id(101), BOT, &env, &key).is_err());
+        assert!(open(CHANNEL, BOB, &env, &key).is_err());
+        // The public half opens nothing, not even as a key.
+        let public: [u8; 32] = unb64_array(&to.key).unwrap();
+        assert!(open(CHANNEL, BOT, &env, &public).is_err());
+        // Another number, or passed off as a member's own message.
+        for change in [
+            |e: &mut Envelope| e.epoch = Some(4),
+            |e: &mut Envelope| e.v = VERSION,
+            |e: &mut Envelope| e.eph = b64(&random::<32>()),
+            |e: &mut Envelope| e.keys[0].device = "x".into(),
+        ] {
+            let mut changed = env.clone();
+            change(&mut changed);
+            assert!(open(CHANNEL, BOT, &changed, &key).is_err());
+        }
+        let member = seal_channel_message(&bot, BOT, CHANNEL, 3, &key, &inner("x")).unwrap();
+        let mut changed = member.clone();
+        changed.v = LETTERBOX_VERSION;
+        assert!(open(CHANNEL, BOT, &member, &key).is_ok());
+        assert!(open(CHANNEL, BOT, &changed, &key).is_err());
+    }
+
+    #[test]
+    fn a_letterbox_is_the_same_for_every_member_and_stays_the_same() {
+        let key = [7u8; 32];
+        let one = letterbox(&key, CHANNEL, 1);
+        assert_eq!(one, letterbox(&key, CHANNEL, 1));
+        assert_ne!(one.key, letterbox(&key, CHANNEL, 2).key);
+        assert_ne!(one.key, letterbox(&key, Id(101), 1).key);
+        // Fixed: if this changes, bots and members no longer understand each other.
+        assert_eq!(one.key, "wmos/qYfThDjcxgNz0jrYLmt8jF+asrROH0QE6oQB2w=");
+        let alice = Identity::generate();
+        let signed = sign_letterbox(&alice, ALICE, CHANNEL, 1, &key);
+        let by = alice.public(ALICE);
+        assert!(letterbox_is_signed(CHANNEL, &signed, &by));
+        assert!(!letterbox_is_signed(Id(101), &signed, &by));
+        let other = Identity::generate().public(ALICE);
+        assert!(!letterbox_is_signed(CHANNEL, &signed, &other));
+        let mut swapped = signed.clone();
+        swapped.letterbox.key = letterbox(&[8; 32], CHANNEL, 1).key;
+        assert!(!letterbox_is_signed(CHANNEL, &swapped, &by));
+    }
+
+    #[test]
+    fn mail_to_a_bot_is_only_that() {
+        const BOT: Id = Id(9);
+        let (alice, bot, eve) = (
+            Identity::generate(),
+            Identity::generate(),
+            Identity::generate(),
+        );
+        let from = alice.public(ALICE);
+        let to = [bot.public(BOT)];
+        let body = inner("/roll 20");
+        let env = seal_bot_mail(&alice, BotMail::Call, ALICE, BOT, CHANNEL, &to, &body).unwrap();
+        let open = |who: &Identity, mail, author, bot, channel| {
+            open_bot_mail::<Inner>(who, mail, author, bot, channel, &from, &env)
+        };
+        assert_eq!(
+            open(&bot, BotMail::Call, ALICE, BOT, CHANNEL).unwrap(),
+            body
+        );
+        assert!(open(&eve, BotMail::Call, ALICE, BOT, CHANNEL).is_err());
+        assert!(open(&bot, BotMail::Reply, ALICE, BOT, CHANNEL).is_err());
+        assert!(open(&bot, BotMail::Call, BOB, BOT, CHANNEL).is_err());
+        assert!(open(&bot, BotMail::Call, ALICE, EVE, CHANNEL).is_err());
+        assert!(open(&bot, BotMail::Call, ALICE, BOT, Id(101)).is_err());
+        // Never a message.
+        assert!(open_message(&bot, ALICE, CHANNEL, &from, &env).is_err());
+        assert_eq!(
+            seal_bot_mail(&alice, BotMail::Call, ALICE, BOT, CHANNEL, &[], &body),
+            Err(E2eeError::NoDevices(BOT))
+        );
+    }
+
+    #[test]
+    fn an_owner_stands_for_a_bots_keys() {
+        const BOT: Id = Id(9);
+        let (owner, bot, eve) = (
+            Identity::generate(),
+            Identity::generate(),
+            Identity::generate(),
+        );
+        let mut keys = bot.public(BOT);
+        assert!(!bot_is_vouched(ALICE, BOT, &keys, &owner.public(ALICE)));
+        keys.vouch = Some(owner.vouch_for_bot(ALICE, BOT, &keys.device_id));
+        assert!(bot_is_vouched(ALICE, BOT, &keys, &owner.public(ALICE)));
+        assert!(!bot_is_vouched(BOB, BOT, &keys, &owner.public(ALICE)));
+        assert!(!bot_is_vouched(ALICE, BOT, &keys, &eve.public(ALICE)));
+        let mut swapped = eve.public(BOT);
+        swapped.vouch = keys.vouch.clone();
+        assert!(!bot_is_vouched(ALICE, BOT, &swapped, &owner.public(ALICE)));
     }
 
     #[test]
