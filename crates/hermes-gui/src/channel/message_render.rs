@@ -238,6 +238,7 @@ impl Shell {
         }
         body.extend(self.message_poll(&d, cx));
         self.message_files(&d, &mut body, cx);
+        body.extend(self.message_controls(&d, cx));
         body.extend(self.message_reactions(&d, cx));
         body.extend(self.message_thread(&d, cx));
 

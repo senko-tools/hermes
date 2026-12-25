@@ -209,6 +209,7 @@ mod tests {
             e2ee: None,
             lock: Default::default(),
             message_key: None,
+            controls: Vec::new(),
         }
     }
 

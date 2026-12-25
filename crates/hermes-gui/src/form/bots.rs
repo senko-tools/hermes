@@ -2,17 +2,34 @@
 
 use hermes_client_core::bots::Zeroizing;
 use hermes_client_core::proto::api::UpdateMeRequest;
-use hermes_client_core::proto::bots::{BotProfile, GRANTABLE, OwnBot};
+use hermes_client_core::proto::bots::{BotProfile, Hears, OwnBot};
 
 use super::*;
 use crate::settings::bots_tab::commands_line;
 
 /// What a bot can be allowed in a server, in words.
-const RIGHTS: [(Permissions, &str, &str); 1] = [(
-    Permissions::SEND_MESSAGES,
-    "Write messages",
-    "Its answers show in the channel. Without this it can only answer whoever asked, privately.",
-)];
+const RIGHTS: [(Permissions, &str, &str); 3] = [
+    (
+        Permissions::SEND_MESSAGES,
+        "Write messages",
+        "Also by itself, like a reminder. Without this it can only answer whoever asked, privately.",
+    ),
+    (
+        Permissions::KICK_MEMBERS,
+        "Remove people",
+        "Out of the server, or let them only read for a while. Only those you could.",
+    ),
+    (
+        Permissions::BAN_MEMBERS,
+        "Ban people",
+        "Only those you could.",
+    ),
+];
+const JOINS: (&str, &str) = ("Hear who joins and leaves", "To greet people, for example.");
+const MODERATION: (&str, &str) = (
+    "Hear of moderation",
+    "Who removes, bans or times out whom, and why.",
+);
 
 /// A key that was just made for a bot, on its way to the page that shows it once.
 pub struct NewBotKey {
@@ -118,7 +135,7 @@ impl Shell {
         inst: InstanceId,
         space: Id,
         bot: &BotProfile,
-        now: Option<Permissions>,
+        now: Option<(Permissions, Hears)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -131,8 +148,8 @@ impl Shell {
             .filter(|a| !a.is_empty())
             .map_or(String::new(), |a| format!("“{a}”\n\n"));
         let text = format!(
-            "{about}Made by {}. Commands: {}.\n\nIt gets the commands and messages people send to it, and \
-             nothing else. From now on you stand for it: it can never do more here than you.",
+            "{about}Made by {}. Commands: {}.\n\nIt gets the commands and messages people send to it, \
+             and beyond that only what you tick. From now on you stand for it: it can never do more here than you.",
             bot.owner.handle(),
             commands_line(bot),
         );
@@ -144,9 +161,16 @@ impl Shell {
         let submit = if now.is_some() { "Allow" } else { "Add" };
         let form = Form::new(purpose, title, submit).text(text);
         let mut fields = Self::fields(form, window, cx);
+        // Only what every bot needs is ticked for one that is new here.
+        let (rights, hears) = now.unwrap_or((Permissions::SEND_MESSAGES, Hears::default()));
         for (right, label, hint) in RIGHTS {
-            fields = fields.check(label, hint, now.unwrap_or(GRANTABLE).contains(right));
+            fields = fields.check(label, hint, rights.contains(right));
         }
+        fields = (fields.check(JOINS.0, JOINS.1, hears.joins)).check(
+            MODERATION.0,
+            MODERATION.1,
+            hears.moderation,
+        );
         self.finish(fields);
     }
 
@@ -268,8 +292,12 @@ impl Shell {
                     .enumerate()
                     .filter(|(i, _)| form.checked(*i))
                     .fold(Permissions::empty(), |all, (_, (right, ..))| all | *right);
+                let hears = Hears {
+                    joins: form.checked(RIGHTS.len()),
+                    moderation: form.checked(RIGHTS.len() + 1),
+                };
                 self.form_call(cx, async move {
-                    let bot = core.put_space_bot(&inst, space, bot, rights).await?;
+                    let bot = (core.put_space_bot(&inst, space, bot, rights, hears)).await?;
                     Ok(format!("{} is in the server", bot.bot.user.name()))
                 });
             }
@@ -287,5 +315,5 @@ impl Shell {
 #[test]
 fn every_right_a_bot_can_get_is_asked_for() {
     let all = RIGHTS.iter().fold(Permissions::empty(), |all, r| all | r.0);
-    assert_eq!(all, GRANTABLE);
+    assert_eq!(all, hermes_client_core::proto::bots::GRANTABLE);
 }

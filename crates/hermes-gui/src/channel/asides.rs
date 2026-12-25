@@ -13,11 +13,13 @@ impl Shell {
     ) -> Option<AnyElement> {
         let store = self.core.store();
         let s = store.instance(inst)?;
-        let all = s.asides.get(&channel).filter(|all| !all.is_empty())?;
-        let rows: Vec<AnyElement> = all
-            .iter()
+        let rows: Vec<AnyElement> = (s.asides.get(&channel)?.iter())
+            .filter(|aside| aside.shows())
             .map(|aside| self.aside_row(inst, channel, s, aside, cx))
             .collect();
+        if rows.is_empty() {
+            return None;
+        }
         let strip = div()
             .id("asides")
             .flex()
@@ -44,6 +46,7 @@ impl Shell {
         let name = bot.map_or("The bot", |b| b.name()).to_owned();
         let (text, note, copy) = match &aside.state {
             AsideState::Waiting => (format!("Waiting for {name}…"), aside.command.clone(), None),
+            AsideState::Passed => return div().into_any_element(),
             AsideState::Silent => (
                 format!("{name} did not answer."),
                 aside.command.clone(),

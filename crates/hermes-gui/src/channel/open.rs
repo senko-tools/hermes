@@ -95,6 +95,7 @@ impl Shell {
                 loading_older: false,
                 loading_newer: false,
                 palette: None,
+                choosing: None,
                 revealed: HashSet::new(),
                 jump: None,
                 highlight: None,

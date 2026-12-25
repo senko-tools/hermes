@@ -25,8 +25,8 @@ impl Shell {
         )
         .into_any_element();
         let text = Some(
-            "A bot sees only the commands and messages sent to it, never what people write to each \
-             other. It can't do more here than whoever added it.",
+            "A bot sees only the commands, button presses and messages sent to it, never what people \
+             write to each other. It can't do more here than whoever added it.",
         );
         let bots = s.space_bots.get(&space).map_or(&[][..], Vec::as_slice);
         if bots.is_empty() {
@@ -59,7 +59,7 @@ impl Shell {
         );
         let (change, remove) = (inst.clone(), inst.clone());
         let (profile, name) = (bot.clone(), bot.user.name().to_owned());
-        let now = here.permissions;
+        let now = (here.permissions, here.hears);
         div()
             .flex()
             .items_center()

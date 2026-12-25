@@ -401,7 +401,7 @@ impl Shell {
             };
             match bots::find_command(s, key.1, name) {
                 Ok(None) => return false,
-                Ok(Some((bot, command))) => bots::parse_options(command, args)
+                Ok(Some((bot, command))) => bots::options_for(s, key.1, command, args)
                     .map(|options| (bot.user.id, command.name.clone(), options)),
                 Err(err) => Err(err),
             }

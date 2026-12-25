@@ -226,6 +226,9 @@ impl Shell {
                     .child(text),
             )
         });
+        let bots_note = (view.editing.is_none())
+            .then(|| self.bots_get_this(key, &view.input.read(cx).value()))
+            .flatten();
         // What is written, formatted, while the preview is on and there is something to show.
         let preview = (self.config.buffer.composer_preview && self.config.buffer.markdown)
             .then(|| view.input.read(cx).value().to_string())
@@ -268,6 +271,7 @@ impl Shell {
                     .border_t_1()
                     .border_color(theme::border())
                     .children(mode_bar)
+                    .children(bots_note)
                     .children(uploads)
                     .children(preview)
                     .child(if let Some(recording) = recording {

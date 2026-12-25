@@ -39,6 +39,7 @@ mod chat_render;
 mod code_block;
 mod composer;
 mod composer_render;
+mod controls;
 mod popout_chat;
 pub use popout_chat::ChatWindowState;
 mod files;
@@ -335,6 +336,8 @@ pub struct ChatView {
     pub loading_newer: bool,
     /// The message whose quick-reaction palette is open.
     pub palette: Option<Id>,
+    /// The list under a bot's message that is open.
+    pub choosing: Option<(Id, String)>,
     /// Messages whose spoilers were clicked.
     pub revealed: HashSet<Id>,
     /// A message to scroll to once its page is loaded (search results, reply previews, pins).
@@ -604,6 +607,7 @@ fn signature(row: &Row, s: &InstanceStore, channel: Id) -> u64 {
                 message.edited_at.hash(&mut hash);
                 message.attachments.len().hash(&mut hash);
                 message.poll.as_ref().map(|p| &p.options).hash(&mut hash);
+                format!("{:?}", message.controls).hash(&mut hash);
                 message.thread.is_some().hash(&mut hash);
                 for r in &message.reactions {
                     (&r.emoji, r.count).hash(&mut hash);
@@ -806,6 +810,7 @@ mod tests {
             e2ee: None,
             lock: Default::default(),
             message_key: None,
+            controls: Vec::new(),
         }
     }
 
