@@ -1453,6 +1453,7 @@ pub(crate) mod tests {
             avatar: None,
             status_text: None,
             banner: None,
+            bot: None,
         }
     }
 

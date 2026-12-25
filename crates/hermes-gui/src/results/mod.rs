@@ -191,6 +191,7 @@ mod tests {
                 avatar: None,
                 status_text: None,
                 banner: None,
+                bot: None,
             },
             content: String::new(),
             reply_to: None,

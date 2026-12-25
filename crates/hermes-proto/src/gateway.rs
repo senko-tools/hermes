@@ -435,6 +435,16 @@ pub enum ServerEvent {
     },
     /// An instance admin changed what this server allows.
     InstanceUpdate(InstanceInfo),
+    /// The bots of a server, or what they may do, changed (`GET /spaces/{id}/bots`).
+    SpaceBotsUpdate {
+        space_id: Id,
+    },
+    /// Only to bots: where it is, or what it may do there, changed (`GET /bot`).
+    BotUpdate {},
+    /// Only to bots.
+    BotCall(Box<crate::bots::BotCallEvent>),
+    /// A bot's answer only for me.
+    BotReply(Box<crate::bots::BotReplyEvent>),
     /// A link between two of my devices moved on, or ended (`gone`). Own sessions only.
     KeyLinkUpdate {
         link: crate::e2ee::KeyLink,

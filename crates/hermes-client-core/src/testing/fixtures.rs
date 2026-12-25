@@ -22,6 +22,7 @@ pub fn user(id: u64, name: &str, display: Option<&str>) -> User {
         avatar: None,
         status_text: None,
         banner: None,
+        bot: None,
     }
 }
 

@@ -27,6 +27,9 @@ pub struct User {
     /// The wide picture at the top of the profile (5:2). Older servers send none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banner: Option<AttachmentRef>,
+    /// A bot, and whose it is. Set by the server when the account is made, for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<Id>,
 }
 
 impl User {
@@ -545,13 +548,17 @@ pub enum AuditAction {
     EmojiDelete,
     WebhookCreate,
     WebhookDelete,
+    /// A bot was added (`details.permissions`).
+    BotAdd,
+    BotUpdate,
+    BotRemove,
     /// An action from a newer server. Never written by a server; not in [`AuditAction::ALL`].
     #[serde(other)]
     Unknown,
 }
 
 impl AuditAction {
-    pub const ALL: [AuditAction; 33] = [
+    pub const ALL: [AuditAction; 36] = [
         AuditAction::SpaceUpdate,
         AuditAction::SpaceTransfer,
         AuditAction::MemberUpdate,
@@ -585,6 +592,9 @@ impl AuditAction {
         AuditAction::EmojiDelete,
         AuditAction::WebhookCreate,
         AuditAction::WebhookDelete,
+        AuditAction::BotAdd,
+        AuditAction::BotUpdate,
+        AuditAction::BotRemove,
     ];
 
     /// The snake_case name, as on the wire and in `audit_log.action`.
@@ -603,6 +613,9 @@ impl AuditAction {
             AuditAction::EmojiDelete => "emoji_delete",
             AuditAction::WebhookCreate => "webhook_create",
             AuditAction::WebhookDelete => "webhook_delete",
+            AuditAction::BotAdd => "bot_add",
+            AuditAction::BotUpdate => "bot_update",
+            AuditAction::BotRemove => "bot_remove",
             AuditAction::SpaceUpdate => "space_update",
             AuditAction::SpaceTransfer => "space_transfer",
             AuditAction::MemberUpdate => "member_update",
@@ -729,6 +742,7 @@ pub(crate) mod tests {
             avatar: None,
             status_text: None,
             banner: None,
+            bot: None,
         }
     }
 

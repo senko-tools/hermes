@@ -1236,6 +1236,7 @@ mod tests {
                     avatar: None,
                     status_text: None,
                     banner: None,
+                    bot: None,
                 },
                 instance_admin: true,
                 instance_owner: false,

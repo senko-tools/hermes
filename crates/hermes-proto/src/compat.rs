@@ -64,6 +64,9 @@ pub mod features {
     /// Feed channels and their webhooks (`/channels/{id}/webhooks`).
     pub const WEBHOOKS: &str = "webhooks";
 
+    /// Bots (`/users/@me/bots`, `/spaces/{id}/bots`).
+    pub const BOTS: &str = "bots";
+
     /// `AdminSettings::values`: more settings in the app, and `instance_update`.
     pub const LIVE_SETTINGS: &str = "live_settings";
 
@@ -83,6 +86,7 @@ pub mod features {
         POLLS,
         THREADS,
         WEBHOOKS,
+        BOTS,
         LIVE_SETTINGS,
     ];
 }

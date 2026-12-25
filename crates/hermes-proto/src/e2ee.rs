@@ -208,6 +208,10 @@ pub struct ChannelKeysResponse {
     /// Someone who may approve turned this device's request down.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub declined: bool,
+    /// There are bots here and nobody has said what the current key's letterbox is
+    /// (`PUT /channels/{id}/letterbox`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_letterbox: bool,
 }
 
 /// `GET /channels/{id}/keys/members`.
@@ -229,6 +233,9 @@ pub struct StartEpochRequest {
     pub keys: Vec<SealedChannelKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<EpochCheck>,
+    /// The new key's letterbox, for the bots here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letterbox: Option<SignedLetterbox>,
 }
 
 /// `PUT /channels/{id}/keys`.
