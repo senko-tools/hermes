@@ -6,15 +6,18 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::api::UpdateMeRequest;
-use crate::e2ee::{Envelope, Letterbox, RegisterDeviceRequest, SignedLetterbox};
+use crate::e2ee::{
+    Envelope, EpochCheck, Letterbox, RegisterDeviceRequest, SealedChannelKey, SignedLetterbox,
+};
 use crate::id::Id;
-use crate::models::{ChannelKind, Mentions, User};
+use crate::models::{ChannelKind, Mentions, Message, User};
 use crate::permissions::Permissions;
 
 /// What a bot can be allowed in a server. Never more than whoever added it has.
 pub const GRANTABLE: Permissions = Permissions::SEND_MESSAGES
     .union(Permissions::KICK_MEMBERS)
-    .union(Permissions::BAN_MEMBERS);
+    .union(Permissions::BAN_MEMBERS)
+    .union(Permissions::MANAGE_MESSAGES);
 
 pub const MAX_COMMANDS: usize = 100;
 pub const MAX_OPTIONS: usize = 10;
@@ -330,6 +333,9 @@ pub struct SpaceBot {
     pub effective: Permissions,
     #[serde(default)]
     pub hears: Hears,
+    /// The channels it reads, of those whoever asks can see.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<Id>,
 }
 
 /// What a bot is told of a server, beyond what people send it.
@@ -378,7 +384,7 @@ pub struct BotSpace {
     pub id: Id,
     pub name: String,
     pub permissions: Permissions,
-    /// Those it may post in.
+    /// Those it may post in, or reads.
     #[serde(default, deserialize_with = "crate::compat::lenient_vec")]
     pub channels: Vec<BotChannel>,
 }
@@ -391,6 +397,18 @@ pub struct BotChannel {
     /// Of its current key; none until a member's app has made one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub letterbox: Option<SignedLetterbox>,
+    /// Whether it gets what is written there ([`BotReadEvent`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads: bool,
+}
+
+/// `GET /bot/channels/{id}/keys?device=`: the keys of a channel the bot reads, sealed for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotChannelKeys {
+    pub keys: Vec<SealedChannelKey>,
+    /// What the makers of those keys said they are.
+    #[serde(default)]
+    pub checks: Vec<EpochCheck>,
 }
 
 /// `PUT /bot/commands`: all of them.
@@ -472,6 +490,39 @@ pub enum Happened {
     TimedOut {
         by: User,
         seconds: u32,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// To the bot: something in a channel it reads, or in a thread there. Nothing of what bots or
+/// webhooks write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotReadEvent {
+    pub space_id: Id,
+    /// The channel whose keys open it: for a thread, the one it is in.
+    pub keys_of: Id,
+    #[serde(flatten)]
+    pub what: BotRead,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum BotRead {
+    Written {
+        message: Box<Message>,
+        /// What its author may do there.
+        #[serde(default = "Permissions::empty")]
+        permissions: Permissions,
+    },
+    Edited {
+        message: Box<Message>,
+        #[serde(default = "Permissions::empty")]
+        permissions: Permissions,
+    },
+    Deleted {
+        channel_id: Id,
+        messages: Vec<Id>,
     },
     #[serde(other)]
     Unknown,

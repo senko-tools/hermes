@@ -57,6 +57,7 @@ pub struct Snapshot {
     pub emojis: Vec<(Id, hermes_proto::models::CustomEmoji)>,
     pub bots: Vec<super::bots::BotRow>,
     pub space_bots: Vec<super::bots::SpaceBotRow>,
+    pub bot_reads: Vec<super::bots::BotReadsRow>,
 }
 
 async fn blocks(pool: &SqlitePool) -> Result<Vec<(Id, Id)>, sqlx::Error> {
@@ -113,6 +114,7 @@ pub async fn load(pool: &SqlitePool) -> Result<Snapshot, sqlx::Error> {
         emojis: super::emojis::all(pool).await?,
         bots: super::bots::all(pool).await?,
         space_bots: super::bots::in_spaces(pool).await?,
+        bot_reads: super::bots::all_reads(pool).await?,
     })
 }
 

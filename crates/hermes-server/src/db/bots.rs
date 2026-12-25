@@ -133,6 +133,69 @@ pub async fn put_in_space(
     Ok(())
 }
 
+/// A channel a bot reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BotReadsRow {
+    pub channel_id: Id,
+    pub space_id: Id,
+    pub bot_id: Id,
+    pub allowed_by: Id,
+    pub from_epoch: u32,
+}
+
+pub async fn all_reads(pool: &SqlitePool) -> Result<Vec<BotReadsRow>, sqlx::Error> {
+    let rows: Vec<(i64, i64, i64, i64, u32)> = sqlx::query_as(
+        "SELECT channel_id, space_id, bot_id, allowed_by, from_epoch FROM bot_reads",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(channel, space, bot, by, from_epoch)| BotReadsRow {
+            channel_id: Id::from_i64(channel),
+            space_id: Id::from_i64(space),
+            bot_id: Id::from_i64(bot),
+            allowed_by: Id::from_i64(by),
+            from_epoch,
+        })
+        .collect())
+}
+
+pub async fn let_read(
+    conn: &mut SqliteConnection,
+    row: &BotReadsRow,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT OR REPLACE INTO bot_reads
+           (channel_id, space_id, bot_id, allowed_by, from_epoch, allowed_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(row.channel_id.to_i64())
+    .bind(row.space_id.to_i64())
+    .bind(row.bot_id.to_i64())
+    .bind(row.allowed_by.to_i64())
+    .bind(row.from_epoch)
+    .bind(now)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The bot reads `channel` no longer, or with `None` no channel at all.
+pub async fn stop_reading(
+    conn: &mut SqliteConnection,
+    bot: Id,
+    channel: Option<Id>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM bot_reads WHERE bot_id = ?1 AND (?2 IS NULL OR channel_id = ?2)")
+        .bind(bot.to_i64())
+        .bind(channel.map(Id::to_i64))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Whether the bot has a key in use.
 pub async fn with_keys(pool: &SqlitePool, bots: &[Id]) -> Result<Vec<Id>, sqlx::Error> {
     let rows: Vec<i64> = sqlx::query_scalar(

@@ -326,11 +326,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/channels/{id}/letterbox", put(bots::put_letterbox))
         .route("/channels/{id}/bots/{bot}/calls", post(bots::call))
+        .route(
+            "/channels/{id}/bots/{bot}/reading",
+            put(bots::let_read).delete(bots::stop_reading),
+        )
         // Only for bots, and all there is for them.
         .route("/bot", get(bots::me))
         .route("/bot/commands", put(bots::set_commands))
         .route("/bot/devices", post(bots::devices_of))
         .route("/bot/channels/{id}/messages", post(bots::send))
+        .route("/bot/channels/{id}/keys", get(bots::keys_of))
         .route(
             "/bot/channels/{id}/messages/{mid}",
             patch(bots::edit).delete(bots::delete_message),

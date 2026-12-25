@@ -10,18 +10,19 @@ use std::sync::Arc;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use axum::http::HeaderMap;
-use hermes_proto::bots::{BotCommand, GRANTABLE, Hears};
+use hermes_proto::bots::{BotCommand, BotRead, BotReadEvent, GRANTABLE, Hears};
 use hermes_proto::gateway::{ServerEvent, SpaceSnapshot};
 use hermes_proto::id::Id;
 use hermes_proto::models::{
-    Channel, ChannelKind, CurrentUser, CustomEmoji, Member, Presence, PresenceStatus,
-    PrivacySettings, Relationship, RelationshipKind, Role, Space, SpacePreview, Status, Thread,
-    User, VoiceState,
+    Channel, ChannelKind, CurrentUser, CustomEmoji, Member, Message, MessageKind, Presence,
+    PresenceStatus, PrivacySettings, Relationship, RelationshipKind, Role, Space, SpacePreview,
+    Status, Thread, User, VoiceState,
 };
 use hermes_proto::permissions::{self, Permissions};
 
 use crate::config::{Config, ProxyRange};
 use crate::db::Db;
+use crate::db::bots::BotReadsRow;
 use crate::db::state::Snapshot;
 use crate::files::Files;
 use crate::gateway::bus::{Audience, Gateway};
@@ -166,12 +167,96 @@ impl AppState {
         let users = {
             let cache = self.cache();
             let mut users = audience.resolve(&cache, &self.gateway);
-            if !cache.bots.is_empty() && !for_bots(event) {
+            if !cache.bots.is_empty() && !for_bots(&cache, event) {
                 users.retain(|user| !cache.bots.contains_key(user));
             }
             users
         };
         self.gateway.send(&users, except, event);
+        if matches!(audience, Audience::Channel(_)) {
+            self.tell_readers(event);
+        }
+    }
+
+    /// Passes what was written or deleted on to the bots that read the channel.
+    fn tell_readers(&self, event: &ServerEvent) {
+        match event {
+            ServerEvent::MessageCreate(message) => {
+                self.tell_readers_of(message.channel_id, Some(message), |message, permissions| {
+                    Some(BotRead::Written {
+                        message: Box::new(message?),
+                        permissions,
+                    })
+                });
+            }
+            ServerEvent::MessageDelete { id, channel_id } => {
+                self.tell_readers_deleted(*channel_id, vec![*id]);
+            }
+            ServerEvent::MessageDeleteBulk { ids, channel_id } => {
+                self.tell_readers_deleted(*channel_id, ids.clone());
+            }
+            _ => {}
+        }
+    }
+
+    fn tell_readers_deleted(&self, channel_id: Id, messages: Vec<Id>) {
+        self.tell_readers_of(channel_id, None, |_, _| {
+            Some(BotRead::Deleted {
+                channel_id,
+                messages,
+            })
+        });
+    }
+
+    /// The author changed what it says. Said by the edit itself: other changes to a message, like
+    /// a pin, are the same event for people.
+    pub fn tell_readers_edited(&self, message: &Message) {
+        self.tell_readers_of(message.channel_id, Some(message), |message, permissions| {
+            Some(BotRead::Edited {
+                message: Box::new(message?),
+                permissions,
+            })
+        });
+    }
+
+    fn tell_readers_of(
+        &self,
+        channel: Id,
+        message: Option<&Message>,
+        what: impl FnOnce(Option<Message>, Permissions) -> Option<BotRead>,
+    ) {
+        // Two bots would never stop answering each other.
+        if message
+            .is_some_and(|m| m.author.bot.is_some() || m.webhook || m.kind != MessageKind::Default)
+        {
+            return;
+        }
+        let (event, bots) = {
+            let cache = self.cache();
+            if cache.bot_reads.is_empty() {
+                return;
+            }
+            let Some(ruling) = cache.ruling_channel(channel) else {
+                return;
+            };
+            let bots = cache.readers(ruling.id);
+            let (false, Some(space_id)) = (bots.is_empty(), ruling.space_id) else {
+                return;
+            };
+            let permissions = message.map_or(Permissions::empty(), |m| {
+                cache.channel_permissions(channel, m.author.id)
+            });
+            let Some(what) = what(message.map(for_a_bot), permissions) else {
+                return;
+            };
+            let event = BotReadEvent {
+                space_id,
+                keys_of: ruling.id,
+                what,
+            };
+            (ServerEvent::BotRead(Box::new(event)), bots)
+        };
+        self.gateway.send(&bots, None, &event);
     }
 
     /// Read access to the cache. A poisoned lock is still used: every write is a short,
@@ -300,20 +385,36 @@ pub struct MemberState {
 
 /// What a bot hears of. Anything else would tell every bot in a server who is in it and when they
 /// are there. Messages reach only those who may read them, so a bot gets its direct messages.
-fn for_bots(event: &ServerEvent) -> bool {
-    matches!(
-        event,
-        ServerEvent::MessageCreate(_)
-            | ServerEvent::MessageUpdate(_)
-            | ServerEvent::MessageDelete { .. }
-            | ServerEvent::DmCreate(_)
-            | ServerEvent::DmUpdate(_)
-            | ServerEvent::DmDelete { .. }
-            | ServerEvent::DevicesUpdate { .. }
-            | ServerEvent::BotUpdate {}
-            | ServerEvent::BotCall(_)
-            | ServerEvent::BotEvent(_)
-    )
+///
+/// What is written in a channel it reads comes as a [`BotReadEvent`], without what others wrote
+/// before.
+fn for_bots(cache: &Cache, event: &ServerEvent) -> bool {
+    let private =
+        |channel: &Id| (cache.channels.get(channel)).is_some_and(|c| c.channel.kind.is_private());
+    match event {
+        ServerEvent::MessageCreate(m) | ServerEvent::MessageUpdate(m) => private(&m.channel_id),
+        ServerEvent::MessageDelete { channel_id, .. } => private(channel_id),
+        _ => matches!(
+            event,
+            ServerEvent::DmCreate(_)
+                | ServerEvent::DmUpdate(_)
+                | ServerEvent::DmDelete { .. }
+                | ServerEvent::DevicesUpdate { .. }
+                | ServerEvent::BotUpdate {}
+                | ServerEvent::BotCall(_)
+                | ServerEvent::BotEvent(_)
+        ),
+    }
+}
+
+/// A message without what it brings of others, which a bot may not have been let to read.
+pub fn for_a_bot(message: &Message) -> Message {
+    let mut message = message.clone();
+    message.reply_to = None;
+    message.reactions.clear();
+    message.thread = None;
+    message.nonce = None;
+    message
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,6 +474,8 @@ pub struct Cache {
     pub bots: HashMap<Id, BotState>,
     /// By space and bot.
     pub space_bots: HashMap<(Id, Id), SpaceBotState>,
+    /// By channel and bot. Whether it still holds: [`Cache::bot_may_read`].
+    pub bot_reads: HashMap<(Id, Id), BotReadsRow>,
 }
 
 impl CachedUser {
@@ -495,6 +598,9 @@ impl Cache {
         }
         for row in &s.space_bots {
             cache.insert_space_bot(row);
+        }
+        for row in s.bot_reads {
+            cache.bot_reads.insert((row.channel_id, row.bot_id), row);
         }
         for role in s.roles {
             if let Some(space) = cache.spaces.get_mut(&role.space_id) {
@@ -620,7 +726,47 @@ impl Cache {
         if let Some(space) = self.spaces.get_mut(&space_id) {
             space.members.remove(&user_id);
         }
-        self.space_bots.remove(&(space_id, user_id));
+        if self.space_bots.remove(&(space_id, user_id)).is_some() {
+            self.bot_reads
+                .retain(|_, r| r.bot_id != user_id || r.space_id != space_id);
+        }
+    }
+
+    /// Whether a bot reads a channel: somebody let it, who still manages the server and sees the
+    /// channel.
+    pub fn bot_may_read(&self, channel: Id, bot: Id) -> bool {
+        let Some(there) = self.bot_reads.get(&(channel, bot)) else {
+            return false;
+        };
+        let by = there.allowed_by;
+        self.space_bots.contains_key(&(there.space_id, bot))
+            && self.bot_active(bot)
+            && !self.bots.contains_key(&by)
+            && self
+                .space_permissions(there.space_id, by)
+                .contains(Permissions::MANAGE_SPACE)
+            && self
+                .channel_permissions(channel, by)
+                .contains(Permissions::VIEW_CHANNEL)
+    }
+
+    /// The bots that read a channel.
+    pub fn readers(&self, channel: Id) -> HashSet<Id> {
+        (self.bot_reads.keys())
+            .filter(|(c, bot)| *c == channel && self.bot_may_read(channel, *bot))
+            .map(|(_, bot)| *bot)
+            .collect()
+    }
+
+    /// The channels a bot reads in a space.
+    pub fn read_by(&self, space: Id, bot: Id) -> Vec<Id> {
+        let mut found: Vec<Id> = (self.bot_reads.values())
+            .filter(|r| r.space_id == space && r.bot_id == bot)
+            .map(|r| r.channel_id)
+            .filter(|channel| self.bot_may_read(*channel, bot))
+            .collect();
+        found.sort();
+        found
     }
 
     pub fn insert_space_bot(&mut self, row: &crate::db::bots::SpaceBotRow) {
@@ -1155,10 +1301,14 @@ impl Cache {
                 Permissions::empty()
             };
         };
-        // A bot reads no channel of a server. Everything that hands out messages, files, keys or
-        // events asks here; what a bot may do instead is `bot_rights`.
+        // A bot reads no channel of a server unless somebody let it. Everything that hands out
+        // messages, files, keys or events asks here; what a bot may do is `bot_rights`.
         if self.bots.contains_key(&user_id) {
-            return Permissions::empty();
+            return if self.bot_may_read(channel.id, user_id) {
+                Permissions::VIEW_CHANNEL
+            } else {
+                Permissions::empty()
+            };
         }
         let Some(space) = self.spaces.get(&space_id) else {
             return Permissions::empty();

@@ -3,21 +3,24 @@
 //!
 //! Every other handler takes [`Auth`], which turns bots away; the ones a bot may use take
 //! [`BotAuth`] and are all in here. What a bot may do in a channel is [`Cache::bot_rights`],
-//! never `channel_permissions`, which says a bot sees no channel of a server.
+//! never `channel_permissions`, which says whether somebody let it read one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use hermes_proto::api::{BanRequest, EditMessageRequest, SendMessageRequest, TimeoutRequest};
 use hermes_proto::bots::{
-    BotCallEvent, BotCallRequest, BotChannel, BotEditRequest, BotEvent, BotProfile, BotReplyEvent,
-    BotReplyRequest, BotSelf, BotSendRequest, BotSpace, BotToken, CALL_TTL_MS, CreateBotRequest,
-    GRANTABLE, Happened, MAX_MAIL_BYTES, OwnBot, PutSpaceBotRequest, REPLIES_PER_CALL,
-    SetBotKeyRequest, SetCommandsRequest, SpaceBot, UpdateBotRequest, check_commands,
+    BotCallEvent, BotCallRequest, BotChannel, BotChannelKeys, BotEditRequest, BotEvent, BotProfile,
+    BotReplyEvent, BotReplyRequest, BotSelf, BotSendRequest, BotSpace, BotToken, CALL_TTL_MS,
+    CreateBotRequest, GRANTABLE, Happened, MAX_MAIL_BYTES, OwnBot, PutSpaceBotRequest,
+    REPLIES_PER_CALL, SetBotKeyRequest, SetCommandsRequest, SpaceBot, UpdateBotRequest,
+    check_commands,
 };
-use hermes_proto::e2ee::{DeviceQuery, Envelope, SignedLetterbox, UserDevices};
+use hermes_proto::e2ee::{
+    ChannelKeysQuery, DeviceQuery, Envelope, SignedLetterbox, StartEpochRequest, UserDevices,
+};
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use hermes_proto::models::{AuditAction, ChannelKind, Message, PrivacySettings, Status, User};
@@ -35,7 +38,7 @@ use crate::db;
 use crate::db::bots::SpaceBotRow;
 use crate::gateway::{bus::Audience, presence};
 use crate::ratelimit::Action;
-use crate::state::{AppState, BotState, Cache, CachedUser};
+use crate::state::{AppState, BotState, Cache, CachedUser, for_a_bot};
 use crate::time::now_ms;
 
 const NONCE_CHARS: usize = 64;
@@ -313,7 +316,17 @@ pub async fn set_key(
     if !db::devices::register(&mut tx, bot, session, &req.device, now).await? {
         return Err(Error::bad_request("Malformed device keys"));
     }
+    // Whoever let it read a channel handed that to the keys it had.
+    db::bots::stop_reading(&mut tx, bot, None).await?;
     tx.commit().await?;
+    let read: Vec<Id> = {
+        let mut cache = state.cache_mut();
+        let read = cache.bot_reads.extract_if(|(_, b), _| *b == bot);
+        read.map(|(_, r)| r.space_id).collect()
+    };
+    for space in read.into_iter().collect::<HashSet<_>>() {
+        bots_changed(&state, space, None);
+    }
     state.revoke_sessions(&old);
     devices::devices_changed(&state, bot).await?;
     Ok(Json(BotToken { token }))
@@ -375,14 +388,26 @@ pub async fn get(
     Ok(Json(found))
 }
 
-fn space_bot(cache: &Cache, space: Id, bot: Id, about: Option<String>) -> Option<SpaceBot> {
+/// As `viewer` sees it: not that it reads a channel they do not know of.
+fn space_bot(
+    cache: &Cache,
+    space: Id,
+    bot: Id,
+    about: Option<String>,
+    viewer: Id,
+) -> Option<SpaceBot> {
     let there = cache.space_bots.get(&(space, bot))?;
+    let mut reads = cache.read_by(space, bot);
+    reads.retain(|channel| {
+        (cache.channel_permissions(*channel, viewer)).contains(Permissions::VIEW_CHANNEL)
+    });
     Some(SpaceBot {
         bot: profile(cache, bot, about)?,
         added_by: there.added_by,
         permissions: there.permissions,
         effective: cache.bot_space_rights(space, bot),
         hears: there.hears,
+        reads,
     })
 }
 
@@ -404,7 +429,7 @@ pub async fn list(
     let mut out = Vec::with_capacity(ids.len());
     for bot in ids {
         let (about, _) = db::users::bio_and_last_online(&state.db.read, bot).await?;
-        out.extend(space_bot(&state.cache(), space, bot, about));
+        out.extend(space_bot(&state.cache(), space, bot, about, auth.user_id));
     }
     Ok(Json(out))
 }
@@ -489,7 +514,7 @@ pub async fn put(
     }
     bots_changed(&state, space, Some(bot));
     let (about, _) = db::users::bio_and_last_online(&state.db.read, bot).await?;
-    let made = space_bot(&state.cache(), space, bot, about);
+    let made = space_bot(&state.cache(), space, bot, about, auth.user_id);
     made.map(Json).ok_or_else(unknown_bot)
 }
 
@@ -513,6 +538,69 @@ pub async fn remove(
     tx.commit().await?;
     state.cache_mut().remove_member(space, bot);
     super::members::publish_removal(&state, space, bot);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Lets a bot read a channel from now on: from the new key this starts, which it is handed and
+/// everyone else too. Never by itself, and only by someone who manages the server.
+pub async fn let_read(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path((channel, bot)): Path<(Id, Id)>,
+    Json(req): Json<StartEpochRequest>,
+) -> ApiResult<StatusCode> {
+    let _writes = state.writes.lock().await;
+    {
+        let cache = state.cache();
+        let space = channel_keys::space_of(&cache, channel, auth.user_id)?;
+        perms::require_space(&cache, space, auth.user_id, Permissions::MANAGE_SPACE)?;
+        let text =
+            (cache.channels.get(&channel)).is_some_and(|c| c.channel.kind == ChannelKind::Text);
+        if !text {
+            return Err(Error::bad_request("Bots only read text channels"));
+        }
+        if !cache.space_bots.contains_key(&(space, bot)) || !cache.bot_active(bot) {
+            return Err(unknown_bot());
+        }
+    }
+    if !req.keys.iter().any(|k| k.user_id == bot) {
+        return Err(validate::field_error("keys", "must have one for the bot"));
+    }
+    channel_keys::begin(&state, auth.user_id, channel, req, Some(bot)).await
+}
+
+/// Takes that back. The bot gets nothing more at once; whoever writes next, or the app that asked,
+/// starts a key without it.
+pub async fn stop_reading(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path((channel, bot)): Path<(Id, Id)>,
+) -> ApiResult<StatusCode> {
+    let _writes = state.writes.lock().await;
+    let space = {
+        let cache = state.cache();
+        let there = (cache.bot_reads.get(&(channel, bot))).ok_or_else(unknown_bot)?;
+        let space = there.space_id;
+        perms::require_space(&cache, space, auth.user_id, Permissions::MANAGE_SPACE)?;
+        space
+    };
+    let mut tx = state.db.write.begin().await?;
+    db::bots::stop_reading(&mut tx, bot, Some(channel)).await?;
+    let (me, action) = (auth.user_id, AuditAction::BotUpdate);
+    let said = json!({ "channel_id": channel, "reads": false });
+    audit::record(&mut tx, &state, space, me, action, Some(bot), said).await?;
+    tx.commit().await?;
+    state.cache_mut().bot_reads.remove(&(channel, bot));
+    bots_changed(&state, space, Some(bot));
+    // The key is the same still; apps ask anew whether it has to be replaced.
+    let epoch = db::channel_keys::current_epoch(&state.db.read, channel).await?;
+    state.publish(
+        ServerEvent::ChannelKeyEpoch {
+            channel_id: channel,
+            epoch,
+        },
+        Audience::Channel(channel),
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -667,7 +755,7 @@ pub async fn call(
 
 // ---- the bot itself --------------------------------------------------------------------------
 
-/// Where it is, and the letterboxes of the channels it may post in.
+/// Where it is, and the letterboxes of its channels.
 pub async fn me(State(state): State<Arc<AppState>>, auth: BotAuth) -> ApiResult<Json<BotSelf>> {
     let mut found = {
         let cache = state.cache();
@@ -683,6 +771,7 @@ pub async fn me(State(state): State<Arc<AppState>>, auth: BotAuth) -> ApiResult<
                         cache
                             .bot_rights(c.id, auth.user_id)
                             .contains(Permissions::SEND_MESSAGES)
+                            || cache.bot_may_read(c.id, auth.user_id)
                     })
                     .collect();
                 channels.sort_by_key(|c| (c.position, c.id));
@@ -697,6 +786,7 @@ pub async fn me(State(state): State<Arc<AppState>>, auth: BotAuth) -> ApiResult<
                             name: c.name.clone().unwrap_or_default(),
                             kind: c.kind,
                             letterbox: None,
+                            reads: cache.bot_may_read(c.id, auth.user_id),
                         })
                         .collect(),
                 })
@@ -779,16 +869,40 @@ pub async fn send(
     Ok(for_the_bot(&state, sent))
 }
 
+/// The keys of a channel it reads, from the one on that it was let in with.
+pub async fn keys_of(
+    State(state): State<Arc<AppState>>,
+    auth: BotAuth,
+    Path(channel): Path<Id>,
+    Query(query): Query<ChannelKeysQuery>,
+) -> ApiResult<Json<BotChannelKeys>> {
+    let from = {
+        let cache = state.cache();
+        (cache.bot_reads.get(&(channel, auth.user_id)))
+            .filter(|_| cache.bot_may_read(channel, auth.user_id))
+            .ok_or_else(|| Error::not_found("channel"))?
+            .from_epoch
+    };
+    let (pool, me) = (&state.db.read, auth.user_id);
+    let mut keys = db::channel_keys::keys_for_device(pool, channel, me, &query.device).await?;
+    let mut checks = db::channel_keys::checks(pool, channel).await?;
+    keys.retain(|k| k.epoch >= from);
+    checks.retain(|c| c.epoch >= from);
+    Ok(Json(BotChannelKeys { keys, checks }))
+}
+
 /// Without the message it answers: in a server's channel a bot may not read that one.
-fn for_the_bot(state: &AppState, Json(mut message): Json<Message>) -> Json<Message> {
+fn for_the_bot(state: &AppState, Json(message): Json<Message>) -> Json<Message> {
     let private = (state.cache().channels.get(&message.channel_id))
         .is_some_and(|c| c.channel.kind.is_private());
-    if !private {
-        message.reply_to = None;
-        message.reactions.clear();
-        message.thread = None;
+    if private {
+        return Json(message);
     }
-    Json(message)
+    let nonce = message.nonce.clone();
+    Json(Message {
+        nonce,
+        ..for_a_bot(&message)
+    })
 }
 
 pub async fn edit(
@@ -806,7 +920,7 @@ pub async fn edit(
     Ok(for_the_bot(&state, edited))
 }
 
-/// Its own messages only.
+/// Its own messages, or anyone's in a channel it reads if it was allowed that.
 pub async fn delete_message(
     State(state): State<Arc<AppState>>,
     auth: BotAuth,

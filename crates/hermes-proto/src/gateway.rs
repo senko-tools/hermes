@@ -445,6 +445,8 @@ pub enum ServerEvent {
     BotCall(Box<crate::bots::BotCallEvent>),
     /// Only to bots.
     BotEvent(Box<crate::bots::BotEvent>),
+    /// To a bot: something in a channel it reads.
+    BotRead(Box<crate::bots::BotReadEvent>),
     /// A bot's answer only for me.
     BotReply(Box<crate::bots::BotReplyEvent>),
     /// A link between two of my devices moved on, or ended (`gone`). Own sessions only.

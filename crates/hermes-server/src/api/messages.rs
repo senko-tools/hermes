@@ -588,6 +588,7 @@ pub(super) async fn edit_as(
         ServerEvent::MessageUpdate(broadcast_copy(&message)),
         Audience::Channel(channel_id),
     );
+    state.tell_readers_edited(&message);
     Ok(Json(message))
 }
 
@@ -617,6 +618,13 @@ pub(super) async fn delete_as(
     let own = row.author_id == user_id;
     if !own {
         t.require(Permissions::MANAGE_MESSAGES)?;
+        // A bot, too, only deletes what it may read.
+        target(
+            &state.cache(),
+            channel_id,
+            user_id,
+            Permissions::VIEW_CHANNEL,
+        )?;
     }
     let stored = db::attachments::stored_of_message(&mut *tx, message_id).await?;
     db::messages::soft_delete(&mut tx, message_id).await?;

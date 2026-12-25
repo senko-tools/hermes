@@ -770,3 +770,203 @@ async fn a_bot_hears_only_what_was_ticked() {
     // The other one heard nothing of all this.
     silent.assert_silent(300).await;
 }
+
+/// A key for each of `to`, handed over by `by`.
+fn handed(by: &str, epoch: u32, to: &[(&str, &str)]) -> Value {
+    let keys: Vec<Value> = to
+        .iter()
+        .map(|(user, device)| {
+            json!({
+                "epoch": epoch, "user_id": user, "device": device, "sender_id": by,
+                "sender_device": "d", "eph": "e", "key": "k", "sig": "s",
+            })
+        })
+        .collect();
+    json!({ "epoch": epoch, "keys": keys })
+}
+
+async fn only_told_to_look_again(ws: &mut Ws) {
+    let quiet = std::time::Duration::from_millis(300);
+    while let Ok(event) = tokio::time::timeout(quiet, ws.next_event()).await {
+        assert_eq!(event["op"], "bot_update", "{event}");
+    }
+}
+
+#[tokio::test]
+async fn a_bot_reads_only_what_it_was_let_read_and_nothing_from_before() {
+    let server = start("bots-read", RegistrationMode::Open).await;
+    let (owner, owner_id, space) = server.owner().await;
+    let general = server.channel_id(&space, "general");
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
+    let bot = new_bot(&server, &owner, "filter", 9).await;
+    add(&server, &owner, &space, &bot).await;
+    let token = Some(bot.token.as_str());
+    let old = server.send_message(&alice, &general, "from before").await;
+    first_key(&server, &owner, &owner_id, &general).await;
+    let device = format!("{:032x}", 9);
+    let me = [(owner_id.as_str(), "d")];
+    let both = [(owner_id.as_str(), "d"), (bot.id.as_str(), device.as_str())];
+
+    // No app hands a bot a key that nobody let in: not one that knows bots, nor an older one.
+    let members = format!("/channels/{general}/keys/members");
+    let may_read = server.get(&members, Some(&alice)).await.ok();
+    assert!(!may_read.to_string().contains(&bot.id), "{may_read}");
+    let keys = format!("/channels/{general}/keys");
+    let hand = |epoch| handed(&owner_id, epoch, &both);
+    let res = server.put(&keys, Some(&owner), hand(1)).await;
+    assert_eq!(res.status, 400, "{}", res.body);
+    let epochs = format!("{keys}/epochs");
+    let res = server.post(&epochs, Some(&owner), hand(2)).await;
+    assert_eq!(res.status, 400, "{}", res.body);
+    let mine = format!("/bot/channels/{general}/keys?device={device}");
+    assert_eq!(server.get(&mine, token).await.status, 404);
+
+    let reading = format!("/channels/{general}/bots/{}/reading", bot.id);
+    let own = handed(&alice_id, 2, &[(&alice_id, "d"), (&bot.id, &device)]);
+    server
+        .put(&reading, Some(&alice), own)
+        .await
+        .err(403, "MISSING_PERMISSION");
+    let without = handed(&owner_id, 2, &me);
+    let res = server.put(&reading, Some(&owner), without).await;
+    assert_eq!(res.status, 400, "{}", res.body);
+    // Only with a key of its own.
+    let res = server.put(&reading, Some(&owner), hand(1)).await;
+    assert_eq!(res.status, 409, "{}", res.body);
+    let nobody = format!("/channels/{general}/bots/{alice_id}/reading");
+    assert_eq!(server.put(&nobody, Some(&owner), hand(2)).await.status, 404);
+    let res = server.put(&reading, Some(&owner), hand(2)).await;
+    assert_eq!(res.status, 204, "{}", res.body);
+
+    // Everyone sees that it reads, and it gets that one key, whoever would give it more.
+    let bots = format!("/spaces/{space}/bots");
+    let shown = async |by: &str| server.get(&bots, Some(by)).await.ok()[0]["reads"].clone();
+    assert_eq!(shown(&alice).await, json!([general]));
+    server
+        .put(&keys, Some(&owner), handed(&owner_id, 1, &both))
+        .await
+        .ok();
+    let got = server.get(&mine, token).await.ok();
+    assert_eq!(got["keys"].as_array().unwrap().len(), 1, "{got}");
+    assert_eq!(got["keys"][0]["epoch"], 2);
+    let whereabouts = server.get("/bot", token).await.ok();
+    assert_eq!(whereabouts["spaces"][0]["channels"][0]["reads"], true);
+
+    let (mut ws, _) = server.identify(&bot.token).await;
+    let path = format!("/channels/{general}/messages");
+    let old_id = old["id"].as_str().unwrap();
+    let pin = format!("/channels/{general}/pins/{old_id}");
+    server.put(&pin, Some(&owner), json!({})).await;
+    let body = json!({ "content": "new", "nonce": common::nonce(), "reply_to_id": old_id });
+    let new = server.post(&path, Some(&alice), body).await.ok();
+    let read = event(&mut ws, "bot_read").await;
+    assert_eq!(
+        (&read["what"], &read["keys_of"]),
+        (&json!("written"), &json!(general))
+    );
+    assert_eq!(read["message"]["content"], "new");
+    // It is told what is new, not what that answers.
+    assert!(!read.to_string().contains("from before"), "{read}");
+    let can: u64 = read["permissions"].as_str().unwrap().parse().unwrap();
+    assert!(Permissions::from_bits_retain(can).contains(Permissions::SEND_MESSAGES));
+    let one = format!("{path}/{}", new["id"].as_str().unwrap());
+    let edit = json!({ "content": "newer" });
+    server.patch(&one, Some(&alice), edit).await.ok();
+    let read = event(&mut ws, "bot_read").await;
+    assert_eq!(
+        (&read["what"], &read["message"]["content"]),
+        (&json!("edited"), &json!("newer"))
+    );
+    // Deleting takes the right to, also here.
+    let theirs = format!("/bot{one}");
+    assert_eq!(server.delete(&theirs, token).await.status, 403);
+    let there = format!("/spaces/{space}/bots/{}", bot.id);
+    let deletes = may(
+        Permissions::MANAGE_MESSAGES | Permissions::SEND_MESSAGES,
+        false,
+        false,
+    );
+    server.put(&there, Some(&owner), deletes).await.ok();
+    assert_eq!(server.delete(&theirs, token).await.status, 204);
+    let read = event(&mut ws, "bot_read").await;
+    assert_eq!(
+        (&read["what"], &read["messages"]),
+        (&json!("deleted"), &json!([new["id"]]))
+    );
+    // What the bot itself writes does not come back to it.
+    let say = format!("/bot{path}");
+    server.post(&say, token, post(Some(2))).await.ok();
+    // Another channel stays closed, also to its deleting.
+    let made = server
+        .post(
+            &format!("/spaces/{space}/channels"),
+            Some(&owner),
+            json!({ "kind": "text", "name": "other" }),
+        )
+        .await
+        .ok();
+    let other = made["id"].as_str().unwrap();
+    let there_too = server.send_message(&alice, other, "elsewhere").await;
+    let path = format!(
+        "/bot/channels/{other}/messages/{}",
+        there_too["id"].as_str().unwrap()
+    );
+    assert_eq!(server.delete(&path, token).await.status, 404);
+    only_told_to_look_again(&mut ws).await;
+
+    // Taken back: nothing more reaches it, and the next one to write has to make a new key.
+    let state = format!("{keys}?device=d");
+    let stale = async || server.get(&state, Some(&owner)).await.ok()["rotate_needed"].clone();
+    assert_eq!(stale().await, false);
+    assert_eq!(server.delete(&reading, Some(&alice)).await.status, 403);
+    server.delete(&reading, Some(&owner)).await.ok();
+    assert_eq!(stale().await, true);
+    assert_eq!(shown(&alice).await, Value::Null);
+    assert_eq!(server.get(&mine, token).await.status, 404);
+    assert_eq!(server.put(&keys, Some(&owner), hand(2)).await.status, 400);
+    server.send_message(&alice, &general, "private again").await;
+    only_told_to_look_again(&mut ws).await;
+}
+
+#[tokio::test]
+async fn reading_ends_with_whoever_allowed_it_and_with_the_bots_key() {
+    let server = start("bots-read-ends", RegistrationMode::Open).await;
+    let (owner, _, space) = server.owner().await;
+    let general = server.channel_id(&space, "general");
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
+    let manage = Permissions::MANAGE_SPACE.bits();
+    let role = server.role(&owner, &space, "keeper", manage).await;
+    server.assign(&owner, &space, &alice_id, &[&role]).await;
+    let bot = new_bot(&server, &alice, "log", 9).await;
+    add(&server, &alice, &space, &bot).await;
+    let token = Some(bot.token.as_str());
+    let device = format!("{:032x}", 9);
+    let reading = format!("/channels/{general}/bots/{}/reading", bot.id);
+    let to = [(alice_id.as_str(), "d"), (bot.id.as_str(), device.as_str())];
+    let mine = format!("/bot/channels/{general}/keys?device={device}");
+    server
+        .put(&reading, Some(&alice), handed(&alice_id, 1, &to))
+        .await
+        .ok();
+    server.get(&mine, token).await.ok();
+    // Alice no longer manages the server, so nobody stands for it any more.
+    server.assign(&owner, &space, &alice_id, &[]).await;
+    assert_eq!(server.get(&mine, token).await.status, 404);
+    server.assign(&owner, &space, &alice_id, &[&role]).await;
+    server.get(&mine, token).await.ok();
+    // Nor does it go on in a channel she can't see.
+    let everyone = format!("/channels/{general}/overrides/{space}");
+    let deny = json!({ "allow": "0", "deny": common::bits(Permissions::VIEW_CHANNEL) });
+    server.put(&everyone, Some(&owner), deny).await.ok();
+    assert_eq!(server.get(&mine, token).await.status, 404);
+    server.delete(&everyone, Some(&owner)).await.ok();
+    server.get(&mine, token).await.ok();
+    // A new bot key was never let in.
+    let key = format!("/users/@me/bots/{}/key", bot.id);
+    let token = server.put(&key, Some(&alice), keys(10)).await.ok()["token"].clone();
+    let token = token.as_str();
+    assert_eq!(server.get(&mine, token).await.status, 404);
+    let bots = format!("/spaces/{space}/bots");
+    let list = server.get(&bots, Some(&alice)).await.ok();
+    assert_eq!(list[0]["reads"], Value::Null);
+}

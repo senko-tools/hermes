@@ -15,12 +15,13 @@ use hermes_proto::e2ee::{
 };
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
-use hermes_proto::models::ChannelKind;
+use hermes_proto::models::{AuditAction, ChannelKind};
 use hermes_proto::permissions::Permissions;
 
 use super::{ApiResult, Error, Json, Path, perms, validate};
 use crate::auth::Auth;
 use crate::db;
+use crate::db::bots::BotReadsRow;
 use crate::gateway::bus::Audience;
 use crate::state::{AppState, Cache};
 use crate::time::now_ms;
@@ -56,7 +57,14 @@ pub(super) fn check_letterbox(signed: &SignedLetterbox, by: Id) -> ApiResult<()>
     Ok(())
 }
 
-fn check_keys(cache: &Cache, channel: Id, sender: Id, keys: &[SealedChannelKey]) -> ApiResult<()> {
+/// `reader`: a bot that is let in along with them.
+fn check_keys(
+    cache: &Cache,
+    channel: Id,
+    sender: Id,
+    keys: &[SealedChannelKey],
+    reader: Option<Id>,
+) -> ApiResult<()> {
     if keys.len() > MAX_CHANNEL_KEYS {
         return Err(validate::field_error("keys", "are too many"));
     }
@@ -79,9 +87,10 @@ fn check_keys(cache: &Cache, channel: Id, sender: Id, keys: &[SealedChannelKey])
         {
             return Err(validate::field_error("keys", "contains a malformed key"));
         }
-        let can_read = cache
-            .channel_permissions(channel, key.user_id)
-            .contains(Permissions::VIEW_CHANNEL);
+        let can_read = reader == Some(key.user_id)
+            || cache
+                .channel_permissions(channel, key.user_id)
+                .contains(Permissions::VIEW_CHANNEL);
         if !can_read {
             return Err(validate::field_error(
                 "keys",
@@ -181,19 +190,30 @@ pub async fn start_epoch(
     Path(channel): Path<Id>,
     Json(req): Json<StartEpochRequest>,
 ) -> ApiResult<StatusCode> {
+    begin(&state, auth.user_id, channel, req, None).await
+}
+
+/// [`start_epoch`], which also lets the bot `reader` read the channel from this key on.
+pub(super) async fn begin(
+    state: &AppState,
+    user: Id,
+    channel: Id,
+    req: StartEpochRequest,
+    reader: Option<Id>,
+) -> ApiResult<StatusCode> {
     let space = {
         let cache = state.cache();
-        let space = space_of(&cache, channel, auth.user_id)?;
+        let space = space_of(&cache, channel, user)?;
         // Replacing the key stops everyone's sends for a moment, so reading is not enough.
-        let perms = cache.channel_permissions(channel, auth.user_id);
+        let perms = cache.channel_permissions(channel, user);
         if !perms.intersects(Permissions::SEND_MESSAGES | Permissions::MANAGE_SPACE) {
             return Err(Error::forbidden("You cannot replace this channel's key"));
         }
-        check_keys(&cache, channel, auth.user_id, &req.keys)?;
+        check_keys(&cache, channel, user, &req.keys, reader)?;
         space
     };
     if let Some(check) = &req.check
-        && (check.user_id != auth.user_id
+        && (check.user_id != user
             || check.epoch != req.epoch
             || [&check.device, &check.hash, &check.sig]
                 .iter()
@@ -202,7 +222,7 @@ pub async fn start_epoch(
         return Err(validate::field_error("check", "is malformed"));
     }
     if let Some(signed) = &req.letterbox {
-        check_letterbox(signed, auth.user_id)?;
+        check_letterbox(signed, user)?;
         if signed.letterbox.epoch != req.epoch {
             return Err(validate::field_error("letterbox", "must be of this epoch"));
         }
@@ -213,7 +233,7 @@ pub async fn start_epoch(
     }
     let mut tx = state.db.write.begin().await?;
     let check = req.check.as_ref();
-    let (by, now) = (auth.user_id, now_ms());
+    let (by, now) = (user, now_ms());
     if !db::channel_keys::start_epoch(&mut tx, channel, req.epoch, by, check, now).await? {
         return Err(Error::new(
             ErrorCode::Conflict,
@@ -225,8 +245,34 @@ pub async fn start_epoch(
     if let Some(signed) = &req.letterbox {
         db::bots::put_letterbox(&mut tx, channel, signed, true).await?;
     }
+    let row = reader.map(|bot_id| BotReadsRow {
+        channel_id: channel,
+        space_id: space,
+        bot_id,
+        allowed_by: user,
+        from_epoch: req.epoch,
+    });
+    if let Some(row) = &row {
+        db::bots::let_read(&mut tx, row, now).await?;
+        let bot = Some(row.bot_id);
+        let said = serde_json::json!({ "channel_id": channel, "reads": true });
+        super::audit::record(
+            &mut tx,
+            state,
+            space,
+            user,
+            AuditAction::BotUpdate,
+            bot,
+            said,
+        )
+        .await?;
+    }
     tx.commit().await?;
-    publish_delivered(&state, channel, &req.keys);
+    if let Some(row) = row {
+        (state.cache_mut().bot_reads).insert((channel, row.bot_id), row);
+        super::bots::bots_changed(state, space, Some(row.bot_id));
+    }
+    publish_delivered(state, channel, &req.keys);
     let bots = state.cache().bots_of(space);
     state.publish(ServerEvent::BotUpdate {}, Audience::Users(bots));
     state.publish(
@@ -245,12 +291,18 @@ pub async fn deliver(
     State(state): State<Arc<AppState>>,
     auth: Auth,
     Path(channel): Path<Id>,
-    Json(req): Json<DeliverKeysRequest>,
+    Json(mut req): Json<DeliverKeysRequest>,
 ) -> ApiResult<StatusCode> {
     let space = {
         let cache = state.cache();
         let space = space_of(&cache, channel, auth.user_id)?;
-        check_keys(&cache, channel, auth.user_id, &req.keys)?;
+        check_keys(&cache, channel, auth.user_id, &req.keys, None)?;
+        // A bot gets nothing from before it was let in, whatever an app that does not know bots
+        // would hand it.
+        req.keys.retain(|k| {
+            let from = cache.bot_reads.get(&(channel, k.user_id));
+            from.is_none_or(|r| k.epoch >= r.from_epoch)
+        });
         space
     };
     let policy = db::channel_keys::policy(&state.db.read, channel, space).await?;
@@ -531,7 +583,7 @@ async fn record_policy(
         state,
         space,
         actor,
-        hermes_proto::models::AuditAction::KeyPolicyUpdate,
+        AuditAction::KeyPolicyUpdate,
         channel,
         serde_json::json!({}),
     )
