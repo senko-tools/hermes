@@ -113,6 +113,7 @@ turn it around, and a program that posts and ends forgot which channel keys it h
 | A bot reads what was written before | it only gets the key made when it was let in; the server drops older ones, and leaves out what a message answers | `a_bot_reads_only_what_it_was_let_read_and_nothing_from_before` |
 | A bot goes on reading | it ends with whoever let it, with the bot's key, and with one click; a new key starts without it | `reading_ends_with_whoever_allowed_it_and_with_the_bots_key`, `a_bot_reads_a_channel_from_when_it_was_let_in` |
 | Nobody knows that a bot reads | said above the message box, on its profile and in the audit log | by eye |
+| A bot floods | the limits for people, and lower ones for its own routes; scripts end when they loop or eat memory | `a_bot_gone_wild_is_held_back`, `endless_work_and_too_much_memory_end` |
 | Bots talking to each other forever | they get nothing of each other | `it/bots.rs` |
 
 Known limits: a hostile server that makes up a member can read what a bot writes by itself (not its answers), see

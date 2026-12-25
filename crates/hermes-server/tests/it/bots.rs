@@ -552,6 +552,40 @@ async fn commands_are_checked_and_shown_to_members() {
     assert_eq!(listed[0]["commands"][0]["name"], "roll");
 }
 
+#[tokio::test]
+async fn a_bot_gone_wild_is_held_back() {
+    let server = start_with("bots-wild", RegistrationMode::Open, |state| {
+        state.config_mut().limits.messages_per_5s = 3;
+        state.config_mut().limits.actions_per_minute = 20;
+    })
+    .await;
+    let (owner, owner_id, space) = server.owner().await;
+    let general = server.channel_id(&space, "general");
+    first_key(&server, &owner, &owner_id, &general).await;
+    let bot = new_bot(&server, &owner, "dicey", 9).await;
+    add(&server, &owner, &space, &bot).await;
+    let messages = format!("/bot/channels/{general}/messages");
+    let say = |body: Value| server.post(&messages, Some(&bot.token), body);
+    let mut huge = post(Some(1));
+    huge["e2ee"]["ciphertext"] = json!("A".repeat(300_000));
+    let refused = say(huge).await.status.as_u16();
+    assert!((400..500).contains(&refused), "a huge message: {refused}");
+    let mut last = 200;
+    for _ in 0..5 {
+        last = say(post(Some(1))).await.status.as_u16();
+    }
+    assert_eq!(last, 429, "a flood of messages");
+    let mut last = 200;
+    for i in 0..21 {
+        let commands = json!({ "commands": [{ "name": format!("c{i}"), "description": "x" }] });
+        let said = server.put("/bot/commands", Some(&bot.token), commands);
+        last = said.await.status.as_u16();
+    }
+    assert_eq!(last, 429, "a flood of commands");
+    // People go on as before.
+    server.get("/users/@me", Some(&owner)).await.ok();
+}
+
 /// The first word on a channel's letterbox stands: a member can't swap it for their own and have
 /// bots' answers sealed to them. Only those who hold the server's reins can correct it.
 #[tokio::test]
