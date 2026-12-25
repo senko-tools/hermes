@@ -28,7 +28,8 @@ covered by several windows together is not detected; such a window draws as usua
 
 **Graphics start (round 58):** making the DirectX devices takes 350 ms and more, most of the time
 Hermes needs to open. `WindowsPlatform::new` starts it on a thread of its own, so fonts, theme and
-the rest of the app load meanwhile; opening the first window waits for it (`finish_gpu`).
+the rest of the app load meanwhile; opening the first window waits for it (`finish_gpu`). Together
+with the other start work of round 58: the window opens after 405 ms instead of 569 (median of 10).
 
 **Hiding to the tray on Wayland:** gpui has no way to hide a window, and on Wayland only the
 app's own toolkit can. `set_wayland_window_hidden` (called by `desktop/window.rs` with the

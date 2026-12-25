@@ -145,12 +145,22 @@ impl Shell {
             shown.key = Some(key);
             shown.list.reset(rows.len());
         } else if !Rc::ptr_eq(&shown.rows, &rows) {
-            let (front, back) = crate::channel::common_ends(&shown.rows, &rows);
-            let old = shown.rows.len();
-            if front < old || old != rows.len() {
-                shown
-                    .list
-                    .splice(front..old - back, rows.len() - front - back);
+            // Who is on a row does not matter to the list, only how high it is: people coming and
+            // going far away do not move what is looked at.
+            let heights = |rows: &[MemberEntry]| rows.iter().map(Height::of).collect::<Vec<_>>();
+            let (old, new) = (heights(&shown.rows), heights(&rows));
+            let (front, back) = crate::channel::common_ends(&old, &new);
+            if front < old.len() || old.len() != new.len() {
+                let at = shown.list.logical_scroll_top();
+                let changed = front..old.len() - back;
+                let inside = changed.contains(&at.item_ix);
+                shown.list.splice(changed, new.len() - front - back);
+                if inside {
+                    shown.list.scroll_to(gpui_kit::ListOffset {
+                        item_ix: at.item_ix.min(new.len().saturating_sub(1)),
+                        ..at
+                    });
+                }
             }
         }
         shown.rows = rows;
@@ -274,6 +284,24 @@ pub enum MemberEntry {
         space: Option<Id>,
         row: view::MemberRow,
     },
+}
+
+/// What a row's height comes from.
+#[derive(PartialEq)]
+enum Height {
+    Topic(String),
+    Heading,
+    Member,
+}
+
+impl Height {
+    fn of(entry: &MemberEntry) -> Self {
+        match entry {
+            MemberEntry::Topic(text) => Height::Topic(text.clone()),
+            MemberEntry::Heading(_) => Height::Heading,
+            MemberEntry::Member { .. } => Height::Member,
+        }
+    }
 }
 
 fn member_entries(
