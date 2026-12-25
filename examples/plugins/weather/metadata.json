@@ -1,0 +1,19 @@
+{
+  "id": "tools.senko.weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "api": 1,
+  "author": "Hermes",
+  "description": "/weather Helsinki writes the weather there into the message box.",
+  "permissions": {
+    "commands": { "why": "Adds /weather" },
+    "network": {
+      "why": "Asks Open-Meteo for the place and its weather",
+      "sites": ["geocoding-api.open-meteo.com", "api.open-meteo.com"]
+    }
+  },
+  "settings": [
+    { "key": "place", "type": "text", "label": "Place", "hint": "Used when you type only /weather." },
+    { "key": "unit", "type": "choice", "label": "Degrees", "options": ["Celsius", "Fahrenheit"] }
+  ]
+}

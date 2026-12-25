@@ -1,0 +1,14 @@
+{
+  "id": "tools.senko.timer",
+  "name": "Timer",
+  "version": "1.0.0",
+  "api": 1,
+  "author": "Hermes",
+  "description": "A timer with a panel: /timer 25, or Ctrl+Alt+T.",
+  "permissions": {
+    "commands": { "why": "Adds /timer" },
+    "ui.panel": { "why": "Shows the time that is left" },
+    "notify": { "why": "Tells you when the time is up" },
+    "storage": { "why": "Remembers the minutes you chose last" }
+  }
+}

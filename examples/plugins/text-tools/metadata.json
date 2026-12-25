@@ -1,0 +1,17 @@
+{
+  "id": "tools.senko.text-tools",
+  "name": "Text tools",
+  "version": "1.0.0",
+  "api": 1,
+  "author": "Hermes",
+  "description": "Cleans tracking out of links as you send, and counts the words of a message.",
+  "permissions": {
+    "composer.transform": { "why": "Removes tracking from links before they are sent" },
+    "ui.menu": { "why": "Adds \"Count words\" to a message's menu" },
+    "messages.selected": { "why": "Counts the words of the message you chose" },
+    "notify": { "why": "Shows the count" }
+  },
+  "settings": [
+    { "key": "clean", "type": "switch", "label": "Clean links", "default": true }
+  ]
+}

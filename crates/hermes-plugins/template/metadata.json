@@ -1,0 +1,17 @@
+{
+  "id": "local.my-plugin",
+  "name": "My plugin",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "",
+  "description": "Rolls dice with /roll, and writes out short words.",
+  "main": "main.luau",
+  "permissions": {
+    "commands": { "why": "Adds /roll" },
+    "composer.transform": { "why": "Writes out your short word as you send" }
+  },
+  "settings": [
+    { "key": "short", "type": "text", "label": "Short word", "default": "brb" },
+    { "key": "long", "type": "text", "label": "Becomes", "default": "be right back" }
+  ]
+}
