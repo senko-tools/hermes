@@ -152,6 +152,10 @@ pub enum Changed {
     NotificationSettings,
     /// Friends and friend requests.
     Relationships,
+    /// The bots of the servers, or their commands.
+    Bots,
+    /// What bots told me alone in a channel ([`InstanceStore::asides`]).
+    Asides(Id),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +239,12 @@ pub struct InstanceStore {
     pub privacy: PrivacySettings,
     /// My friends and friend requests, by the other person.
     pub relationships: HashMap<Id, Relationship>,
+    /// The bots of each server that has some.
+    pub space_bots: HashMap<Id, Vec<hermes_proto::bots::SpaceBot>>,
+    /// Bots I have a direct message with.
+    pub dm_bots: HashMap<Id, hermes_proto::bots::BotProfile>,
+    /// By channel, oldest first: my commands to bots that wait, and answers only for me.
+    pub asides: HashMap<Id, Vec<crate::bots::Aside>>,
     /// People I blocked.
     pub blocked: std::collections::HashSet<Id>,
     /// Names I gave people, shown only to me.
@@ -1424,7 +1434,11 @@ impl InstanceStore {
             | ServerEvent::ChannelKeysDelivered { .. }
             | ServerEvent::ChannelKeyDeclined { .. }
             | ServerEvent::ChannelKeyEpoch { .. }
-            | ServerEvent::KeyLinkUpdate { .. } => vec![],
+            | ServerEvent::KeyLinkUpdate { .. }
+            | ServerEvent::SpaceBotsUpdate { .. }
+            | ServerEvent::BotReply(_)
+            | ServerEvent::BotUpdate {}
+            | ServerEvent::BotCall(_) => vec![],
         }
     }
 

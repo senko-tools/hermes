@@ -17,12 +17,17 @@ use hermes_proto::api::{
     VoiceStatePatchRequest,
 };
 use hermes_proto::api::{CreateWebhookRequest, CreatedWebhook};
+use hermes_proto::bots::{
+    BotCallRequest, BotEditRequest, BotProfile, BotReplyRequest, BotSelf, BotSendRequest, BotToken,
+    CreateBotRequest, OwnBot, PutSpaceBotRequest, SetBotKeyRequest, SetCommandsRequest, SpaceBot,
+    UpdateBotRequest,
+};
 use hermes_proto::compat::Lenient;
 use hermes_proto::e2ee::{
     ChannelKeysResponse, DeclineKeyRequest, DeliverKeysRequest, DeviceQuery, EpochCheck, KeyBackup,
     KeyLink, KeyLinkStep, KeyMembers, KeyPolicy, KeyPolicyOverride, KeyRequest, PutKeyBackup,
     RegisterDeviceRequest, RequestAllKeysRequest, RequestKeysRequest, SealedChannelKey,
-    StartEpochRequest, StartKeyLink, UserDevices,
+    SignedLetterbox, StartEpochRequest, StartKeyLink, UserDevices,
 };
 use hermes_proto::gateway::SpaceSnapshot;
 use hermes_proto::id::Id;
@@ -509,11 +514,13 @@ impl Rest {
         epoch: u32,
         keys: Vec<SealedChannelKey>,
         check: EpochCheck,
+        letterbox: SignedLetterbox,
     ) -> Result<()> {
         let req = StartEpochRequest {
             epoch,
             keys,
             check: Some(check),
+            letterbox: Some(letterbox),
         };
         self.empty(
             Method::POST,
@@ -1255,6 +1262,111 @@ impl Rest {
         self.get::<Lenient<ThreadListing>>(&format!("/channels/{channel}/threads"))
             .await
             .map(|l| l.0)
+    }
+
+    // ---- bots ------------------------------------------------------------------------------
+
+    pub async fn own_bots(&self) -> Result<Vec<OwnBot>> {
+        self.get("/users/@me/bots").await
+    }
+
+    pub async fn create_bot(&self, req: &CreateBotRequest) -> Result<OwnBot> {
+        self.call(Method::POST, "/users/@me/bots", Some(req)).await
+    }
+
+    pub async fn update_bot(&self, bot: Id, req: &UpdateBotRequest) -> Result<OwnBot> {
+        self.call(Method::PATCH, &format!("/users/@me/bots/{bot}"), Some(req))
+            .await
+    }
+
+    pub async fn delete_bot(&self, bot: Id) -> Result<()> {
+        self.empty::<()>(Method::DELETE, &format!("/users/@me/bots/{bot}"), None)
+            .await
+    }
+
+    pub async fn set_bot_key(&self, bot: Id, req: &SetBotKeyRequest) -> Result<BotToken> {
+        let path = format!("/users/@me/bots/{bot}/key");
+        self.call(Method::PUT, &path, Some(req)).await
+    }
+
+    /// By ID or name.
+    pub async fn bot(&self, bot: &str) -> Result<BotProfile> {
+        self.get(&format!("/bots/{}", encode(bot))).await
+    }
+
+    pub async fn space_bots(&self, space: Id) -> Result<Vec<SpaceBot>> {
+        self.get(&format!("/spaces/{space}/bots")).await
+    }
+
+    pub async fn put_space_bot(
+        &self,
+        space: Id,
+        bot: Id,
+        req: &PutSpaceBotRequest,
+    ) -> Result<SpaceBot> {
+        self.call(
+            Method::PUT,
+            &format!("/spaces/{space}/bots/{bot}"),
+            Some(req),
+        )
+        .await
+    }
+
+    pub async fn remove_space_bot(&self, space: Id, bot: Id) -> Result<()> {
+        self.empty::<()>(Method::DELETE, &format!("/spaces/{space}/bots/{bot}"), None)
+            .await
+    }
+
+    pub async fn call_bot(&self, channel: Id, bot: Id, req: &BotCallRequest) -> Result<()> {
+        let path = format!("/channels/{channel}/bots/{bot}/calls");
+        self.empty(Method::POST, &path, Some(req)).await
+    }
+
+    pub async fn put_letterbox(&self, channel: Id, signed: &SignedLetterbox) -> Result<()> {
+        let path = format!("/channels/{channel}/letterbox");
+        self.empty(Method::PUT, &path, Some(signed)).await
+    }
+
+    // What a bot itself may ask for; a person's token gets nowhere here.
+
+    pub async fn bot_self(&self) -> Result<BotSelf> {
+        self.get("/bot").await
+    }
+
+    pub async fn set_bot_commands(&self, req: &SetCommandsRequest) -> Result<()> {
+        self.empty(Method::PUT, "/bot/commands", Some(req)).await
+    }
+
+    pub async fn query_devices_as_bot(&self, users: &[Id]) -> Result<Vec<UserDevices>> {
+        let req = DeviceQuery {
+            user_ids: users.to_vec(),
+        };
+        self.call(Method::POST, "/bot/devices", Some(&req)).await
+    }
+
+    pub async fn bot_send(&self, channel: Id, req: &BotSendRequest) -> Result<Message> {
+        let path = format!("/bot/channels/{channel}/messages");
+        self.call(Method::POST, &path, Some(req)).await
+    }
+
+    pub async fn bot_edit(
+        &self,
+        channel: Id,
+        message: Id,
+        req: &BotEditRequest,
+    ) -> Result<Message> {
+        let path = format!("/bot/channels/{channel}/messages/{message}");
+        self.call(Method::PATCH, &path, Some(req)).await
+    }
+
+    pub async fn bot_delete(&self, channel: Id, message: Id) -> Result<()> {
+        let path = format!("/bot/channels/{channel}/messages/{message}");
+        self.empty::<()>(Method::DELETE, &path, None).await
+    }
+
+    pub async fn bot_reply(&self, call: &str, req: &BotReplyRequest) -> Result<()> {
+        let path = format!("/bot/calls/{}/replies", encode(call));
+        self.empty(Method::POST, &path, Some(req)).await
     }
 
     pub async fn webhooks(&self, channel: Id) -> Result<Vec<Webhook>> {

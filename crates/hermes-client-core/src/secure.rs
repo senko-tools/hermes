@@ -340,10 +340,26 @@ impl Core {
         let users = self.recipients(inst, channel, keys.me);
         self.fetch_devices(inst, keys, &users, DEVICES_MAX_AGE_MS)
             .await?;
+        // Only keys of a bot that its owner stands for.
+        let owners: Vec<(Id, Id)> = {
+            let store = self.store();
+            let known = |u: &Id| {
+                let user = store.instance(inst)?.users.get(u)?;
+                Some((user.id, user.bot?))
+            };
+            users.iter().filter_map(known).collect()
+        };
+        let mut bots = HashMap::new();
+        for (bot, owner) in owners {
+            bots.insert(bot, self.bot_devices(inst, keys, bot, owner).await?);
+        }
         let mut devices = vec![keys.identity.public(keys.me)];
         let directory = keys.directory.lock_any();
         for user in users {
-            let live = directory.live_devices(user);
+            let live = match bots.get(&user) {
+                Some(devices) => devices.clone(),
+                None => directory.live_devices(user),
+            };
             if directory.is_verified(user) && directory.unseen(user) > 0 {
                 let name = self
                     .store()

@@ -72,7 +72,7 @@ pub struct Gateway {
 }
 
 impl Gateway {
-    pub(crate) fn spawn(
+    pub fn spawn(
         host: HostPort,
         trust: Trust,
         token: String,

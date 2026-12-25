@@ -540,6 +540,10 @@ impl Core {
         }
         self.look_in_inbox(inst, keys, channel, response.current_epoch, response.policy)
             .await;
+        if response.wants_letterbox {
+            self.say_letterbox(inst, keys, channel, response.current_epoch)
+                .await;
+        }
         let mut policy = response.policy;
         let loosened = keys.ring.lock_any().pin_policy(channel, &mut policy);
         if loosened && keys.channels.lock_any().warned.insert(channel) {
@@ -633,7 +637,7 @@ impl Core {
 
     /// The pinned keys of someone's device, asked for if they are new to me. An error is one of
     /// the network; `None` means nobody lists such a device.
-    async fn device_of(
+    pub(crate) async fn device_of(
         &self,
         inst: &str,
         keys: &AccountKeys,
@@ -742,6 +746,28 @@ impl Core {
             .collect()
     }
 
+    /// Tells the server, for its bots, what the letterbox of a channel's current key is.
+    async fn say_letterbox(&self, inst: &str, keys: &AccountKeys, channel: Id, epoch: u32) {
+        let Some(key) = keys.ring.lock_any().get(channel, epoch) else {
+            return;
+        };
+        let signed = e2ee::sign_letterbox(&keys.identity, keys.me, channel, epoch, &key);
+        let Ok(rest) = self.rest(inst) else {
+            return;
+        };
+        if let Err(err) = rest.put_letterbox(channel, &signed).await {
+            tracing::debug!("could not say the letterbox of {channel}: {err}");
+        }
+    }
+
+    /// Asks the server anew about a channel's keys the next time they are needed.
+    pub(crate) fn forget_channel_state(&self, inst: &str, channel: Id) {
+        let keys_of = self.ruling_channel(inst, channel);
+        if let Some(keys) = self.account_keys(inst) {
+            Self::forget_state(&keys, keys_of);
+        }
+    }
+
     /// Starts the next key, for everyone it is meant for, and `admit` too: a device just let in.
     /// Someone else being quicker is fine.
     async fn start_epoch(
@@ -815,9 +841,10 @@ impl Core {
         }
         let rest_of_keys = sealed.split_off(sealed.len().min(MAX_CHANNEL_KEYS));
         let check = e2ee::epoch_check(&keys.identity, keys.me, channel, epoch, &key);
+        let letterbox = e2ee::sign_letterbox(&keys.identity, keys.me, channel, epoch, &key);
         keys.ring.lock_any().insert(channel, epoch, key);
         if let Err(err) = rest
-            .start_channel_epoch(channel, epoch, sealed, check)
+            .start_channel_epoch(channel, epoch, sealed, check, letterbox)
             .await
         {
             keys.ring.lock_any().remove(channel, epoch);

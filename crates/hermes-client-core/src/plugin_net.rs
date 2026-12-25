@@ -1,5 +1,7 @@
 //! The internet for plugins: only `https`, only the websites a plugin was allowed, and never this
-//! computer or the local network, also when a website's name points there or it redirects.
+//! computer or the local network, also when a website's name points there or it redirects. A bot,
+//! which somebody runs on a machine of theirs, may also have addresses there that are named one by
+//! one ([`fetch_nearby`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -35,6 +37,41 @@ pub fn allowed(url: &Url, sites: &BTreeSet<String>) -> bool {
         && url.host_str().is_some_and(|host| sites.contains(host))
 }
 
+/// The `host:port` of `url` as it is named in a bot's `home_network`.
+fn nearby(url: &Url) -> Option<String> {
+    let port = url.port_or_known_default()?;
+    Some(format!("{}:{port}", url.host_str()?))
+}
+
+/// One of `addresses`, each a `host:port`, also without `https`. It is not followed anywhere else.
+pub async fn fetch_nearby(
+    request: Request,
+    addresses: &BTreeSet<String>,
+) -> Result<Answer, String> {
+    let url = Url::parse(&request.url).map_err(|e| format!("{:?}: {e}", request.url))?;
+    if !is_nearby(&url, addresses) {
+        return Err(format!("{url} is not one of the addresses it was allowed"));
+    }
+    let tls = crate::tls::client_config(crate::tls::Trust::Ca, true).map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder()
+        .use_preconfigured_tls((*tls).clone())
+        .no_proxy()
+        .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    answer(client, url, request).await
+}
+
+pub fn is_nearby_text(url: &str, addresses: &BTreeSet<String>) -> bool {
+    Url::parse(url).is_ok_and(|url| is_nearby(&url, addresses))
+}
+
+fn is_nearby(url: &Url, addresses: &BTreeSet<String>) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && nearby(url).is_some_and(|there| addresses.contains(&there))
+}
+
 pub async fn fetch(request: Request, sites: BTreeSet<String>) -> Result<Answer, String> {
     let url = Url::parse(&request.url).map_err(|e| format!("{:?}: {e}", request.url))?;
     if !allowed(&url, &sites) {
@@ -43,17 +80,6 @@ pub async fn fetch(request: Request, sites: BTreeSet<String>) -> Result<Answer, 
             url.host_str().unwrap_or(&request.url)
         ));
     }
-    if request.body.len() > MAX_BODY {
-        return Err("it sends at most 256 KB at a time".into());
-    }
-    let method = match request.method.to_ascii_uppercase().as_str() {
-        "" | "GET" => Method::GET,
-        "POST" => Method::POST,
-        "PUT" => Method::PUT,
-        "PATCH" => Method::PATCH,
-        "DELETE" => Method::DELETE,
-        other => return Err(format!("{other:?} is not a method it can use")),
-    };
     let tls = crate::tls::client_config(crate::tls::Trust::Ca, true).map_err(|e| e.to_string())?;
     let client = reqwest::Client::builder()
         .use_preconfigured_tls((*tls).clone())
@@ -77,6 +103,21 @@ pub async fn fetch(request: Request, sites: BTreeSet<String>) -> Result<Answer, 
         }))
         .build()
         .map_err(|e| e.to_string())?;
+    answer(client, url, request).await
+}
+
+async fn answer(client: reqwest::Client, url: Url, request: Request) -> Result<Answer, String> {
+    if request.body.len() > MAX_BODY {
+        return Err("it sends at most 256 KB at a time".into());
+    }
+    let method = match request.method.to_ascii_uppercase().as_str() {
+        "" | "GET" => Method::GET,
+        "POST" => Method::POST,
+        "PUT" => Method::PUT,
+        "PATCH" => Method::PATCH,
+        "DELETE" => Method::DELETE,
+        other => return Err(format!("{other:?} is not a method it can use")),
+    };
     let mut call = client.request(method, url).body(request.body);
     for (name, value) in &request.headers {
         // These say who asks and where to, which is not the plugin's to choose.

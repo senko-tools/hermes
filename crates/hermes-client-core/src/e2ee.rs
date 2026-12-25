@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::config::{WriteOptions, write_atomic_with};
+use crate::disk::{WriteOptions, write_atomic_with};
 use crate::sync::LockAny;
 
 const WRAP_INFO: &[u8] = b"hermes-e2ee/v1/wrap";
@@ -372,7 +372,7 @@ const REPLAY_WINDOW_MS: i64 = 60 * 60 * 1000;
 
 /// Whether what a message says of itself contradicts where the server put it. Messages from
 /// before these fields existed have neither and pass.
-pub(crate) fn replayed(inner: &Inner, message: Id, edited_at: Option<i64>) -> bool {
+pub fn replayed(inner: &Inner, message: Id, edited_at: Option<i64>) -> bool {
     if let Some(edits) = inner.edits
         && (edits != message || edited_at.is_none())
     {

@@ -1509,6 +1509,15 @@ impl Core {
         }
     }
 
+    /// Where a server is, and the certificate it is held to if it made its own.
+    pub(crate) fn address_and_pin(&self, inst: &str) -> Result<(HostPort, Option<Fingerprint>)> {
+        let host = (self.inner.config.read_any().instance(inst))
+            .map(|e| e.url.clone())
+            .ok_or_else(|| CoreError::UnknownInstance(inst.to_owned()))?;
+        let pin = self.inner.known_hosts.lock_any().get(&host);
+        Ok((host, pin))
+    }
+
     /// The server `inst` is on, as shown to people: `host`, plus `:port` when not 7700.
     pub fn server_address(&self, inst: &str) -> String {
         self.inner
@@ -1625,6 +1634,7 @@ impl Core {
                     self.changed(&inst, [Changed::All]);
                     self.publish_device(&inst);
                     self.spawn_blocks(&inst);
+                    self.load_bots(&inst);
                     for space in spaces {
                         self.spawn_members(&inst, space);
                     }
@@ -1677,6 +1687,15 @@ impl Core {
                         ServerEvent::ChannelKeyEpoch { channel_id, .. } => {
                             self.key_epoch_changed(&inst, *channel_id);
                         }
+                        ServerEvent::SpaceBotsUpdate { space_id } => {
+                            self.spawn_bots(&inst, *space_id);
+                        }
+                        ServerEvent::BotReply(reply) => {
+                            // Not here: opening it may ask the server for the bot's keys.
+                            let (core, inst, reply) =
+                                (self.clone(), inst.clone(), reply.as_ref().clone());
+                            tokio::spawn(async move { core.bot_replied(&inst, reply).await });
+                        }
                         ServerEvent::KeyLinkUpdate { link, gone } => {
                             self.key_link_update(&inst, link.clone(), *gone);
                         }
@@ -1711,6 +1730,19 @@ impl Core {
             }),
             ServerEvent::SpaceCreate(snapshot) if snapshot.members.len() >= SNAPSHOT_MEMBER_CAP => {
                 self.spawn_members(inst, snapshot.space.id);
+            }
+            _ => {}
+        }
+        match &event {
+            ServerEvent::MessageCreate(m) if m.author.bot.is_some() => {
+                let (channel, bot) = (m.channel_id, m.author.id);
+                self.with_store(inst, |s| s.bot_wrote(channel, bot));
+                self.changed(inst, [Changed::Asides(channel)]);
+            }
+            ServerEvent::DmCreate(c) => {
+                if let Some(bot) = c.recipients.iter().find(|u| u.bot.is_some()) {
+                    self.spawn_dm_bot(inst, bot.id);
+                }
             }
             _ => {}
         }

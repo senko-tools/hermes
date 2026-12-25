@@ -9,28 +9,45 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
+default = ["app"]
+# Everything besides the encryption and the REST and gateway clients.
+app = [
+    "dep:hermes-audio",
+    "dep:argon2",
+    "dep:image",
+    "dep:zstd",
+    "dep:directories",
+    "dep:emojis",
+    "dep:keyring",
+    "dep:notify",
+    "dep:qbsdiff",
+    "dep:quinn",
+    "dep:toml",
+    "dep:toml_edit",
+    "dep:windows",
+]
 # `hermes_client_core::testing`: fixtures for the clients' tests.
-testing = []
+testing = ["app"]
 
 [dependencies]
 hermes-proto.workspace = true
-hermes-audio.workspace = true
-argon2.workspace = true
+hermes-audio = { workspace = true, optional = true }
+argon2 = { workspace = true, optional = true }
 base64.workspace = true
 chacha20poly1305.workspace = true
 ed25519-dalek.workspace = true
 hkdf.workspace = true
-image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
-zstd.workspace = true
+image = { workspace = true, optional = true, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
+zstd = { workspace = true, optional = true }
 x25519-dalek.workspace = true
 zeroize.workspace = true
-directories.workspace = true
-emojis.workspace = true
+directories = { workspace = true, optional = true }
+emojis = { workspace = true, optional = true }
 futures-util.workspace = true
-keyring.workspace = true
-notify.workspace = true
-qbsdiff.workspace = true
-quinn.workspace = true
+keyring = { workspace = true, optional = true }
+notify = { workspace = true, optional = true }
+qbsdiff = { workspace = true, optional = true }
+quinn = { workspace = true, optional = true }
 rand.workspace = true
 reqwest = { workspace = true, features = ["stream", "gzip"] }
 rustls.workspace = true
@@ -40,13 +57,13 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
-toml.workspace = true
-toml_edit.workspace = true
+toml = { workspace = true, optional = true }
+toml_edit = { workspace = true, optional = true }
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # The local UTC offset for timestamps (time.rs); finding Hermes' credentials (tokens.rs).
-windows = { workspace = true, features = [
+windows = { workspace = true, optional = true, features = [
     "Win32_Security_Credentials",
     "Win32_System_Com",
     "Win32_System_Registry",

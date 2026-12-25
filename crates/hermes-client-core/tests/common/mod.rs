@@ -196,7 +196,8 @@ pub(super) async fn wait_for_window(core: &Core, inst: &str, channel: Id, text: 
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "timed out waiting for {what}"
+            "timed out waiting for {what}; it shows {:?}",
+            shown(core, inst, channel)
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
