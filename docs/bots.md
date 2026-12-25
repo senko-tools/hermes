@@ -7,6 +7,11 @@ program that runs on a computer of yours: your PC, a Raspberry Pi, a server. Mak
 - [Adding a bot to a server](#adding-a-bot-to-a-server)
 - [Using bots](#using-bots)
 - [What a bot can do](#what-a-bot-can-do)
+- [Buttons and lists](#buttons-and-lists)
+- [Writing by itself](#writing-by-itself)
+- [Moderating](#moderating)
+- [One message from a script](#one-message-from-a-script)
+- [Bots in other languages](#bots-in-other-languages)
 - [bot.json: what it may reach](#botjson-what-it-may-reach)
 - [Keeping it running](#keeping-it-running)
 - [Its key](#its-key)
@@ -41,8 +46,8 @@ Now open `my-bot/main.luau` in any editor, change something, and start it again 
 The language is [Luau](https://luau.org), a safer and faster Lua, the same as for [plugins](plugins.md).
 For completion while typing, give your editor's Luau extension the file `types/bot.d.luau`.
 
-Three bots to start from are in [`examples/bots`](../examples/bots): dice, reminders, and one that says
-which of your services are up. Copy one's `main.luau` (and `bot.json`) into your folder.
+Bots to start from are in [`examples/bots`](../examples/bots): dice, reminders, one that says which of your services
+are up, one that greets and moderates (`helper`), and one in Python. Copy one's `main.luau` (and `bot.json`) into your folder.
 
 ## Adding a bot to a server
 
@@ -53,7 +58,17 @@ Whoever adds a bot stands for it: it never can do more there than that person. I
 lose the right, the page says that the bot can do less. Someone else with *Manage Server* takes it over with
 *Permissions…*, *Allow*.
 
-Without *Write messages*, only whoever used a command sees the answer.
+What you can tick:
+
+| | |
+|---|---|
+| Write messages | Without it, only whoever used a command sees the answer |
+| Remove people | Also timeouts. Like you, it can't touch the owner or people with a role as high as yours |
+| Ban people | |
+| Hear who joins and leaves | |
+| Hear of moderation | Who removed, banned or timed out whom. Needs someone who can see the audit log |
+
+What a bot does is in the audit log under its own name.
 
 ## Using bots
 
@@ -61,6 +76,11 @@ Without *Write messages*, only whoever used a command sees the answer.
   together in quotes: `/remind "20m" tea`. The last text option takes the rest of the line.
 - Hermes' own commands come first, then those of your plugins, then bots. If two bots have the same command,
   write `/roll@dice`.
+- Where a command wants a person, write `@name`.
+- **Buttons** and lists under a bot's message can be pressed by everyone who reads it; the bot is told who did.
+  A button that opens a page says where it leads.
+- **Mention a bot** (`@dice`) and it gets that message, and only that one. Hermes says so above the message box before you
+  send it.
 - An answer marked *only you can see this* is above the message box. It isn't kept: copy it if you need it.
 - If a bot isn't running, Hermes says so at once and puts what you typed back.
 - Click a bot's name to see whose it is, or to write to it directly.
@@ -85,13 +105,17 @@ What `run` returns is posted as the answer.
 
 | | |
 |---|---|
-| `bot.command{ name, description, options, run }` | A command. Options have a `name`, `description`, `required`, and a `kind`: `text`, `number`, `yes_no` or `choice` (with `choices = {…}`) |
+| `bot.command{ name, description, options, run }` | A command. Options have a `name`, `description`, `required`, and a `kind`: `text`, `number`, `yes_no`, `choice` (with `choices = {…}`) or `user` |
+| `needs = "ban_members"` | In a command: only people with that right here can use it. Others are told so |
 | `call.options.name` | What was typed, already of the right kind; `nil` if left out |
-| `call.user.name`, `.username`, `.id` | Who asked |
-| `call.channel`, `call.private` | The channel's ID, and whether it is a direct message |
+| `call.user.name`, `.username`, `.id`, `.mention` | Who asked. `mention` in a message notifies them. An option of the kind `user` has `name`, `username` and `id` |
+| `call.can("kick_members")` | Whether they may do that here |
+| `call.channel`, `call.server`, `call.private` | The IDs of the channel and server, and whether it is a direct message |
 | `call.reply(text)` | Answers now, and more than once if you like. Gives the message, which has `edit(text)` and `delete()` |
 | `call.whisper(text)` | Answers so that only whoever asked sees it |
 | `bot.on_message(function(message) … end)` | A direct message to the bot: `message.text`, `.user`, `.reply(text)` |
+| `bot.on_mention(function(message) … end)` | A message in a channel that names it; also `whisper` and `can` |
+| `bot.on_event(function(event) … end)` | `event.what` is `joined`, `left`, `kicked`, `banned`, `unbanned` or `timed_out`, with `.user`, `.server`, and where it fits `.by`, `.reason`, `.seconds`. Only what was ticked |
 | `bot.storage.get(key)`, `.set(key, value)` | Kept when the bot stops, in `data/storage.json` |
 | `bot.fetch(url, { method, headers, body })` | Asks a website named in `bot.json`; gives `status`, `content_type` and `body` |
 | `bot.json.encode(value)`, `.decode(text)` | |
@@ -103,6 +127,115 @@ channel got a new key meanwhile, that works for 15 minutes, while whoever asked 
 
 If a command fails, its error is in the window the bot runs in, and whoever asked is told that something went
 wrong.
+
+## Buttons and lists
+
+```lua
+bot.command {
+	name = "ready",
+	run = function(call)
+		call.reply("Ready?", {
+			buttons = {
+				{ id = "yes", label = "Yes", style = "primary" },
+				{ id = "side", label = "Side", choices = { "left", "right" } },
+				{ label = "Rules", url = "https://example.org/rules" },
+			},
+		})
+	end,
+}
+
+bot.on_press("yes", function(press)
+	press.message.edit(`{press.user.name} is ready.`)
+end)
+
+bot.on_press("side", function(press)
+	return `You took {press.choice}.`
+end)
+```
+
+- `style` is `normal`, `primary` or `danger`. A message has up to 25 buttons and lists.
+- What `on_press` returns only the person who pressed sees. `press.reply(text)` answers everyone.
+- `press.message.edit(text, { buttons = … })` changes the message; without `buttons` it has none any more.
+- An ID like `vote:12` runs `on_press("vote", …)`, and `press.value` is `12`. That way old buttons work after
+  the bot was started again.
+- **Everyone can press.** Check who did: `if not press.can("ban_members") then return "Not for you." end`
+
+## Writing by itself
+
+```lua
+bot.every(3600, function()
+	bot.post("My server/general", "An hour has passed.")
+end)
+```
+
+| | |
+|---|---|
+| `bot.post(channel, text, { buttons })` | Writes in a channel: its ID, `"#name"`, or `"server/name"`. Gives the message |
+| `bot.channels()` | Those it may write in, each with `id`, `name` and `server` |
+| `bot.message(channel, id)` | A message of its own from before, to `edit` or `delete`. Keep `message.channel` and `message.id` in the storage |
+
+It needs *Write messages*. A channel nobody has written in yet has no key, so a bot can't write there first.
+
+## Moderating
+
+```lua
+bot.command {
+	name = "quiet",
+	options = { { name = "who", kind = "user", required = true } },
+	needs = "kick_members",
+	run = function(call)
+		bot.timeout(call.server, call.options.who, 600)
+		return "Ten minutes of quiet."
+	end,
+}
+```
+
+`bot.kick(server, user)`, `bot.timeout(server, user, seconds)` (0 ends it), `bot.ban(server, user, { reason, hours,
+delete_hours })`, `bot.unban(server, user)`.
+
+**The bot has rights that whoever types a command may not have.** Without `needs` or `call.can`, everyone could ban
+through it. The names are those of the rights in Hermes: `manage_space`, `manage_channels`, `manage_roles`,
+`kick_members`, `ban_members`, `manage_messages`, `mention_everyone`, `view_audit_log`.
+
+## One message from a script
+
+```
+hermes-bot send "#general" "Backup done" --bot /path/to/my-bot
+df -h | hermes-bot send "My server/alerts" - --bot /path/to/my-bot
+```
+
+It is encrypted like any other. The folder only needs the bot's key. `-` takes the text from the input.
+
+## Bots in other languages
+
+```
+hermes-bot run my-bot --program "python bot.py"
+```
+
+`hermes-bot` signs in and encrypts, and talks with your program over its input and output: one JSON object a line, at
+most 1 MB. [`examples/bots/python/bot.py`](../examples/bots/python/bot.py) is a whole one without any library.
+
+**Such a program is not locked in**: it can do everything you can on that computer. It isn't given the bot's key,
+but could read it from the folder.
+
+It gets:
+
+| | |
+|---|---|
+| `{"t":"start", "storage": …}` | First. Answer with your commands, then `{"t":"ready"}` |
+| `{"t":"call", "id", "what", "data"}` | `what` is `command`, `press`, `message`, `mention` or `event`; `data` has what Luau gets, `at` for answering, and `may`, the rights of whoever asked. Say `{"t":"done", "id"}` when finished, with `"error"` if it went wrong |
+| `{"t":"reply", "request", "error", "data"}` | The answer to your request with that number |
+
+It says:
+
+| | |
+|---|---|
+| `{"t":"bot", "what":"command", "data":{name, description, options, needs}}` | One for each command, before `ready` |
+| `{"t":"bot", "request":1, "what", "data"}` | `what` is `post` `{at` or `channel, text, buttons}`, `edit` `{…, message}`, `delete`, `whisper` `{at, text}`, `channels`, `kick`, `timeout`, `ban`, `unban`. A button says its `kind`: `button`, `link` or `choice` |
+| `{"t":"store", "data": …}` | Keeps this; you get it back at the start |
+| `{"t":"log", "text"}` | To the window. What you write to the error output shows there too |
+
+Ignore what you don't know: later versions may send more.
 
 ## bot.json: what it may reach
 
@@ -171,10 +304,12 @@ Run a bot with one program at a time.
 | Work without a pause | 50 ms; waiting for a website or an answer doesn't count |
 | Storage | 1 MB |
 | Timers | 100 at once |
+| Removing, banning, timeouts | about one every two seconds, after a few at once |
 
 ## What a bot sees, and what protects you
 
-- **A bot sees the commands and messages people send to it**, who sent them and where. It gets nothing of what people
+- **A bot sees the commands, button presses and messages people send to it**, who sent them and where, and what was ticked
+  when it was added. It gets nothing of what people
   write to each other, not who is online or typing, and no member lists. The server doesn't send it,
   and in encrypted channels the bot has no key to read it with.
 - **Commands and answers are encrypted**, also from the server. It sees that you used a bot, which one, and when, but
@@ -183,6 +318,9 @@ Run a bot with one program at a time.
   good: a person's account can't become one, nor the other way around.
 - **What you send to a bot, its owner can read**, like a message to a person. Only add bots of people you trust.
 - **Your app checks the bot's key.** Its owner's device signs it, so the server can't put itself in between.
+- **What a bot writes by itself** is weaker against a server run by someone hostile: nobody asked, so the bot has to take
+  the server's word for who is a member, and such a server could make up one to read those messages. Answers to
+  commands, presses and mentions don't have this gap.
 - **For you as its owner:** the script runs in a process of its own that can't open files, start programs or reach the
   network, and never sees the bot's key. `hermes-bot` does those things for it, after checking them against
   `bot.json`.

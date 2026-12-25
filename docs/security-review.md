@@ -97,12 +97,18 @@ Written and reviewed by the same hands. Bots that read channels come only after 
 |---|---|---|
 | A bot learns what it should not | the server's `Auth` refuses bots everywhere, `BotAuth` is only on `/bot/*`; an allow-list of events, not a block-list | `a_bots_token_opens_no_route_made_for_people`, `it/bots.rs` |
 | The server reads commands, or answers in a bot's name | sealed and signed both ways; the owner's device has to vouch for the bot's key | `a_key_the_owner_does_not_stand_for_gets_nothing` |
-| The server hands a bot, or an app, a false letterbox | the bot takes it from the sealed command; an app opens a letter only with the channel's own key | `e2ee.rs` |
+| The server hands a bot, or an app, a false letterbox | the bot takes it from the sealed command, and for its own posts one a member signed; an app opens a letter only with the channel's own key | `e2ee.rs` |
 | A command is sent again | time and ID inside the seal, noted by the bot; the server refuses the same ID | `it/bots.rs`, `link.rs` |
 | A bot does more than whoever added it | rights are worked out each time from both; gone when that person is | `it/bots.rs` |
+| Someone gets a bot to do what they may not | the server says with each call what the person may do there; `needs` and `can` check it. A script that asks for neither lets everyone | `the_helper_greets_and_moderates_for_those_who_may` |
+| A bot moderates further than its adder, or its adder themself | the same checks as for people, made as whoever added it, with only the ticked rights | `a_bot_moderates_only_as_far_as_whoever_added_it` |
+| A bot hears more than was ticked | one place decides who hears what; moderation only while the adder sees the audit log | `a_bot_hears_only_what_was_ticked` |
+| A button misleads | inside the envelope, only on messages of bots; links are http(s), show where they lead | `check_controls`, `controls.rs` |
+| A message goes to a bot unnoticed | the note above the box; only the message that names it, from its author's app | `buttons_mentions_and_own_posts` |
 | A false "only for you" answer | only from the bot that was asked, for a call that is open, in the same channel | `Core::bot_replied` |
 | The bot's own script steals its key or files | it runs locked in, without the key; `bot.json` names what it may reach | `a_bot_reaches_only_what_its_folder_names` |
 | Bots talking to each other forever | they get nothing of each other | `it/bots.rs` |
 
-Known limits: a bot's owner reads what is sent to the bot. The list of commands is in clear, so a hostile server can offer
+Known limits: a hostile server that makes up a member can read what a bot writes by itself (not its answers), see
+[e2ee.md](e2ee.md#bots). A bot's owner reads what is sent to the bot. The list of commands is in clear, so a hostile server can offer
 commands that a bot does not have; the bot ignores them. The server sees who uses which bot and when.

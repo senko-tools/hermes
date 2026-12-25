@@ -117,6 +117,12 @@ nothing.
   write, not even other bots' answers.
 - When the channel gets a new key, so does the letterbox. A bot answering late asks the app of whoever
   used the command for the new one.
+- **Presses and mentions** go the same way as commands. A mention holds only the message that names the bot, sent by its
+  author's app after the message itself. Buttons are inside the message's envelope.
+- **What nobody asked for**, like a reminder: the bot takes the letterbox from the server, signed by the device of the
+  member whose app made the key. It checks that signature and never goes back to an older key, nor to another one for the
+  same epoch. **This is weaker:** a hostile server could make up a member with a device, sign a letterbox of its own
+  before the bot has seen the real one, and read what the bot writes by itself.
 - **Only for you:** sealed to the devices of whoever asked and passed on, never stored. The app takes one only as the
   answer to something it asked, from the bot it asked.
 - **Direct messages** to a bot are sealed like any other, to its vouched key.

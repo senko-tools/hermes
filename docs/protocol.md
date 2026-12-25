@@ -389,7 +389,7 @@ answers 404. The server keeps only a hash of the token, and leaves tokens out of
 
 See [bots.md](bots.md) and `hermes_proto::bots`; feature `bots`. A bot is a `User` with `bot`, the ID of its owner. It signs in
 with its token as `Authorization: Bearer`, on the gateway too, and only the routes under `/bot` are open to it: the
-others answer `403`. Its gateway sends it calls, its direct messages, changes of the keys of people it dealt with, and
+others answer `403`. Its gateway sends it calls, its direct messages, changes of the keys of people it dealt with, the events ticked for it, and
 `bot_update {}` when `GET /bot` has changed; nothing else.
 
 | Call | What it does |
@@ -397,16 +397,17 @@ others answer `403`. Its gateway sends it calls, its direct messages, changes of
 | `GET`/`POST /users/@me/bots`, `PATCH`/`DELETE /users/@me/bots/{id}` | my bots |
 | `PUT /users/@me/bots/{id}/key` `{device}` | the bot's keys, vouched for by my device; gives a new `token` and ends the bot's sessions |
 | `GET /bots/{id or name}` | a bot, before adding it. 404 unless it is mine, public, or somewhere I can see it |
-| `GET /spaces/{id}/bots`, `PUT`/`DELETE /spaces/{id}/bots/{bot}` | the bots of a server; changing them needs `MANAGE_SPACE`. `PUT {permissions}` makes whoever sends it the one the bot is held to |
+| `GET /spaces/{id}/bots`, `PUT`/`DELETE /spaces/{id}/bots/{bot}` | the bots of a server; changing them needs `MANAGE_SPACE`. `PUT {permissions, hears: {joins, moderation}}` makes whoever sends it the one the bot is held to |
 | `PUT /channels/{id}/letterbox` | a member's app says what the letterbox of the current key is, signed |
-| `POST /channels/{id}/bots/{bot}/calls` `{call, sealed}` | a command, sealed to the bot; `400` when it is not running |
+| `POST /channels/{id}/bots/{bot}/calls` `{call, sealed}` | a command, a press or a mention, sealed to the bot; `400` when it is not running |
 | `GET /bot` | the bot itself: its servers, rights, channels and their letterboxes |
 | `PUT /bot/commands`, `POST /bot/devices` | its commands; the keys of people it may answer |
 | `POST /bot/channels/{id}/messages`, `PATCH`/`DELETE …/{message}` | writes, with `e2ee` for the letterbox; `409 CONFLICT` when the channel has a newer key |
+| `DELETE /bot/spaces/{id}/members/{uid}`, `PUT …/timeout`, `PUT`/`DELETE /bot/spaces/{id}/bans/{uid}` | like the routes for people, with the bot's rights and only on whom whoever added it could act |
 | `POST /bot/calls/{call}/replies` `{user_id, sealed}` | an answer for one person, within 15 minutes and at most 20 for each call; not stored |
 
 Events: `space_bots_update {space_id}` to members, `bot_reply {call, bot_id, channel_id, sealed}` to whoever asked, `bot_call
-{call, channel_id, user, sealed}` and `bot_update {}` to the bot.
+{call, channel_id, space_id, user, permissions, sealed}`, `bot_event {space_id, user, what, by, …}` and `bot_update {}` to the bot.
 
 ## App updates
 

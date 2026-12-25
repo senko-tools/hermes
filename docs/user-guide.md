@@ -117,7 +117,8 @@ The *Mentions* page (in the command bar) lists every message that mentions you.
 ## Bots
 
 Bots answer commands: type `/` to see those of the bots here. An answer marked *only you can see this* is just that. Every bot
-has a BOT tag, and its profile says whose it is. A bot sees what you send to it, and nothing else that is written; its
+has a BOT tag, and its profile says whose it is. Mention a bot and it gets that message; Hermes says so before you send.
+Everyone can press the buttons under its messages. A bot sees what you send to it, and nothing else that is written; its
 owner can read that.
 
 Server settings, *Bots*, adds one (needs *Manage Server*); Settings, *Bots*, makes your own: see [bots.md](bots.md).
