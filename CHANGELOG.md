@@ -31,6 +31,9 @@ How to write it:
 - Removing an account or signing out your devices warns you when that would lose messages for good, and offers a backup first
 - Requests to read encrypted channels are listed once per device, with its channels and when it asked. Turning one down now tells the person, who can ask again
 - Servers can be picked by name when you add an account. Add your own in Settings, *Account*
+- Plugins: small additions in a `plugins` folder, managed in Settings, *Plugins*. Before one runs, Hermes shows what it could do, and asks again when its files change. Each runs locked away from your files, keys and sign-ins
+- Making a plugin takes two text files: *New plugin* creates one that works, and the plugin guide, opened from the same page, has recipes
+- `hermes --safe-mode` starts without plugins
 - For hosts: `hermes-server setup` asks a few questions and writes the config, and `hermes-server doctor` finds what is wrong and says how to fix it. Admins see the same in Settings, *Administration*, under *Health*
 - For hosts: `hermes-server config update` adds new settings to your `hermes.toml` and keeps the rest, a misspelled setting says what was probably meant, and `check-config` shows what was changed in the app
 - New guides: a server at home, email, moving a server, and troubleshooting, which *About* opens too

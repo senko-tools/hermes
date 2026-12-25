@@ -14,6 +14,10 @@ A one-page map. The desktop client's own guide is `desktop-client.md`; encryptio
   - `os_open`: handing links, folders and files to the system.
   - `net`: name lookups, and Happy Eyeballs for the gateway and voice (the family that won goes first next time).
   - Feature `testing`: `testing::fixtures`, a store for tests without a server.
+- `hermes-plugins`: plugins of the desktop client ([guide](plugins.md)): `manifest` and `folder` read one,
+  `grants` keeps what was allowed, `run` starts its process and watches it, `host` is that process
+  (Luau, `prelude.luau` makes the `hermes` table), `lock` takes its rights away. `hermes-gui/src/plugins/`
+  checks and does what a plugin asks for: every new message in `protocol.rs` needs its permission in `needs()`.
 - `hermes-gui`: the desktop client; `hermes-tui`: the terminal client; `hermes-audio`; `hermes-voicebot`.
   In `hermes-gui`, big parts are folders with one file per part (`shell/`, `sidebar/`, `voice/`,
   `form/`, ...): `mod.rs` holds the state and its first lines say what each file does.

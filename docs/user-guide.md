@@ -197,6 +197,8 @@ Windows keeps them still too).
 - **Chat:** time and date formats (the *Codes* link lists every code), motion, animated pictures,
   picture size and downloads.
 - **Keybinds:** every shortcut above can be changed.
+- **Plugins:** small additions other people make, or you: see [plugins.md](plugins.md). Hermes shows what each
+  could do before it runs. `hermes --safe-mode` starts without them.
 - **Diagnostics:** tests your connection to each server, your microphone and speakers. *Developer
   mode* adds *Copy … ID* to menus. *Keep old logs for* sets how long old logs stay.
 - **`config.toml`** in the config folder (*About → Settings file*) has every setting with what it is for; see

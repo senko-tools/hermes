@@ -4,6 +4,7 @@
 
 - [User guide](user-guide.md): how everything works, from the first start to encryption.
 - [Troubleshooting](troubleshooting.md): what to do when something doesn't work, for people and for hosts.
+- [Plugins](plugins.md): using them, and making your own.
 - [Settings of the app](settings-app.md): every line of `config.toml`.
 
 ## Hosting a server

@@ -70,3 +70,21 @@ system were read again.
   HEVC to Microsoft's HEVC Video Extensions (the Store keeps it up to date), only on the GPU and
   only to clients that said they decode it; the server never sends a codec a client did not
   list, so a sharer cannot force one on others. AV1 is not offered yet.
+
+# Client plugins (2026-12-25)
+
+Written and reviewed by the same hands; another pair of eyes is still worth having.
+
+| What could go wrong | What stops it | Tested in |
+|---|---|---|
+| Code runs before it was allowed, or other code than was allowed | only `metadata.json` is read; a fingerprint of all files; the code is sent from memory, not read again | `grants.rs`, `tests/run.rs` |
+| Files, programs, network through the script language | none of it exists in the Luau state; no compiled code, `require` only among the files that were read | `host.rs`, `tests/run.rs` |
+| A hole in Luau | restricted token, job and process mitigations on Windows, seccomp allow-list on Linux: no files, programs or (Linux) sockets | `a_locked_in_process_can_do_nothing` |
+| Hanging, eating memory, flooding | time and memory limits inside, a watch and message limits outside; three failures turn it off | `hostile_plugins_are_stopped` |
+| Asking for what it may not | `FromPlugin::needs` in one place, `Shell::plugin_said`; an unknown message ends it | `protocol.rs` |
+| The home network, or websites nobody saw | full names only, https, addresses checked after the lookup, redirects checked too | `plugin_net.rs` |
+| Messages carried out in a link | an added link is shown before sending; opening links only after the plugin was used | `does.rs` |
+| Reading and internet together | allowed, with a red warning that names the website (the developer's decision) | |
+
+Known limits: on Windows the locked process can still open network connections if Luau itself has a
+hole (tried: the system lets it), and `allow_unsafe` programs are not held back by anything.
