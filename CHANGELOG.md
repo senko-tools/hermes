@@ -35,11 +35,12 @@ How to write it:
 - Making a plugin takes two text files: *New plugin* creates one that works, and the plugin guide, opened from the same page, has recipes
 - `hermes --safe-mode` starts without plugins
 - Bots: they answer commands like `/roll 20` in your servers, and what you write to them directly. They always have a BOT tag, and their profile says whose they are
-  - A bot sees only what is sent to it. Commands and answers are encrypted, and the bot never gets a channel's key
+  - A bot sees only what is sent to it. Commands and answers are encrypted
   - Some answers are only for you, shown above the message box
   - Add them in the server's settings under *Bots*. A bot can never do more there than whoever added it
   - Bots can put buttons and lists under their messages. Mention a bot (`@name`) and it gets that message, which Hermes says before you send it
   - If you allow it, a bot can write by itself, remove, time out and ban people, and hear who joins and leaves
+  - You can let a bot read a channel, for example to filter words. It gets only what is written from then on, everyone there sees that it reads, and you can take it back at any time
 - Making a bot takes a text file: create it in Settings, *Bots*, and run it with `hermes-bot`. The bot guide has examples. `hermes-bot send` posts one message from a script, and bots can be written in any language
 - For hosts: `[bots]` in `hermes.toml` says who can make bots, and how many
 - For hosts: `hermes-server setup` asks a few questions and writes the config, and `hermes-server doctor` finds what is wrong and says how to fix it. Admins see the same in Settings, *Administration*, under *Health*

@@ -10,6 +10,7 @@ program that runs on a computer of yours: your PC, a Raspberry Pi, a server. Mak
 - [Buttons and lists](#buttons-and-lists)
 - [Writing by itself](#writing-by-itself)
 - [Moderating](#moderating)
+- [Reading a channel](#reading-a-channel)
 - [One message from a script](#one-message-from-a-script)
 - [Bots in other languages](#bots-in-other-languages)
 - [bot.json: what it may reach](#botjson-what-it-may-reach)
@@ -47,7 +48,7 @@ The language is [Luau](https://luau.org), a safer and faster Lua, the same as fo
 For completion while typing, give your editor's Luau extension the file `types/bot.d.luau`.
 
 Bots to start from are in [`examples/bots`](../examples/bots): dice, reminders, one that says which of your services
-are up, one that greets and moderates (`helper`), and one in Python. Copy one's `main.luau` (and `bot.json`) into your folder.
+are up, one that greets and moderates (`helper`), a word filter, a log, and one in Python. Copy one's `main.luau` (and `bot.json`) into your folder.
 
 ## Adding a bot to a server
 
@@ -65,10 +66,15 @@ What you can tick:
 | Write messages | In every channel that whoever adds it can write in. Without it, only whoever used a command sees the answer |
 | Remove people | Also timeouts. Like you, it can't touch the owner or people with a role as high as yours |
 | Ban people | |
+| Delete messages | Anyone's, in the channels it reads |
 | Hear who joins and leaves | |
 | Hear of moderation | Who removed, banned or timed out whom. Needs someone who can see the audit log |
 
 What a bot does is in the audit log under its own name.
+
+**Reading a channel** is asked for apart: *Reading…* beside the bot. Everything written in the channels you tick goes to
+the bot from then on, and so to whoever runs it. Everyone in the channel sees, above the message box, that a bot reads it.
+Untick a channel and the bot gets nothing more.
 
 ## Using bots
 
@@ -115,6 +121,7 @@ What `run` returns is posted as the answer.
 | `call.whisper(text)` | Answers so that only whoever asked sees it |
 | `bot.on_message(function(message) … end)` | A direct message to the bot: `message.text`, `.user`, `.reply(text)` |
 | `bot.on_mention(function(message) … end)` | A message in a channel that names it; also `whisper` and `can` |
+| `bot.on_read`, `bot.on_deleted` | [Reading a channel](#reading-a-channel) |
 | `bot.on_event(function(event) … end)` | `event.what` is `joined`, `left`, `kicked`, `banned`, `unbanned` or `timed_out`, with `.user`, `.server`, and where it fits `.by`, `.reason`, `.seconds`. Only what was ticked |
 | `bot.storage.get(key)`, `.set(key, value)` | Kept when the bot stops, in `data/storage.json` |
 | `bot.fetch(url, { method, headers, body })` | Asks a website named in `bot.json`; gives `status`, `content_type` and `body` |
@@ -173,7 +180,7 @@ end)
 | | |
 |---|---|
 | `bot.post(channel, text, { buttons })` | Writes in a channel: its ID, `"#name"`, or `"server/name"`. Gives the message |
-| `bot.channels()` | Those it may write in, each with `id`, `name` and `server` |
+| `bot.channels()` | Those it may write in or reads, each with `id`, `name`, `server` and `reads` |
 | `bot.message(channel, id)` | A message of its own from before, to `edit` or `delete`. Keep `message.channel` and `message.id` in the storage |
 
 It needs *Write messages*. A channel nobody has written in yet has no key, so a bot can't write there first.
@@ -198,6 +205,30 @@ delete_hours })`, `bot.unban(server, user)`.
 **The bot has rights that whoever types a command may not have.** Without `needs` or `call.can`, everyone could ban
 through it. The names are those of the rights in Hermes: `manage_space`, `manage_channels`, `manage_roles`,
 `kick_members`, `ban_members`, `manage_messages`, `mention_everyone`, `view_audit_log`.
+
+## Reading a channel
+
+```lua
+bot.on_read(function(message)
+	if string.find(string.lower(message.text), "durian", 1, true) then
+		message.delete()
+	end
+end)
+```
+
+| | |
+|---|---|
+| `bot.on_read(function(message) … end)` | Something was written, or changed (`message.edited`), in a channel the bot reads or a thread there. It has `id`, `text`, `user`, `channel`, `server`, `files` (names and sizes), `answers` (the ID of the message it answers), `can`, `reply` and `delete` |
+| `bot.on_deleted(function(message) … end)` | One was deleted: its `id`, `channel` and `server` |
+
+- Someone who manages the server has to let it: server settings, *Bots*, *Reading…*. That ends when they can no longer
+  manage it or see the channel, and when the bot gets a new key. Then somebody lets it again.
+- What `on_read` returns is posted for everyone. Nothing here is *only for you*.
+- It gets nothing from before it was let in, nothing written while it isn't running, no contents of files, and nothing other bots
+  write.
+- Deleting others' messages needs *Delete messages* too.
+- **People trust you with what they write.** Tell them what the bot is for, and keep nothing you don't need: what a
+  script stores or prints is not encrypted.
 
 ## One message from a script
 
@@ -226,7 +257,7 @@ It gets:
 | | |
 |---|---|
 | `{"t":"start", "storage": …}` | First. Answer with your commands, then `{"t":"ready"}` |
-| `{"t":"call", "id", "what", "data"}` | `what` is `command`, `press`, `message`, `mention` or `event`; `data` has what Luau gets, `at` for answering, and `may`, the rights of whoever asked. Say `{"t":"done", "id"}` when finished, with `"error"` if it went wrong |
+| `{"t":"call", "id", "what", "data"}` | `what` is `command`, `press`, `message`, `mention`, `event`, `read` or `deleted`; `data` has what Luau gets, `at` for answering, and `may`, the rights of whoever asked. Say `{"t":"done", "id"}` when finished, with `"error"` if it went wrong |
 | `{"t":"reply", "request", "error", "data"}` | The answer to your request with that number |
 
 It says:
@@ -312,9 +343,12 @@ Run a bot with one program at a time.
 ## What a bot sees, and what protects you
 
 - **A bot sees the commands, button presses and messages people send to it**, who sent them and where, and what was ticked
-  when it was added. It gets nothing of what people
+  when it was added. Unless somebody let it read a channel, it gets nothing of what people
   write to each other, not who is online or typing, and no member lists. The server doesn't send it,
   and in encrypted channels the bot has no key to read it with.
+- **Reading is your choice, and shows.** Only someone who manages the server can let a bot read a channel. Their app then
+  starts a new key for it and hands the bot that one, so older messages stay closed. Every later key goes to the bot only if
+  it can prove that it was let in: the server saying so is not enough. Taking it back starts a key without the bot.
 - **Commands and answers are encrypted**, also from the server. It sees that you used a bot, which one, and when, but
   not the command or what you wrote. A bot's list of commands is not secret.
 - **A bot is marked everywhere**, by the server and not by its maker, and its profile says whose it is. It is a bot for

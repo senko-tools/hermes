@@ -400,14 +400,18 @@ others answer `403`. Its gateway sends it calls, its direct messages, changes of
 | `GET /spaces/{id}/bots`, `PUT`/`DELETE /spaces/{id}/bots/{bot}` | the bots of a server; changing them needs `MANAGE_SPACE`. `PUT {permissions, hears: {joins, moderation}}` makes whoever sends it the one the bot is held to |
 | `PUT /channels/{id}/letterbox` | a member's app says what the letterbox of the current key is, signed |
 | `POST /channels/{id}/bots/{bot}/calls` `{call, sealed}` | a command, a press or a mention, sealed to the bot; `400` when it is not running |
-| `GET /bot` | the bot itself: its servers, rights, channels and their letterboxes |
+| `PUT`/`DELETE /channels/{id}/bots/{bot}/reading` | lets a bot read a channel, or no longer; needs `MANAGE_SPACE`. `PUT` takes what `POST …/keys/epochs` does, with a key for the bot, and starts that epoch |
+| `GET /bot` | the bot itself: its servers, rights, channels and their letterboxes, and which it reads |
+| `GET /bot/channels/{id}/keys?device=` | the keys of a channel it reads, from the one it was let in with |
 | `PUT /bot/commands`, `POST /bot/devices` | its commands; the keys of people it may answer |
-| `POST /bot/channels/{id}/messages`, `PATCH`/`DELETE …/{message}` | writes, with `e2ee` for the letterbox; `409 CONFLICT` when the channel has a newer key |
+| `POST /bot/channels/{id}/messages`, `PATCH`/`DELETE …/{message}` | writes, and with `MANAGE_MESSAGES` deletes others' where it reads; with `e2ee` for the letterbox; `409 CONFLICT` when the channel has a newer key |
 | `DELETE /bot/spaces/{id}/members/{uid}`, `PUT …/timeout`, `PUT`/`DELETE /bot/spaces/{id}/bans/{uid}` | like the routes for people, with the bot's rights and only on whom whoever added it could act |
 | `POST /bot/calls/{call}/replies` `{user_id, sealed}` | an answer for one person, within 15 minutes and at most 20 for each call; not stored |
 
 Events: `space_bots_update {space_id}` to members, `bot_reply {call, bot_id, channel_id, sealed}` to whoever asked, `bot_call
-{call, channel_id, space_id, user, permissions, sealed}`, `bot_event {space_id, user, what, by, …}` and `bot_update {}` to the bot.
+{call, channel_id, space_id, user, permissions, sealed}`, `bot_event {space_id, user, what, by, …}`,
+`bot_read {space_id, keys_of, what, message, permissions}` (`what`: `written`, `edited`, or `deleted` with `channel_id` and `messages`)
+and `bot_update {}` to the bot.
 
 ## App updates
 

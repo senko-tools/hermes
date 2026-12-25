@@ -104,7 +104,7 @@ marked "not encrypted". A server may turn the requirement off with `privacy.requ
 
 ## Bots
 
-A bot has one device, like a person, but its program never has the key of a channel. Its owner's device signs the
+A bot has one device, like a person, but its program has no channel's key unless somebody let it read that channel. Its owner's device signs the
 bot's keys (`vouch`), and an app sends a bot nothing unless the owner's known device did: a key the server made up gets
 nothing.
 
@@ -125,6 +125,13 @@ nothing.
   before the bot has seen the real one, and read what the bot writes by itself.
 - **Only for you:** sealed to the devices of whoever asked and passed on, never stored. The app takes one only as the
   answer to something it asked, from the bot it asked.
+- **Reading a channel.** Someone with Manage Server lets a bot in, for one channel. Their app starts the next key and hands it
+  to the bot's vouched device too, so the bot never has an older one; the server also refuses those. Whoever makes a later
+  key includes the bot only if its copy of the current one has a valid proof, as in *Approved* channels, but in every channel: a
+  server that says a bot reads somewhere gets it nothing. Apps ignore requests for keys in a bot's name. Taking it back
+  starts a key without it, and if that app can't, the next one to write does. **Who holds a channel's key can pass it on**, and so
+  can the program of a bot that reads: trust it like a member. Apps from before bots (1.5.1) go by what the server says when
+  they make a key.
 - **Direct messages** to a bot are sealed like any other, to its vouched key.
 
 The server sees who used which bot, where and when, and the lists of commands bots give it. A bot's owner can read

@@ -109,8 +109,14 @@ turn it around, and a program that posts and ends forgot which channel keys it h
 | A message goes to a bot unnoticed | the note above the box; only the message that names it, from its author's app | `buttons_mentions_and_own_posts` |
 | A false "only for you" answer | only from the bot that was asked, for a call that is open, in the same channel | `Core::bot_replied` |
 | The bot's own script steals its key or files | it runs locked in, without the key; `bot.json` names what it may reach | `a_bot_reaches_only_what_its_folder_names` |
+| A server lets a bot read a channel | whoever makes a key wants proof, made with the key before, that somebody let it in; a bot's requests for keys are ignored | `a_server_can_not_let_a_bot_read` |
+| A bot reads what was written before | it only gets the key made when it was let in; the server drops older ones, and leaves out what a message answers | `a_bot_reads_only_what_it_was_let_read_and_nothing_from_before` |
+| A bot goes on reading | it ends with whoever let it, with the bot's key, and with one click; a new key starts without it | `reading_ends_with_whoever_allowed_it_and_with_the_bots_key`, `a_bot_reads_a_channel_from_when_it_was_let_in` |
+| Nobody knows that a bot reads | said above the message box, on its profile and in the audit log | by eye |
 | Bots talking to each other forever | they get nothing of each other | `it/bots.rs` |
 
 Known limits: a hostile server that makes up a member can read what a bot writes by itself (not its answers), see
 [e2ee.md](e2ee.md#bots). A bot's owner reads what is sent to the bot. The list of commands is in clear, so a hostile server can offer
-commands that a bot does not have; the bot ignores them. The server sees who uses which bot and when.
+commands that a bot does not have; the bot ignores them. A bot that reads has the channel's key, so its program could pass
+that on, like any member's. A hostile server can keep from an app that an account is a bot; it then shows as a member, and gets keys
+where they are shared automatically. Apps from 1.5.1 and older believe the server on who reads. The server sees who uses which bot and when.
