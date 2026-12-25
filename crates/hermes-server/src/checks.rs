@@ -80,6 +80,12 @@ fn own_address(v6: bool) -> Option<IpAddr> {
     Some(socket.local_addr().ok()?.ip())
 }
 
+fn in_container() -> bool {
+    ["/.dockerenv", "/run/.containerenv"]
+        .iter()
+        .any(|file| std::path::Path::new(file).exists())
+}
+
 /// The address people in the same home network reach this machine at.
 pub fn home_address() -> Option<IpAddr> {
     own_address(false)
@@ -244,6 +250,10 @@ async fn reachable(config: &Config, running: bool) -> Vec<HealthCheck> {
 
 fn forward(behind_router: bool, port: u16) -> String {
     match (behind_router, home_address()) {
+        // In a container it is the container's own address, which no router knows.
+        (true, Some(_)) if in_container() => {
+            format!(", and forward it in the router to this computer, port {port}")
+        }
         (true, Some(ip)) => format!(", and forward it in the router to {ip}, port {port}"),
         _ => String::new(),
     }
