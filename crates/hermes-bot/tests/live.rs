@@ -331,7 +331,7 @@ async fn the_example_bots_work() {
     // The same bot with another script: its commands are replaced.
     let next = async |folder: &Folder, command: &'static str| {
         std::fs::write(k.dir.join("main.luau"), &folder.code["main.luau"]).unwrap();
-        let running = k.run();
+        let running = k.run().abort_handle();
         eventually(&k.alice, command, |s| {
             let bot = s.instance(&k.a).unwrap().bot(k.bot).unwrap();
             bot.commands.len() == 1 && bot.commands[0].name == command
