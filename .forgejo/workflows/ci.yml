@@ -125,6 +125,8 @@ jobs:
           save-if: ${{ forgejo.event_name != 'pull_request' && (forgejo.ref == 'refs/heads/main' || forgejo.ref == 'refs/heads/dev') }}
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy, hermes-bot alone (without what only the app needs)
+        run: cargo clippy -p hermes-bot --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked -- --skip timing_
       # Tests named `timing_*` depend on the runner's speed (shared runners stall now and then):
