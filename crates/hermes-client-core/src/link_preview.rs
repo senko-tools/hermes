@@ -4,7 +4,7 @@
 //! message. The site sees this device's address, as when the link is opened; the setting says so.
 //!
 //! Only `http` and `https` pages on the internet are fetched: never this computer or the local
-//! network (by address literal; a name that resolves there is not caught), also after a redirect.
+//! network (written as an address, or by a name that points there), also after a redirect.
 //! At most [`MAX_PAGE`] bytes of a page and [`MAX_IMAGE`] of a picture are read.
 
 use std::net::IpAddr;
@@ -53,34 +53,10 @@ pub fn previewable(url: &Url) -> bool {
     // An IPv6 address comes in brackets.
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = bare.parse::<IpAddr>() {
-        return public(ip);
+        return crate::net::public(ip);
     }
     let name = host.trim_end_matches('.').to_ascii_lowercase();
     !(name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local"))
-}
-
-fn public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            !(ip.is_loopback()
-                || ip.is_private()
-                || ip.is_link_local()
-                || ip.is_unspecified()
-                || ip.is_broadcast()
-                || ip.is_documentation()
-                // 100.64.0.0/10, shared address space.
-                || (ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64))
-        }
-        IpAddr::V6(ip) => {
-            let first = ip.segments()[0];
-            !(ip.is_loopback()
-                || ip.is_unspecified()
-                // fc00::/7 unique local, fe80::/10 link local.
-                || first & 0xfe00 == 0xfc00
-                || first & 0xffc0 == 0xfe80
-                || ip.to_ipv4_mapped().is_some_and(|v4| !public(IpAddr::V4(v4))))
-        }
-    }
 }
 
 /// The first web link in a message's text, without the punctuation around it.
@@ -102,7 +78,7 @@ fn client(timeout: Duration) -> Result<reqwest::Client, String> {
         crate::tls::client_config(crate::tls::Trust::Ca, true).map_err(|e| e.to_string())?;
     reqwest::Client::builder()
         .use_preconfigured_tls((*config).clone())
-        .dns_resolver(crate::net::Resolver)
+        .dns_resolver(crate::net::PublicResolver)
         .timeout(timeout)
         .user_agent(concat!(
             "hermes-client/",

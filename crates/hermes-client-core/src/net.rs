@@ -372,9 +372,112 @@ impl reqwest::dns::Resolve for Resolver {
     }
 }
 
+/// [`Resolver`] that knows only addresses on the internet: a public name can be made to point
+/// into the home network, and what a stranger's link asks for must not get there.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PublicResolver;
+
+impl reqwest::dns::Resolve for PublicResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs = only_public(resolve(&host, 0).await?)?;
+            let addrs: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+fn only_public(mut addrs: Vec<SocketAddr>) -> std::io::Result<Vec<SocketAddr>> {
+    addrs.retain(|a| public(a.ip()));
+    if addrs.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the name points into a local network",
+        ));
+    }
+    Ok(addrs)
+}
+
+/// Whether `ip` is an address on the internet: not this computer, a local network, or a range
+/// for special uses.
+pub fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            !(ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_broadcast()
+                || ip.is_documentation()
+                // This network, and everything reserved.
+                || a == 0
+                || a >= 240
+                // 100.64.0.0/10, shared address space.
+                || (a == 100 && b & 0xc0 == 64)
+                // 198.18.0.0/15, benchmarks.
+                || (a == 198 && b & 0xfe == 18))
+        }
+        IpAddr::V6(ip) => {
+            let s = ip.segments();
+            let v4 = |high: u16, low: u16| {
+                public(IpAddr::V4((u32::from(high) << 16 | u32::from(low)).into()))
+            };
+            match s {
+                // An IPv4 address in another form: mapped, compatible (with `::` and `::1`),
+                // NAT64 and 6to4.
+                [0, 0, 0, 0, 0, 0xffff | 0, high, low] => v4(high, low),
+                [0x64, 0xff9b, 0, 0, 0, 0, high, low] => v4(high, low),
+                [0x2002, high, low, ..] => v4(high, low),
+                // Only 2000::/3 is given out; unique local, link local and multicast are not in
+                // it. 2001:db8::/32 is for documentation.
+                [0x2001, 0xdb8, ..] => false,
+                [first, ..] => first & 0xe000 == 0x2000,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_that_points_home_is_not_followed() {
+        let home = [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.1.1",
+            "172.16.0.1",
+            "169.254.1.1",
+            "100.64.0.1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "::",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:192.168.1.1",
+            "64:ff9b::c0a8:101",
+            "2002:c0a8:101::1",
+            "ff02::1",
+        ];
+        for ip in home {
+            assert!(!public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "1.1.1.1",
+            "100.128.0.1",
+            "2606:4700:4700::1111",
+            "::ffff:1.1.1.1",
+        ] {
+            assert!(public(ip.parse().unwrap()), "{ip}");
+        }
+        let mixed = vec![addr("192.168.1.1:0"), addr("1.1.1.1:0")];
+        assert_eq!(only_public(mixed).unwrap(), [addr("1.1.1.1:0")]);
+        assert!(only_public(vec![addr("[fd00::1]:0")]).is_err());
+    }
 
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()
