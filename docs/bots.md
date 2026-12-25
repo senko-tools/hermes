@@ -304,7 +304,7 @@ Run a bot with one program at a time.
 | Work without a pause | 50 ms; waiting for a website or an answer doesn't count |
 | Storage | 1 MB |
 | Timers | 100 at once |
-| Removing, banning, timeouts | about one every two seconds, after a few at once |
+| Removing, banning, timeouts | half of the server's `actions_per_minute` in a minute |
 
 ## What a bot sees, and what protects you
 
