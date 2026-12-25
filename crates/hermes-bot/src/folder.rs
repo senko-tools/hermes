@@ -68,7 +68,10 @@ fn collect(
         let (path, inside) = (entry.path(), format!("{under}{name}"));
         if kind.is_dir() && !name.starts_with('.') && inside != DATA {
             collect(&path, &format!("{inside}/"), left, out)?;
-        } else if kind.is_file() && (name.ends_with(".luau") || name.ends_with(".lua")) {
+        } else if kind.is_file()
+            && !name.ends_with(".d.luau")
+            && (name.ends_with(".luau") || name.ends_with(".lua"))
+        {
             let text = std::fs::read_to_string(&path).map_err(|e| format!("{inside}: {e}"))?;
             *left = (left.checked_sub(text.len() as u64))
                 .ok_or("the bot's Luau files are larger than 4 MB together")?;
@@ -188,11 +191,13 @@ pub fn new(dir: &Path) -> Result<Folder, String> {
     if dir.join(main_file()).exists() || dir.join(SETTINGS).exists() {
         return Err(format!("there is a bot in {} already", dir.display()));
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let types = dir.join("types");
+    std::fs::create_dir_all(&types).map_err(|e| format!("{}: {e}", types.display()))?;
     let settings = serde_json::to_string_pretty(&Settings::default()).map_err(|e| e.to_string())?;
     for (name, text) in [
         (main_file().as_str(), include_str!("starter.luau")),
         (SETTINGS, format!("{settings}\n").as_str()),
+        ("types/bot.d.luau", include_str!("bot.d.luau")),
         // The key and what the bot keeps are nobody else's.
         (".gitignore", "bot.key\ndata/\n"),
     ] {

@@ -78,6 +78,10 @@ fn options() -> run::Options {
 
 /// Alice's server with her bot in it, and the bot's folder.
 async fn kitchen(name: &str) -> Kitchen {
+    kitchen_with(name, SCRIPT).await
+}
+
+async fn kitchen_with(name: &str, script: &str) -> Kitchen {
     let _ = tracing_subscriber::fmt()
         .with_env_filter("warn")
         .with_test_writer()
@@ -93,7 +97,7 @@ async fn kitchen(name: &str) -> Kitchen {
         .unwrap();
     let dir = server.dir.join("bot");
     let folder = folder::new(&dir).unwrap();
-    std::fs::write(dir.join("main.luau"), SCRIPT).unwrap();
+    std::fs::write(dir.join("main.luau"), script).unwrap();
     folder.write_key(&line).unwrap();
     Kitchen {
         server,
@@ -295,6 +299,59 @@ async fn a_bot_talks_in_direct_messages_and_ends_with_its_key() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     wait_for_window(&k.alice, &k.a, dm, "1 + 2 = 3, alice").await;
+}
+
+/// The bots in `examples/bots`, which the guide tells people to start from.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_example_bots_work() {
+    let example = |name: &str| {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/bots");
+        Folder::read(&dir.join(name)).unwrap()
+    };
+    let (dice, reminders, monitor) = (example("dice"), example("reminders"), example("monitor"));
+    assert_eq!(monitor.settings.home_network.len(), 1);
+
+    let k = kitchen_with("bot-dice", &dice.code["main.luau"]).await;
+    let running = k.run();
+    k.known(&k.alice, &k.a).await;
+    let say = async |typed: &str| k.ask(&k.alice, &k.a, k.channel, typed).await.unwrap();
+    say("/roll 3d2").await;
+    eventually(&k.alice, "three dice", |s| {
+        let window = s.instance(&k.a).unwrap().window(k.channel).unwrap();
+        let rolled = |t: &str| t.starts_with("alice rolled") && t.contains(" + ");
+        window.messages.iter().any(|m| rolled(&m.content))
+    })
+    .await;
+    say("/roll a lot").await;
+    hears(&k.alice, &k.a, k.channel, "Write it like").await;
+    say("/stats").await;
+    hears(&k.alice, &k.a, k.channel, "so far: 3").await;
+    running.abort();
+
+    // The same bot with another script: its commands are replaced.
+    let next = async |folder: &Folder, command: &'static str| {
+        std::fs::write(k.dir.join("main.luau"), &folder.code["main.luau"]).unwrap();
+        let running = k.run();
+        eventually(&k.alice, command, |s| {
+            let bot = s.instance(&k.a).unwrap().bot(k.bot).unwrap();
+            bot.commands.len() == 1 && bot.commands[0].name == command
+        })
+        .await;
+        running
+    };
+    let running = next(&reminders, "remind").await;
+    say("/remind soon tea").await;
+    hears(&k.alice, &k.a, k.channel, "Write the time like").await;
+    say("/remind 1s tea is ready").await;
+    hears(&k.alice, &k.a, k.channel, "in 1s").await;
+    wait_for_window(&k.alice, &k.a, k.channel, "alice: tea is ready").await;
+    running.abort();
+
+    // It may reach nothing here, which it says, and does not break on.
+    let _running = next(&monitor, "status").await;
+    say("/status").await;
+    let said = "Website: **no answer**\nMedia server: **no answer**";
+    wait_for_window(&k.alice, &k.a, k.channel, said).await;
 }
 
 /// The server hands out a key of its own for the bot, to read what people ask it: the app does
