@@ -43,7 +43,36 @@ pub(crate) struct DirectXDevices {
     pub(crate) device_context: ID3D11DeviceContext,
 }
 
+/// Hermes patch: devices made on another thread. The device and the factory are free-threaded
+/// (no `D3D11_CREATE_DEVICE_SINGLETHREADED`), and nothing uses the context before they are
+/// handed over.
+struct SendDevices(DirectXDevices);
+unsafe impl Send for SendDevices {}
+
+/// Hermes patch: the devices being made in the background ([`DirectXDevices::prepare`]).
+pub(crate) struct PendingDevices(std::thread::JoinHandle<Result<SendDevices>>);
+
+impl PendingDevices {
+    /// Waits for them; makes them here if the thread could not.
+    pub(crate) fn finish(self) -> Result<DirectXDevices> {
+        match self.0.join() {
+            Ok(Ok(devices)) => Ok(devices.0),
+            _ => DirectXDevices::new(),
+        }
+    }
+}
+
 impl DirectXDevices {
+    /// Hermes patch: starts making the devices, which takes hundreds of milliseconds, while the
+    /// app does the rest of its start. `None` if no thread could be started.
+    pub(crate) fn prepare() -> Option<PendingDevices> {
+        std::thread::Builder::new()
+            .name("gpu-start".into())
+            .spawn(|| DirectXDevices::new().map(SendDevices))
+            .ok()
+            .map(PendingDevices)
+    }
+
     pub(crate) fn new() -> Result<Self> {
         let debug_layer_available = check_debug_layer_available();
         let dxgi_factory =

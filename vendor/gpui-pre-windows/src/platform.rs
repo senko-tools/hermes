@@ -57,6 +57,8 @@ pub struct WindowsPlatform {
     initial_windowing: RefCell<Option<WindowingRequest>>,
     /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
     vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
+    /// Hermes patch: the DirectX devices being made since the start, taken by the first window.
+    pending_gpu: RefCell<Option<PendingDevices>>,
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
@@ -182,6 +184,7 @@ impl Drop for PowerRequest {
 
 impl WindowsPlatform {
     pub fn new(headless: bool) -> Result<Self> {
+        let pending_gpu = (!headless).then(DirectXDevices::prepare).flatten();
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
@@ -273,6 +276,7 @@ impl WindowsPlatform {
             raw_window_handles,
             initial_windowing: RefCell::new(None),
             vsync_stop: RefCell::new(None),
+            pending_gpu: RefCell::new(pending_gpu),
             headless,
             icon,
             background_executor,
@@ -382,7 +386,7 @@ impl WindowsPlatform {
     }
 
     fn is_windowed(&self) -> bool {
-        self.inner.state.directx_devices.borrow().is_some()
+        self.inner.state.directx_devices.borrow().is_some() || self.pending_gpu.borrow().is_some()
     }
 
     /// Connects in the initial windowing mode, before the app finishes launching.
@@ -398,10 +402,17 @@ impl WindowsPlatform {
             .take()
             .unwrap_or_else(|| WindowingRequest::Windowed(GraphicalEnvironment::detect()));
         let WindowingRequest::Windowed(environment) = request else {
+            self.pending_gpu.borrow_mut().take();
             return;
         };
         if let Err(error) = check_can_show_windows(&environment) {
             log::info!("starting headless: {error:#}");
+            self.pending_gpu.borrow_mut().take();
+            return;
+        }
+        // Hermes patch: the first window waits for them (`finish_gpu`), the rest of the start
+        // does not.
+        if self.pending_gpu.borrow().is_some() {
             return;
         }
         self.attach_gpu()
@@ -410,14 +421,28 @@ impl WindowsPlatform {
 
     /// Creates the DirectX devices that windows draw with, and starts vsync.
     fn attach_gpu(&self) -> Result<()> {
-        let devices = DirectXDevices::new().context("Creating DirectX devices")?;
+        let pending = self.pending_gpu.borrow_mut().take();
+        let devices = match pending {
+            Some(pending) => pending.finish(),
+            None => DirectXDevices::new(),
+        }
+        .context("Creating DirectX devices")?;
         *self.inner.state.directx_devices.borrow_mut() = Some(devices);
         self.begin_vsync_thread();
         Ok(())
     }
 
+    /// Hermes patch: takes over the devices made since the start, if nothing has yet.
+    fn finish_gpu(&self) -> Result<()> {
+        if self.pending_gpu.borrow().is_some() {
+            self.attach_gpu()?;
+        }
+        Ok(())
+    }
+
     /// Stops vsync and releases the DirectX devices. No window may be open.
     fn detach_gpu(&self) {
+        self.pending_gpu.borrow_mut().take();
         if let Some(stop) = self.vsync_stop.borrow_mut().take() {
             // Not joined: the thread can be sending this thread a message. It exits after its
             // next vsync, and drops its reference to the devices then.
@@ -761,6 +786,7 @@ impl Platform for WindowsPlatform {
         if !self.is_windowed() {
             return Err(anyhow!("cannot open windows while headless"));
         }
+        self.finish_gpu()?;
         let window = WindowsWindow::new(handle, options, self.generate_creation_info())?;
         let handle = window.get_raw_handle();
         self.raw_window_handles.write().push(TrackedWindow {

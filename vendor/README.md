@@ -6,7 +6,7 @@ leave them alone.
 
 | Crate | Version | Change |
 |---|---|---|
-| `gpui-pre-windows` | 0.3.12 | `src/shaders.hlsl`, `polychrome_sprite_fragment`; `src/platform.rs`, `begin_vsync_thread` + `hermes_covered` |
+| `gpui-pre-windows` | 0.3.12 | `src/shaders.hlsl`, `polychrome_sprite_fragment`; `src/platform.rs`, `begin_vsync_thread` + `hermes_covered`; `src/directx_devices.rs`, `PendingDevices`, taken by `finish_gpu` in `src/platform.rs` |
 | `gpui-pre-wgpu` | 0.3.12 | `src/shaders.wgsl`, `fs_poly_sprite` |
 | `gpui-pre-linux` | 0.3.12 | `src/linux/wayland/window.rs`, `hermes_hideable` + `hermes_set_hidden`; `src/linux.rs`, `set_wayland_window_hidden` and `activate_wayland_window` (a second launch's activation token) |
 
@@ -25,6 +25,10 @@ for inactive windows. So that a window nobody can see doesn't draw at that rate,
 in `platform.rs` does not invalidate a minimized window, and invalidates a window that is not in
 front and lies wholly under one other opaque window only every 250 ms (`hermes_covered`). Being
 covered by several windows together is not detected; such a window draws as usual.
+
+**Graphics start (round 58):** making the DirectX devices takes 350 ms and more, most of the time
+Hermes needs to open. `WindowsPlatform::new` starts it on a thread of its own, so fonts, theme and
+the rest of the app load meanwhile; opening the first window waits for it (`finish_gpu`).
 
 **Hiding to the tray on Wayland:** gpui has no way to hide a window, and on Wayland only the
 app's own toolkit can. `set_wayland_window_hidden` (called by `desktop/window.rs` with the
