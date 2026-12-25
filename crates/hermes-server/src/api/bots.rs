@@ -340,6 +340,7 @@ fn profile(cache: &Cache, bot: Id, about: Option<String>) -> Option<BotProfile> 
         owner: cache.users.get(&kept.owner)?.user.clone(),
         about,
         commands: kept.commands.clone(),
+        addable: false,
     })
 }
 
@@ -355,7 +356,11 @@ pub async fn get(
         name.parse::<Id>()
             .ok()
             .or_else(|| super::friends::find_by_handle(&cache, &name))
-            .filter(|&bot| cache.may_add_bot(bot, auth.user_id))
+            .filter(|bot| cache.bots.contains_key(bot))
+            .filter(|&bot| {
+                // One I can write with, too: that is where its commands are from then.
+                cache.may_add_bot(bot, auth.user_id) || cache.can_see_profile(auth.user_id, bot)
+            })
             .ok_or_else(|| {
                 Error::new(
                     ErrorCode::NotFound,
@@ -364,8 +369,10 @@ pub async fn get(
             })?
     };
     let (about, _) = db::users::bio_and_last_online(&state.db.read, bot).await?;
-    let found = profile(&state.cache(), bot, about);
-    found.map(Json).ok_or_else(unknown_bot)
+    let cache = state.cache();
+    let mut found = profile(&cache, bot, about).ok_or_else(unknown_bot)?;
+    found.addable = cache.may_add_bot(bot, auth.user_id);
+    Ok(Json(found))
 }
 
 fn space_bot(cache: &Cache, space: Id, bot: Id, about: Option<String>) -> Option<SpaceBot> {

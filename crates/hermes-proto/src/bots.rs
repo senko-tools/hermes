@@ -189,6 +189,9 @@ pub struct BotProfile {
     pub about: Option<String>,
     #[serde(default, deserialize_with = "crate::compat::lenient_vec")]
     pub commands: Vec<BotCommand>,
+    /// Whether whoever asks may add it to a server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub addable: bool,
 }
 
 /// `GET /spaces/{id}/bots`.

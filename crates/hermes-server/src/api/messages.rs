@@ -624,7 +624,7 @@ pub(super) async fn delete_as(
     if let Some(space_id) = t.space_id.filter(|_| !own) {
         audit::record(
             &mut tx,
-            &state,
+            state,
             space_id,
             user_id,
             AuditAction::MessageDelete,
