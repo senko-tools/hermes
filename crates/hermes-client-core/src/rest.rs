@@ -135,6 +135,61 @@ fn network(err: reqwest::Error) -> Error {
     Error::Network(text)
 }
 
+/// Why the server at `host` can't be used, in plain words with what to try, from the error of
+/// the first request to it.
+pub fn plain_words(host: &crate::address::HostPort, err: &Error) -> String {
+    let at = host.display();
+    let text = match err {
+        Error::Network(text) => text,
+        // Something answers, but not like Hermes.
+        Error::Decode(_) => {
+            return format!(
+                "There is something at {at}, but it is not a Hermes server. Check the address."
+            );
+        }
+        Error::Api(_) => return format!("{at}: {err}"),
+    };
+    let has = |any: &[&str]| any.iter().any(|t| text.contains(t));
+    // The numbers are what the system says in any language: Windows, Linux, macOS.
+    if has(&["could not look up", "dns error"]) {
+        format!(
+            "No server is called {}. Check the spelling. If it is right, look whether other \
+             websites open.",
+            host.host
+        )
+    } else if has(&["os error 10061", "os error 111)", "os error 61)"]) {
+        format!(
+            "Nothing answers at {at}. The server may be off, or it has another port: ask whoever \
+             runs it. If it is behind a website, add :443 to the address."
+        )
+    } else if has(&[
+        "timed out",
+        "deadline has elapsed",
+        "os error 10060",
+        "os error 110)",
+        "os error 60)",
+    ]) {
+        format!(
+            "{at} does not answer. The server may be off, or a firewall is in the way. Try again \
+             in a minute, then ask whoever runs it."
+        )
+    } else if has(&["InvalidContentType", "corrupt message"]) {
+        format!(
+            "{at} answers without encryption, so Hermes does not use it. The port may be wrong: \
+             ask whoever runs the server."
+        )
+    } else if has(&[
+        "os error 10051",
+        "os error 10065",
+        "os error 101)",
+        "os error 113)",
+    ]) {
+        "This computer can't get there. Look whether the internet connection works.".to_owned()
+    } else {
+        format!("{at}: {err}")
+    }
+}
+
 /// Percent-encodes one path segment or header value (everything but unreserved characters).
 pub fn encode(s: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
@@ -890,6 +945,12 @@ impl Rest {
     /// `features::SERVER_HEALTH`).
     pub async fn admin_health(&self) -> Result<hermes_proto::api::ServerHealth> {
         self.get("/admin/health").await
+    }
+
+    /// What the server's host should look at (instance admins; servers with
+    /// `features::SERVER_CHECKS`).
+    pub async fn admin_checks(&self) -> Result<Vec<hermes_proto::api::HealthCheck>> {
+        self.get("/admin/checks").await
     }
 
     pub async fn set_admin_settings(

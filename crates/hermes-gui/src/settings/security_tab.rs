@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::ui::{ButtonKind, Segment};
-use hermes_client_core::proto::api::ServerHealth;
+use hermes_client_core::proto::api::{HealthCheck, HealthLevel, ServerHealth};
 use hermes_client_core::proto::compat::features;
 use hermes_client_core::view::human_size;
 
@@ -247,14 +247,77 @@ impl Shell {
             },
         );
         self.load_admin_health(cx);
+        self.load_admin_checks(cx);
+    }
+
+    fn server_has(&self, inst: &InstanceId, feature: &str) -> bool {
+        self.core
+            .store()
+            .instance(inst)
+            .is_some_and(|s| s.has_feature(feature))
+    }
+
+    /// Has the server look at itself: seconds, as it tries its own public address.
+    fn load_admin_checks(&mut self, cx: &mut Context<Self>) {
+        let Some(inst) = self.account_instance() else {
+            return;
+        };
+        if !self.server_has(&inst, features::SERVER_CHECKS) {
+            return;
+        }
+        if let Some(page) = &mut self.settings {
+            page.admin_checks = Remote::Loading;
+        }
+        let core = self.core.clone();
+        self.run(
+            cx,
+            async move {
+                core.rest(&inst)?
+                    .admin_checks()
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            |this, result, _, cx| {
+                if let Some(page) = &mut this.settings {
+                    page.admin_checks = match result {
+                        Ok(checks) => Remote::Ready(checks),
+                        Err(err) => Remote::Failed(err),
+                    };
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    /// "Health": what the server's host should look at, and what to do about it.
+    fn checks_group(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
+        let again = crate::ui::button(
+            self,
+            "admin-checks-again",
+            "Check again",
+            ButtonKind::Secondary,
+            !matches!(page.admin_checks, Remote::Loading),
+            |this, _, cx| this.load_admin_checks(cx),
+            cx,
+        )
+        .into_any_element();
+        let rows = match &page.admin_checks {
+            Remote::Idle | Remote::Loading => vec![theme::skeleton("checks", 4)],
+            Remote::Failed(err) => vec![muted(err.clone())],
+            Remote::Ready(checks) => check_rows(checks),
+        };
+        section_with(
+            "Health",
+            "Whether people can reach this server, and what to look at.",
+            Some(again),
+            rows,
+        )
     }
 
     /// Whether the server of the open Administration page reports its health (#103).
     fn reports_health(&self, inst: &InstanceId) -> bool {
-        self.core
-            .store()
-            .instance(inst)
-            .is_some_and(|s| s.has_feature(features::SERVER_HEALTH))
+        self.server_has(inst, features::SERVER_HEALTH)
     }
 
     /// Loads the "Server health" numbers; the ones shown stay until the new ones arrive.
@@ -506,6 +569,10 @@ impl Shell {
                 ],
             )]
             .into_iter()
+            .chain(
+                self.server_has(&inst, features::SERVER_CHECKS)
+                    .then(|| self.checks_group(page, cx)),
+            )
             .chain(self.server_setting_groups(page, &inst, cx))
             .chain([group("Accounts", users), group("Log", log)])
             .chain(
@@ -546,6 +613,75 @@ impl Shell {
             },
         );
     }
+}
+
+/// What needs doing first, each with how; what is fine shares one line.
+fn check_rows(checks: &[HealthCheck]) -> Vec<AnyElement> {
+    let mut found: Vec<&HealthCheck> = checks
+        .iter()
+        .filter(|c| c.level != HealthLevel::Good)
+        .collect();
+    found.sort_by_key(|c| c.level != HealthLevel::Problem);
+    let row = |colour, title: String, text: String, fix: String| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .py(px(10.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .mt(px(7.))
+                    .size(px(8.))
+                    .rounded_full()
+                    .bg(colour),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(div().text_size(theme::body_size()).child(title))
+                    .child(
+                        div()
+                            .text_size(theme::secondary_size())
+                            .text_color(theme::text_secondary())
+                            .child(text),
+                    )
+                    .when(!fix.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(theme::secondary_size())
+                                .text_color(theme::text_tertiary())
+                                .child(fix),
+                        )
+                    }),
+            )
+            .into_any_element()
+    };
+    let mut rows: Vec<AnyElement> = found
+        .iter()
+        .map(|c| {
+            let colour = match c.level {
+                HealthLevel::Problem => theme::danger(),
+                _ => theme::warning(),
+            };
+            row(colour, c.about.clone(), c.text.clone(), c.fix.clone())
+        })
+        .collect();
+    let good: Vec<&str> = checks
+        .iter()
+        .filter(|c| c.level == HealthLevel::Good)
+        .map(|c| c.about.as_str())
+        .collect();
+    if !good.is_empty() {
+        let title = if found.is_empty() { "All good" } else { "Fine" };
+        let text = good.join(", ");
+        rows.push(row(theme::success(), title.into(), text, String::new()));
+    }
+    rows
 }
 
 /// The "Server health" rows, in plain words.

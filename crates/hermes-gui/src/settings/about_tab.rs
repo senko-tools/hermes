@@ -10,6 +10,46 @@ const ON_START: &str = "Check for updates on start";
 const AUTO: &str = "Auto-update";
 
 impl Shell {
+    /// Opens a page of the documentation in the browser.
+    pub(crate) fn open_guide(&mut self, page: &str, cx: &mut Context<Self>) {
+        let url = format!("{}/blob/main/docs/{page}", env!("CARGO_PKG_REPOSITORY"));
+        if let Err(err) = crate::open::url(&url) {
+            self.error(format!("could not open the browser: {err}"), cx);
+        }
+    }
+
+    /// A row that opens something: a page of the documentation, a folder.
+    fn open_row(
+        &self,
+        id: &'static str,
+        name: &str,
+        hint: &str,
+        label: &'static str,
+        open: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        setting_fit(
+            name,
+            hint,
+            crate::ui::button(
+                self,
+                id,
+                label,
+                ButtonKind::Secondary,
+                true,
+                move |this, _, cx| open(this, cx),
+                cx,
+            ),
+        )
+    }
+
+    fn open_folder(&mut self, dir: std::path::PathBuf, cx: &mut Context<Self>) {
+        let _ = std::fs::create_dir_all(&dir);
+        if let Err(err) = crate::open::path(&dir) {
+            self.error(format!("could not open {}: {err}", dir.display()), cx);
+        }
+    }
+
     /// "Check for updates" after the version: text, not a button, saying how the check went.
     fn update_link(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(update) = &self.update {
@@ -183,43 +223,57 @@ impl Shell {
                 cx,
             ),
         );
-        let logs = setting_fit(
+        let logs = self.open_row(
+            "about-logs",
             "Logs",
             "Dated log files from this device.",
-            crate::ui::button(
-                self,
-                "about-logs",
-                "Open folder",
-                ButtonKind::Secondary,
-                true,
-                |this, _, cx| {
-                    if let Some(paths) = this.core.paths() {
-                        let dir = paths.logs();
-                        let _ = std::fs::create_dir_all(&dir);
-                        if let Err(err) = crate::open::path(&dir) {
-                            this.error(format!("could not open {}: {err}", dir.display()), cx);
-                        }
-                    }
-                },
-                cx,
-            ),
+            "Open folder",
+            |this, cx| {
+                if let Some(dir) = this.core.paths().map(|p| p.logs()) {
+                    this.open_folder(dir, cx);
+                }
+            },
+            cx,
         );
-        let project = setting_fit(
+        let config = self.open_row(
+            "about-config",
+            "Settings file",
+            "config.toml has every setting with what it is for. Restart Hermes after editing it.",
+            "Open folder",
+            |this, cx| {
+                if let Some(dir) = this.core.paths().map(|p| p.dir.clone()) {
+                    this.open_folder(dir, cx);
+                }
+            },
+            cx,
+        );
+        let guide = self.open_row(
+            "about-guide",
+            "User guide",
+            "How everything works.",
+            "Open",
+            |this, cx| this.open_guide("user-guide.md", cx),
+            cx,
+        );
+        let trouble = self.open_row(
+            "about-trouble",
+            "Troubleshooting",
+            "What to do when something does not work.",
+            "Open",
+            |this, cx| this.open_guide("troubleshooting.md", cx),
+            cx,
+        );
+        let project = self.open_row(
+            "about-project",
             "Project page",
             "Source code, issues and releases.",
-            crate::ui::button(
-                self,
-                "about-project",
-                "Open",
-                ButtonKind::Secondary,
-                true,
-                |this, _, cx| {
-                    if let Err(err) = crate::open::url(env!("CARGO_PKG_REPOSITORY")) {
-                        this.error(format!("could not open the browser: {err}"), cx);
-                    }
-                },
-                cx,
-            ),
+            "Open",
+            |this, cx| {
+                if let Err(err) = crate::open::url(env!("CARGO_PKG_REPOSITORY")) {
+                    this.error(format!("could not open the browser: {err}"), cx);
+                }
+            },
+            cx,
         );
         page_body(
             "About",
@@ -227,7 +281,7 @@ impl Shell {
             vec![
                 // Who this is, on its own above the cards.
                 div().py(px(8.)).child(header).into_any_element(),
-                group("Help", vec![debug, logs, project]),
+                group("Help", vec![guide, trouble, debug, logs, config, project]),
             ],
         )
     }

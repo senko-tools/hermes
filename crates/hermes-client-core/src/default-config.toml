@@ -11,7 +11,7 @@
 # address = "chat.example.com"
 
 [general]
-# Which theme to use: "dark", "light", "neko", or a file from the themes folder.
+# Which theme to use: "dark", "light", "high-contrast", "neko", or a file from the themes folder.
 theme = "dark"
 # Start in the tray, without a window.
 start_minimized = false

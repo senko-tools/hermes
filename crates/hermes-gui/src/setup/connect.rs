@@ -3,6 +3,7 @@
 
 use hermes_client_core::address::{AddTarget, HostPort, InviteLink};
 use hermes_client_core::proto::models::Invite;
+use hermes_client_core::rest::plain_words;
 use hermes_client_core::{CertStatus, Core, CoreError, InstanceId};
 
 use super::{Account, NEEDS_CODE, PENDING_DELETION, Probed, Tab};
@@ -22,10 +23,13 @@ pub async fn probe(core: Core, input: String) -> Result<Probed, String> {
     if let Some(fp) = fingerprint {
         core.trust_invite_fingerprint(&host, fp)?;
     }
-    let probe = core
-        .probe_instance(&host)
-        .await
-        .map_err(|e| format!("{}: {e}", host.display()))?;
+    let probe = core.probe_instance(&host).await.map_err(|e| match e {
+        CoreError::Rest(err) => {
+            tracing::info!("no answer from {}: {err}", host.display());
+            plain_words(&host, &err)
+        }
+        e => format!("{}: {e}", host.display()),
+    })?;
     let preview = match (&probe.cert, &invite) {
         (CertStatus::Trusted | CertStatus::Pinned, Some(code)) => {
             preview(core, host, code.clone()).await

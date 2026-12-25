@@ -36,6 +36,17 @@ impl Shell {
         self.finish(built);
     }
 
+    /// A server of one's own for the list Setup offers.
+    pub fn open_form_add_known_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = Form::new(Purpose::AddKnownServer, "Add a server to the list", "Add")
+            .text("You can pick it by name when you add an account.");
+        self.close_later("form", |s| s.form = None, cx);
+        let built = Self::fields(form, window, cx)
+            .text("Name", "e.g. Friends", "")
+            .text("Address", "chat.example.com", "");
+        self.finish(built);
+    }
+
     pub fn open_form_create_channel(
         &mut self,
         inst: InstanceId,

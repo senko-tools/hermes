@@ -155,7 +155,28 @@ async fn bad_address_is_an_error_in_the_dialog() {
             .await
             .is_err()
     );
-    assert!(setup::probe(core, "127.0.0.1:1".into()).await.is_err());
+    let why = async |address: &str| {
+        setup::probe(core.clone(), address.into())
+            .await
+            .expect_err("no server there")
+    };
+    let nothing = why("127.0.0.1:1").await;
+    assert!(nothing.contains("Nothing answers at"), "{nothing}");
+    let no_name = why("nowhere.invalid").await;
+    assert!(no_name.contains("No server is called"), "{no_name}");
+    // A web server without encryption.
+    let plain = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = plain.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        while let Ok((mut stream, _)) = plain.accept().await {
+            // Read first: closing with something unread would reset the connection.
+            let _ = stream.read(&mut [0; 4096]).await;
+            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+        }
+    });
+    let plain = why(&address).await;
+    assert!(plain.contains("without encryption"), "{plain}");
 }
 
 #[tokio::test]

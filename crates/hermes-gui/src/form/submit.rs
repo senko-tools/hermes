@@ -132,6 +132,7 @@ impl Shell {
         match form.purpose.clone() {
             Purpose::Poll(key) => self.submit_poll(form, key, window, cx),
             purpose @ (Purpose::JoinServer
+            | Purpose::AddKnownServer
             | Purpose::CreateSpace(_)
             | Purpose::CreateInvite { .. }
             | Purpose::Nickname { .. }
@@ -230,6 +231,16 @@ impl Shell {
                         });
                     }
                 }
+            }
+            Purpose::AddKnownServer => {
+                let server = hermes_client_core::servers::ServerEntry {
+                    name: form.required(0, "a name", cx)?,
+                    address: form.required(1, "an address", cx)?,
+                };
+                hermes_client_core::address::HostPort::parse(&server.address)
+                    .map_err(|e| e.to_string())?;
+                self.set_config(|c| c.servers.push(server), cx);
+                self.form_done(Ok(String::new()), cx);
             }
             Purpose::CreateSpace(inst) => {
                 let name = form.required(0, "a name", cx)?;

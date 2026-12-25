@@ -92,44 +92,36 @@ impl Shell {
             .into_any_element(),
         );
         body.push(
-            paragraph(
-                "Your account lives on a server, run by someone you trust or by yourself. Were \
-                 you invited? Then choose the second option and paste the link.",
-            )
-            .into_any_element(),
+            paragraph("Your account lives on a server, run by someone you trust or by yourself.")
+                .into_any_element(),
         );
         if state.known.is_empty() {
             body.pop();
             body.push(paragraph("Paste an invite link or an address.").into_any_element());
         } else {
-            let mut options: Vec<(SharedString, Option<SharedString>)> = state
-                .known
-                .iter()
-                .map(|s| {
-                    (
-                        SharedString::from(s.name.clone()),
-                        Some(SharedString::from(s.host.display())),
-                    )
-                })
-                .collect();
-            options.push((
-                "Another server, or an invite link".into(),
-                Some("Its address, or the link someone sent you".into()),
-            ));
-            let known = state.known.len();
+            let mut options: Vec<(SharedString, Option<SharedString>)> = vec![(
+                "I have an invite link or an address".into(),
+                Some("Paste what someone sent you".into()),
+            )];
+            options.extend(state.known.iter().map(|s| {
+                (
+                    SharedString::from(s.name.clone()),
+                    Some(SharedString::from(s.host.display())),
+                )
+            }));
             body.push(
                 crate::ui::radio_list(
                     self,
                     "setup-server",
                     options,
-                    Some(state.chosen.unwrap_or(known)),
+                    Some(state.chosen.map_or(0, |n| n + 1)),
                     move |this, n, window, cx| {
                         if let Some(dialog) = &mut this.add_instance
                             && !dialog.busy
                         {
-                            dialog.chosen = (n < known).then_some(n);
+                            dialog.chosen = n.checked_sub(1);
                             dialog.error = None;
-                            if n == known {
+                            if n == 0 {
                                 dialog
                                     .address
                                     .clone()
@@ -164,7 +156,13 @@ impl Shell {
         .disabled(state.busy)
         .on_click(|this, _, cx| this.submit_address(cx))
         .render(self, cx);
+        let host_your_own = crate::ui::text_link(self, "setup-host", "Host your own", cx)
+            .text_size(theme::secondary_size())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.open_guide("self-hosting.md", cx);
+            }));
         body.push(buttons(vec![
+            host_your_own.into_any_element(),
             spacer(),
             self.setup_cancel(if state.first { "Not now" } else { "Cancel" }, cx),
             go.into_any_element(),

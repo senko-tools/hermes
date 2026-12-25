@@ -292,6 +292,8 @@ pub struct SettingsPage {
     admin_settings: Option<hermes_client_core::proto::api::AdminSettings>,
     /// The Administration page's "Server health" numbers (#103).
     admin_health: Remote<hermes_client_core::proto::api::ServerHealth>,
+    /// What the server says its host should look at.
+    admin_checks: Remote<Vec<hermes_client_core::proto::api::HealthCheck>>,
     /// The audio device dropdowns, once the Voice & Audio tab has listed the devices.
     device_selects: Option<DeviceSelects>,
     /// The audio devices are being listed (a click or the timer then does not list them again).

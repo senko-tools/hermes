@@ -124,6 +124,55 @@ impl Shell {
         )
     }
 
+    /// The servers of my own that Setup offers by name. Not in a portable folder: there the list
+    /// does not count (`hermes_client_core::servers`).
+    fn known_servers_group(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.core.paths().is_some_and(|p| p.portable) {
+            return None;
+        }
+        let rows = (self.config.servers.iter().enumerate())
+            .map(|(n, server)| {
+                setting_fit(
+                    &server.name,
+                    &server.address,
+                    crate::ui::button(
+                        self,
+                        format!("known-server-{n}"),
+                        "Remove",
+                        ButtonKind::Secondary,
+                        true,
+                        move |this, _, cx| {
+                            this.set_config(
+                                |c| {
+                                    if n < c.servers.len() {
+                                        c.servers.remove(n);
+                                    }
+                                },
+                                cx,
+                            )
+                        },
+                        cx,
+                    ),
+                )
+            })
+            .collect();
+        let add = crate::ui::button(
+            self,
+            "known-server-add",
+            "Add a server",
+            ButtonKind::Secondary,
+            true,
+            |this, window, cx| this.open_form_add_known_server(window, cx),
+            cx,
+        );
+        Some(section_with(
+            "Servers to pick from",
+            "Your own, offered by name when you add an account.",
+            Some(add.into_any_element()),
+            rows,
+        ))
+    }
+
     /// One account on this computer (#100): its colour, my picture and status there, my name,
     /// and what it is (`hint`); its buttons on the right.
     fn account_row(
@@ -349,6 +398,7 @@ impl Shell {
         groups.push(self.devices_group(page, cx));
         groups.push(self.data_group(&inst, cx));
         groups.push(self.accounts_group(cx));
+        groups.extend(self.known_servers_group(cx));
         page_body("Account", None, groups)
     }
 

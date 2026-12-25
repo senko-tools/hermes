@@ -261,7 +261,8 @@ impl Shell {
         let known = servers::known(&self.config, portable);
         // A saved or typed address picks the server of that name, if it is one.
         let chosen = if input.trim().is_empty() {
-            (!known.is_empty()).then_some(0)
+            // Most people come with an invite; the first account here is asked for it first.
+            (!known.is_empty() && !first).then_some(0)
         } else {
             match AddTarget::parse(&input) {
                 Ok(AddTarget::Address(host)) => known.iter().position(|s| s.host == host),

@@ -99,6 +99,8 @@ pub enum Purpose {
     CreateSpace(InstanceId),
     /// Joining a server with an invite link (#17).
     JoinServer,
+    /// A server to pick by name when adding an account (`[[servers]]`).
+    AddKnownServer,
     /// A text or voice channel, at the top level or in a category.
     CreateChannel {
         inst: InstanceId,

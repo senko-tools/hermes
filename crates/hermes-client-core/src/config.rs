@@ -1541,6 +1541,25 @@ mode = \"push_to_talk\"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `docs/settings-app.md` is made from the template: `UPDATE_DOCS=1 cargo test` writes it.
+    #[test]
+    fn the_documentation_lists_these_settings() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/settings-app.md");
+        let page = format!(
+            "# Settings of the app\n\n\
+             <!-- Made from crates/hermes-client-core/src/default-config.toml by \
+             `UPDATE_DOCS=1 cargo test -p hermes-client-core`; don't edit it here. -->\n\n\
+             `config.toml` with every setting, its default and what it is for. *Settings → About → \
+             Settings file* opens its folder.\n\n\
+             ```toml\n{DEFAULT_CONFIG}```\n"
+        );
+        if std::env::var_os("UPDATE_DOCS").is_some() {
+            std::fs::write(path, &page).unwrap();
+        }
+        let there = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        assert_eq!(there, page, "run it once with UPDATE_DOCS=1");
+    }
+
     #[test]
     fn a_mistyped_line_does_not_cost_the_accounts() {
         let text = "[general]\ntheme = \"light\nlog_days = \"many\"\nstatus_seconds = 9\n\n\

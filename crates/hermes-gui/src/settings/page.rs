@@ -310,6 +310,7 @@ impl Shell {
             admin_log: Remote::Idle,
             admin_settings: None,
             admin_health: Remote::Idle,
+            admin_checks: Remote::Idle,
             device_selects: None,
             devices_listing: false,
             device_poll: 0,
