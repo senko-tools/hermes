@@ -41,6 +41,9 @@ pub mod features {
     /// `GET /admin/health`: numbers about the running server for instance admins.
     pub const SERVER_HEALTH: &str = "server_health";
 
+    /// `GET /admin/checks`: whether people can reach the server, its certificate, room and backup.
+    pub const SERVER_CHECKS: &str = "server_checks";
+
     /// A device can ask for all its channel keys at once (`POST /users/@me/key-requests`), a
     /// request stays until every key came, and wrong keys can be turned down.
     pub const KEY_SAFETY: &str = "key_safety";
@@ -73,6 +76,7 @@ pub mod features {
         INSTANCE_OWNER,
         KEY_RECOVERY,
         SERVER_HEALTH,
+        SERVER_CHECKS,
         KEY_SAFETY,
         EASY_SIGN_IN,
         CUSTOM_EMOJI,

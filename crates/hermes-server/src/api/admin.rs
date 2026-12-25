@@ -102,6 +102,19 @@ pub async fn health(
     Ok(Json(crate::health::report(&state)))
 }
 
+/// `GET /admin/checks`.
+pub async fn checks(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+) -> ApiResult<Json<Vec<hermes_proto::api::HealthCheck>>> {
+    require_admin(&state, auth.user_id)?;
+    let mut config = (*state.config()).clone();
+    config.registration.mode = state.registration_mode();
+    Ok(Json(
+        crate::checks::run(&config, Some(&state.db.read), true).await,
+    ))
+}
+
 pub async fn settings(
     State(state): State<Arc<AppState>>,
     auth: Auth,

@@ -40,33 +40,65 @@ pub async fn check(config: &Config) -> Result<(), String> {
 
 async fn run(config: &Config) -> Result<(), String> {
     let addr = target(config);
+    let name = addr.ip().to_string();
+    let tls = (config.tls.mode != TlsMode::Off).then_some(name.as_str());
+    ask(addr, tls).await.map(|_| ())
+}
+
+/// Whether Hermes answers at `addr`, over TLS as `tls` if given; the certificate it showed.
+/// `Err` says why not.
+pub async fn answers(
+    addr: SocketAddr,
+    tls: Option<&str>,
+) -> Result<Option<CertificateDer<'static>>, String> {
+    tokio::time::timeout(TIMEOUT, ask(addr, tls))
+        .await
+        .map_err(|_| format!("no answer from {addr} within {} s", TIMEOUT.as_secs()))?
+}
+
+async fn ask(
+    addr: SocketAddr,
+    tls: Option<&str>,
+) -> Result<Option<CertificateDer<'static>>, String> {
     let tcp = TcpStream::connect(addr)
         .await
         .map_err(|err| format!("could not connect to {addr}: {err}"))?;
-    let response = match config.tls.mode {
-        TlsMode::Off => request(tcp).await?,
-        TlsMode::SelfSigned | TlsMode::Files => {
+    let host = tls.unwrap_or("localhost");
+    let (response, certificate) = match tls {
+        None => (request(tcp, host).await?, None),
+        Some(name) => {
             let connector = TlsConnector::from(Arc::new(client_config()?));
-            let name = ServerName::IpAddress(addr.ip().into());
+            let name = ServerName::try_from(name.to_owned()).map_err(|e| e.to_string())?;
             let tls = connector
                 .connect(name, tcp)
                 .await
                 .map_err(|err| format!("TLS handshake with {addr} failed: {err}"))?;
-            request(tls).await?
+            let certificate = (tls.get_ref().1.peer_certificates())
+                .and_then(|chain| chain.first())
+                .map(|cert| cert.clone().into_owned());
+            (request(tls, host).await?, certificate)
         }
     };
     let (status, body) = response.split_once("\r\n\r\n").unwrap_or((&response, ""));
     let status = status.lines().next().unwrap_or_default();
     if status.split_whitespace().nth(1) == Some("200") && body.trim() == "ok" {
-        Ok(())
+        Ok(certificate)
     } else {
         Err(format!("unexpected answer from {addr}: {status:?}"))
     }
 }
 
-async fn request<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) -> Result<String, String> {
+async fn request<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    host: &str,
+) -> Result<String, String> {
+    let host = match host.parse::<std::net::Ipv6Addr>() {
+        Ok(ip) => format!("[{ip}]"),
+        Err(_) => host.to_owned(),
+    };
+    let request = format!("GET /healthz HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
     stream
-        .write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .write_all(request.as_bytes())
         .await
         .map_err(|err| format!("could not send the request: {err}"))?;
     let mut response = Vec::new();
@@ -81,7 +113,7 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) -> Result<Str
     Ok(String::from_utf8_lossy(&response).into_owned())
 }
 
-fn client_config() -> Result<ClientConfig, String> {
+pub fn client_config() -> Result<ClientConfig, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()

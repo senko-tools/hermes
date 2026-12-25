@@ -628,7 +628,7 @@ pub fn load(path: &Path) -> Result<Loaded, ConfigError> {
     let config = figment(path, file_found, server_port)
         .extract::<Config>()
         .map_err(|err| ConfigError {
-            errors: err.into_iter().map(|e| e.to_string()).collect(),
+            errors: err.into_iter().map(|e| explain(&e)).collect(),
         })?;
     let (errors, warnings) = config.check();
     if !errors.is_empty() {
@@ -639,6 +639,28 @@ pub fn load(path: &Path) -> Result<Loaded, ConfigError> {
         file_found,
         warnings,
     })
+}
+
+/// What figment found wrong, with a guess for a misspelled name.
+fn explain(err: &figment::Error) -> String {
+    let figment::error::Kind::UnknownField(name, known) = &err.kind else {
+        return err.to_string();
+    };
+    let mut path = err.path.clone();
+    if path.last() != Some(name) {
+        path.push(name.clone());
+    }
+    let from = (err.metadata.as_ref())
+        .map(|m| match &m.source {
+            Some(source) => format!(" in {source}"),
+            None => format!(" in the {}", m.name),
+        })
+        .unwrap_or_default();
+    let meant = match hermes_proto::closest::closest(name, known.iter().copied()) {
+        Some(near) => format!("; did you mean `{near}`?"),
+        None => String::new(),
+    };
+    format!("there is no setting `{}`{from}{meant}", path.join("."))
 }
 
 fn figment(path: &Path, file_found: bool, server_port: Option<u16>) -> Figment {
@@ -1179,13 +1201,15 @@ mod tests {
         jail(|jail| {
             jail.create_file(FILE, "[network]\nprot = 7800")?;
             let errors = load_err();
-            assert!(errors[0].contains("prot"), "{errors:?}");
+            assert!(errors[0].contains("`network.prot`"), "{errors:?}");
+            assert!(errors[0].contains("did you mean `port`?"), "{errors:?}");
             Ok(())
         });
         jail(|jail| {
             jail.set_env("HERMES__NETWROK__PORT", 7800);
             let errors = load_err();
-            assert!(errors[0].contains("netwrok"), "{errors:?}");
+            assert!(errors[0].contains("`netwrok`"), "{errors:?}");
+            assert!(errors[0].contains("did you mean `network`?"), "{errors:?}");
             Ok(())
         });
     }

@@ -65,7 +65,7 @@ pub fn sender(from: &str) -> Result<(String, String), String> {
 }
 
 /// What a test mail was sent with: another server or sender has to be tested again.
-fn setup(config: &Config) -> String {
+pub(crate) fn setup(config: &Config) -> String {
     let email = &config.email;
     format!(
         "{}:{} {} {}",

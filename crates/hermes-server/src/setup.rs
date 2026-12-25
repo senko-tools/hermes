@@ -41,8 +41,8 @@ pub async fn first_start(
 fn print_banner(link: &str) {
     let rule = "=".repeat(66);
     println!(
-        "{rule}\n Hermes first-time setup\n Open this link in the Hermes client to create the \
-         OWNER account:\n {link}\n (single use, valid for 24 hours; run `hermes-server invite \
+        "{rule}\n Hermes first-time setup\n Start the Hermes app, choose \"I have an invite link or an address\" and\n paste this \
+         link to create the OWNER account:\n {link}\n (single use, valid for 24 hours; run `hermes-server invite \
          create`\n  for a new one)\n{rule}"
     );
 }

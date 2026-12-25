@@ -1,9 +1,11 @@
 //! Command line interface (PLAN.md section 9.1).
 
 pub mod channels;
-mod healthcheck;
+mod doctor;
+pub(crate) mod healthcheck;
 pub mod updates;
 mod user;
+mod wizard;
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -21,7 +23,7 @@ use crate::config::{self, Config, TlsMode};
 use crate::state::AppState;
 use crate::time::{SECOND_MS, now_ms};
 use crate::tls::{self, Tls};
-use crate::{invites, server, setup};
+use crate::{config_file, invites, server, setup};
 
 #[derive(Debug, Parser)]
 #[command(name = "hermes-server", version, about = "Hermes chat server")]
@@ -44,6 +46,13 @@ pub struct Cli {
 pub enum Command {
     /// Start the server.
     Run,
+    /// Ask what the server needs to know, and write the config file.
+    Setup,
+    /// Look at everything that commonly goes wrong, and say what to do about it.
+    Doctor,
+    /// Work on the config file: update.
+    #[command(subcommand)]
+    Config(ConfigCommand),
     /// Write a commented default config file and exit.
     Init,
     /// Validate the config and print the effective values.
@@ -76,6 +85,13 @@ pub enum Command {
     Updates(updates::UpdatesArgs),
     /// Print the version.
     Version,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Add the settings the file does not have, with their defaults and comments. What is there
+    /// stays, and a copy of the file is kept.
+    Update,
 }
 
 #[derive(Debug, Subcommand)]
@@ -149,6 +165,9 @@ pub fn run() -> ExitCode {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Run) {
         Command::Run => run_server(&cli.config),
+        Command::Setup => wizard::run(&cli.config),
+        Command::Doctor => doctor::run(&cli.config),
+        Command::Config(ConfigCommand::Update) => update_config(&cli.config),
         Command::Init => init(&cli.config),
         Command::CheckConfig => check_config(&cli.config),
         Command::Invite(InviteCommand::Create {
@@ -170,13 +189,37 @@ pub fn run() -> ExitCode {
 }
 
 fn run_server(path: &Path) -> ExitCode {
+    if wizard::offered(path)
+        && let Some(stop) = wizard::offer(path)
+    {
+        return stop;
+    }
     let Some(loaded) = load_or_report(path) else {
         return ExitCode::FAILURE;
     };
     crate::logging::init(&loaded.config.log);
     if !loaded.file_found {
+        // Every setting is then there to be found. Not being able to write it is no reason to stop.
+        match write_template(path) {
+            Ok(()) => tracing::info!(
+                "wrote {} with every setting at its default; environment variables win over it",
+                path.display()
+            ),
+            Err(err) => tracing::info!(
+                "using defaults and environment variables: there is no {}, and it could not be \
+                 written ({err})",
+                path.display()
+            ),
+        }
+    } else if let Ok(new) = fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| config_file::missing(&text))
+        && !new.is_empty()
+    {
         tracing::info!(
-            "config file {} not found, using defaults and environment variables",
+            "{} settings are not in {} and have their defaults; `hermes-server config update` \
+             adds them",
+            new.len(),
             path.display()
         );
     }
@@ -397,6 +440,8 @@ fn backup(path: &Path, output: &Path) -> ExitCode {
     let data_dir = loaded.config.storage.data_dir;
     match runtime.block_on(crate::db::backup(&data_dir, output)) {
         Ok(()) => {
+            // For `doctor`; the backup is fine without it.
+            let _ = fs::write(data_dir.join(crate::checks::BACKUP_MARK), "");
             println!(
                 "Wrote a copy of {} to {}",
                 data_dir.join(crate::db::DB_FILE).display(),
@@ -508,6 +553,40 @@ fn write_template(path: &Path) -> std::io::Result<()> {
     file.write_all(config::DEFAULT_TEMPLATE.as_bytes())
 }
 
+fn update_config(path: &Path) -> ExitCode {
+    let done = fs::read_to_string(path)
+        .map_err(|err| err.to_string())
+        .and_then(|text| {
+            let new = config_file::missing(&text)?;
+            if new.is_empty() {
+                return Ok((new, None));
+            }
+            let kept = config_file::replace(path, &config_file::completed(&text)?)
+                .map_err(|err| err.to_string())?;
+            Ok((new, kept))
+        });
+    match done {
+        Ok((new, _)) if new.is_empty() => {
+            println!("{} has every setting.", path.display());
+            ExitCode::SUCCESS
+        }
+        Ok((new, kept)) => {
+            println!("Added to {}:", path.display());
+            for key in new {
+                println!("  {key}");
+            }
+            if let Some(kept) = kept {
+                println!("The file as it was is {}.", kept.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("{}: {err}", path.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn check_config(path: &Path) -> ExitCode {
     let Some(loaded) = load_or_report(path) else {
         return ExitCode::FAILURE;
@@ -520,8 +599,23 @@ fn check_config(path: &Path) -> ExitCode {
             path.display()
         );
     }
-    println!("# Effective values (file + environment):\n");
-    print!("{}", effective_toml(&loaded.config));
+    let (config, changed) = match doctor::as_running(&loaded.config) {
+        Some((config, changed)) => (config, Some(changed)),
+        None => (loaded.config.clone(), None),
+    };
+    let mut keys: Vec<String> = Vec::new();
+    if let Some(changed) = &changed {
+        keys.extend(changed.registration.map(|_| "registration.mode".to_owned()));
+        keys.extend(changed.values.keys().cloned());
+    }
+    if !keys.is_empty() {
+        println!(
+            "# Changed in the app, which wins over the file: {}",
+            keys.join(", ")
+        );
+    }
+    println!("# Effective values (file, environment, app):\n");
+    print!("{}", effective_toml(&config));
     if !loaded.warnings.is_empty() {
         eprintln!("\nWarnings:");
         for warning in &loaded.warnings {

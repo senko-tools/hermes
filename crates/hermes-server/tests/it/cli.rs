@@ -607,3 +607,50 @@ fn user_commands_change_accounts() {
     let output = server(dir.path()).arg("version").output().unwrap();
     assert!(stdout(&output).starts_with("hermes-server "));
 }
+
+/// `config update` adds what a newer version brought, and `doctor` finds what is wrong without
+/// changing anything.
+#[test]
+fn doctor_and_config_update() {
+    let dir = TempDir::new("doctor");
+    let path = dir.path().join("hermes.toml");
+    // Taken by this test: the server can't have it.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let mine = format!(
+        "# mine\n[network]\nbind = \"127.0.0.1\"\nport = {port}\n[instance]\npublic_host = \"nowhere.invalid\"\n"
+    );
+    std::fs::write(&path, &mine).unwrap();
+
+    let output = server(dir.path()).arg("doctor").output().unwrap();
+    let out = stdout(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(out.contains("already in use by another program"), "{out}");
+    assert!(out.contains("nowhere.invalid leads nowhere"), "{out}");
+    assert!(out.contains("config update"), "{out}");
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 1, "it only reads");
+
+    let output = server(dir.path())
+        .args(["config", "update"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("voice.public_port"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.starts_with("# mine\n[network]\nbind = \"127.0.0.1\"\n"),
+        "{text}"
+    );
+    let kept = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| *p != path)
+        .expect("a copy");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), mine);
+    let output = server(dir.path())
+        .args(["config", "update"])
+        .output()
+        .unwrap();
+    assert!(stdout(&output).contains("has every setting"));
+}

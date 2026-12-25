@@ -395,6 +395,30 @@ pub struct ServerHealth {
     pub storage: StorageHealth,
 }
 
+/// `GET /admin/checks` (instance admins): what a host should know, and what to do about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthCheck {
+    pub level: HealthLevel,
+    /// What was looked at: `Voice`, `Backup`.
+    pub about: String,
+    pub text: String,
+    /// What to do; empty when nothing.
+    #[serde(default)]
+    pub fix: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthLevel {
+    Good,
+    /// Worth a look.
+    Advice,
+    /// Something does not work.
+    Problem,
+    #[serde(other)]
+    Unknown,
+}
+
 /// The gateway part of [`ServerHealth`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

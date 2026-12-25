@@ -360,6 +360,11 @@ fn write_file(path: &Path, contents: &str, private: bool) -> Result<(), TlsError
     fs::rename(&tmp, path).map_err(io_err("write", path))
 }
 
+/// The certificate in the PEM file `path` that is for this server.
+pub fn first_certificate(path: &Path) -> Result<CertificateDer<'static>, TlsError> {
+    Ok(read_chain(path)?.swap_remove(0))
+}
+
 fn read_chain(path: &Path) -> Result<Vec<CertificateDer<'static>>, TlsError> {
     let chain = CertificateDer::pem_file_iter(path)
         .and_then(|iter| iter.collect::<Result<Vec<_>, _>>())

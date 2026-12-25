@@ -53,6 +53,17 @@ async fn admins_see_the_server_health() {
         .await
         .err(403, "MISSING_PERMISSION");
     server
+        .get("/admin/checks", Some(&alice))
+        .await
+        .err(403, "MISSING_PERMISSION");
+    let checks = server.get("/admin/checks", Some(&owner)).await.ok();
+    let about = |what: &str| {
+        let mut found = checks.as_array().unwrap().iter();
+        found.find(|c| c["about"] == what).cloned()
+    };
+    assert_eq!(about("Backup").unwrap()["level"], "advice", "{checks}");
+    assert!(about("Registration").is_some(), "{checks}");
+    server
         .get("/admin/health", None)
         .await
         .err(401, "UNAUTHORIZED");

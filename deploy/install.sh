@@ -436,8 +436,8 @@ EOF
 if [ -n "$link" ]; then
     cat <<EOF
 
-  FIRST-TIME SETUP: open this link in the Hermes client (the + button, "Join with a link")
-  to create the OWNER account. Single use, valid for 24 hours:
+  FIRST-TIME SETUP: start the Hermes app, choose "I have an invite link or an address" and
+  paste this link, to create the OWNER account. Single use, valid for 24 hours:
 
     $link
 EOF
@@ -447,6 +447,7 @@ cat <<EOF
 Also open TCP and UDP port $PORT in your hosting provider's firewall, if it has one
 (e.g. the Hetzner Cloud Firewall). Voice needs the UDP port.
 
+  Check it:    runuser -u hermes -- $BIN doctor --config $CONF
   Logs:        journalctl -u hermes -f
   Config:      $CONF (then: systemctl restart hermes)
   New invite:  runuser -u hermes -- $BIN invite create --config $CONF
