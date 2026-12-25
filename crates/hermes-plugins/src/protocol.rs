@@ -25,6 +25,9 @@ pub enum ToPlugin {
         allowed: BTreeSet<Permission>,
         settings: Value,
         storage: Value,
+        /// The script of a bot (`hermes-bot`), which gets `bot` instead of `hermes`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bot: bool,
     },
     /// Something for the plugin to do; answered with [`FromPlugin::Done`]. `ms` is how long it
     /// may work at a time.
@@ -117,6 +120,15 @@ pub enum FromPlugin {
         #[serde(default)]
         body: String,
     },
+    /// Only from bots (docs/bots.md): `what` it wants done with `data`; answered if it has a
+    /// `request` number.
+    Bot {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<u64>,
+        what: String,
+        #[serde(default)]
+        data: Value,
+    },
 }
 
 impl FromPlugin {
@@ -127,7 +139,8 @@ impl FromPlugin {
             | FromPlugin::Pong
             | FromPlugin::Done { .. }
             | FromPlugin::Failed { .. }
-            | FromPlugin::Log { .. } => return None,
+            | FromPlugin::Log { .. }
+            | FromPlugin::Bot { .. } => return None,
             FromPlugin::Notify { .. } => Permission::Notify,
             FromPlugin::Store { .. } => Permission::Storage,
             FromPlugin::Command { .. } => Permission::Commands,

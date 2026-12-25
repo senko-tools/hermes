@@ -170,6 +170,21 @@ pub fn start(
             .unwrap_or_default(),
         settings: grants.settings(&plugin.manifest),
         storage: grants.storage(&plugin.manifest.id),
+        bot: false,
+    };
+    run(pipes, first)
+}
+
+/// Starts the script of a bot in a locked process of `exe`, or `program`, which speaks the same
+/// messages and has every right of whoever runs it. `first` is a [`ToPlugin::Start`].
+pub fn start_bot(
+    exe: &Path,
+    program: Option<std::process::Command>,
+    first: ToPlugin,
+) -> io::Result<(Running, mpsc::Receiver<Event>)> {
+    let pipes = match program {
+        Some(program) => plain(program)?,
+        None => locked(exe, &[crate::HOST_FLAG])?,
     };
     run(pipes, first)
 }

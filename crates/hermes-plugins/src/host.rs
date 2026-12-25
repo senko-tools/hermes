@@ -141,6 +141,7 @@ impl Host {
             allowed,
             settings,
             storage,
+            bot,
         } = start
         else {
             return Err(mlua::Error::runtime("the first message is the plugin"));
@@ -203,6 +204,9 @@ impl Host {
             let message: serde_json::Value = lua.from_value(message)?;
             let message: FromPlugin = serde_json::from_value(message)
                 .map_err(|err| mlua::Error::runtime(format!("that does not fit: {err}")))?;
+            if matches!(message, FromPlugin::Bot { .. }) && !bot {
+                return Err(mlua::Error::runtime("only bots can do this"));
+            }
             if let Some(needed) = message.needs()
                 && !allowed.contains(&needed)
             {
@@ -251,11 +255,15 @@ impl Host {
             })?,
         )?;
         let (hermes, dispatch): (Table, Function) = lua
-            .load(include_str!("prelude.luau"))
+            .load(if bot {
+                include_str!("bot.luau")
+            } else {
+                include_str!("prelude.luau")
+            })
             .set_name("=hermes")
             .set_mode(ChunkMode::Text)
             .call((emit_fn, table, after, json))?;
-        globals.raw_set("hermes", hermes)?;
+        globals.raw_set(if bot { "bot" } else { "hermes" }, hermes)?;
         let load = loader(&lua, files)?;
         globals.raw_set("require", load.clone())?;
         // From here on what is global can't be changed, so files don't get in each other's way.
@@ -407,7 +415,7 @@ fn loader(lua: &Lua, files: BTreeMap<String, String>) -> mlua::Result<Function> 
         ]
         .into_iter()
         .find(|path| files.contains_key(path))
-        .ok_or_else(|| mlua::Error::runtime(format!("the plugin has no file {name}")))?;
+        .ok_or_else(|| mlua::Error::runtime(format!("there is no file {name}")))?;
         match done.borrow().get(&path) {
             Some(Some(value)) => return Ok(value.clone()),
             Some(None) => {
@@ -468,6 +476,7 @@ mod tests {
             .into(),
             settings: json!({"word": "be right back"}),
             storage: json!({}),
+            bot: false,
         };
         let mut host =
             Host::new(start, Rc::new(move |m| out.borrow_mut().push(m.clone()))).unwrap();
@@ -635,6 +644,75 @@ mod tests {
             panic!("{said:?}")
         };
         assert!(matches!(&children[0], crate::protocol::Node::Text { text, .. } if text == "1"));
+    }
+
+    #[test]
+    fn a_bot_answers_a_command() {
+        let said: Said = Rc::default();
+        let out = said.clone();
+        let code = r#"bot.command {
+            name = "roll", description = "Rolls",
+            options = { { name = "sides", kind = "number" } },
+            run = function(call)
+                local message = call.reply("Rolling")
+                message.edit(`{call.options.sides} for {call.user.name}`)
+                return "done"
+            end,
+        }
+        print(hermes == nil)"#;
+        let start = ToPlugin::Start {
+            id: "7".into(),
+            version: String::new(),
+            main: "main.luau".into(),
+            files: [("main.luau".to_owned(), code.to_owned())].into(),
+            allowed: [Permission::Network, Permission::Storage].into(),
+            settings: json!({}),
+            storage: json!({}),
+            bot: true,
+        };
+        let mut host =
+            Host::new(start, Rc::new(move |m| out.borrow_mut().push(m.clone()))).unwrap();
+        host.run_main();
+        assert!(
+            matches!(&said.borrow()[0], FromPlugin::Bot { what, data, .. }
+            if what == "command" && data["options"][0]["name"] == "sides")
+        );
+        assert!(matches!(&said.borrow()[1], FromPlugin::Log { text } if text == "true"));
+        let sent = json!({"name": "roll", "at": "c1", "options": {"sides": 6},
+                          "user": {"id": "1", "name": "Ada"}});
+        call(&mut host, "command", sent);
+        let mut expect = |what: &str, text: &str, answer: serde_json::Value| {
+            let FromPlugin::Bot {
+                request: Some(request),
+                what: did,
+                data,
+            } = last(&said)
+            else {
+                panic!("{:?}", last(&said))
+            };
+            assert_eq!(
+                (did.as_str(), &data["text"], &data["at"]),
+                (what, &json!(text), &json!("c1"))
+            );
+            host.handle(ToPlugin::Reply {
+                request,
+                error: None,
+                data: answer,
+            });
+        };
+        expect("post", "Rolling", json!({"id": "55"}));
+        expect("edit", "6 for Ada", json!(null));
+        expect("post", "done", json!({"id": "56"}));
+        assert!(
+            matches!(last(&said), FromPlugin::Done { error: None, .. }),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn a_plugin_is_no_bot() {
+        let (_, said) = host(&[("main.luau", "print(bot == nil)")]);
+        assert!(matches!(&said.borrow()[0], FromPlugin::Log { text } if text == "true"));
     }
 
     #[test]
