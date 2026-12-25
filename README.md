@@ -23,14 +23,15 @@ single-binary server, a [gpui](https://www.gpui.rs) desktop client and a
 - **Host it:** see [Hosting a server](#hosting-a-server) below.
 - **New to the app?** Right-click almost anything (channels, spaces, messages, people) for its
   actions, press `Ctrl+K` to jump anywhere, and `Ctrl+F` to search.
-  The [user guide](docs/user-guide.md) tours the rest.
+  The [user guide](docs/user-guide.md) tours the rest, and
+  [troubleshooting](docs/troubleshooting.md) helps when something doesn't work.
 
 ## Hosting a server
 
 Pick **one** of the four ways below. Each ends with a **first-time setup link**: open it in the
 Hermes app to create the owner account. After that, invite friends from the app (right-click the
-space → *Invite people*). Running it, backups, a reverse proxy and troubleshooting are in
-[`docs/self-hosting.md`](docs/self-hosting.md).
+space → *Invite people*). A server at home, email, backups, moving and troubleshooting are in the
+[documentation](docs/README.md).
 
 | Way | Best for |
 |---|---|
@@ -194,10 +195,9 @@ certificates.
    - Windows: `hermes-server-x86_64-pc-windows-msvc.zip`
 2. **Unpack it into a new folder.** On Linux: `mkdir hermes && tar -xzf hermes-server-*.tar.gz -C hermes && cd hermes`.
    On Windows: right-click the zip → *Extract All*, then open *Terminal* in that folder.
-3. **Write the config file:** `./hermes-server init` (Windows: `.\hermes-server.exe init`). This
-   creates `hermes.toml`.
-4. **Edit `hermes.toml`:** set `public_host` under `[instance]` to your domain or public IP, and
-   `name` to the server's name.
+3. **Set it up:** `./hermes-server setup` (Windows: `.\hermes-server.exe setup`). It asks who should
+   reach the server, its address, name and port, and writes `hermes.toml`.
+4. **Look into `hermes.toml`** if you want: every setting is there with what it is for.
 5. **Open the port for TCP and UDP.**
    - Linux with ufw: `sudo ufw allow 7700/tcp && sudo ufw allow 7700/udp`
    - Windows: in *Terminal* opened as administrator:
@@ -211,6 +211,7 @@ certificates.
 6. **Start it:** `./hermes-server run` (Windows: `.\hermes-server.exe run`). It keeps running
    while the window is open; `Ctrl+C` stops it.
 7. **Open the setup link** it prints in the Hermes app.
+8. **Check it:** `./hermes-server doctor` in a second window says whether people can reach it.
 
 The database and uploads go to the `data` folder next to `hermes.toml`. To upgrade, stop the
 server, replace the program file with the new one and start it again.

@@ -30,9 +30,13 @@ How to write it:
 - Now and then Hermes asks whether you still have your recovery key, by its last 4 characters, while a new one can still be made
 - Removing an account or signing out your devices warns you when that would lose messages for good, and offers a backup first
 - Requests to read encrypted channels are listed once per device, with its channels and when it asked. Turning one down now tells the person, who can ask again
-- Servers can be picked by name when you add an account. Add your own with `[[servers]]` in `config.toml`
+- Servers can be picked by name when you add an account. Add your own in Settings, *Account*
+- For hosts: `hermes-server setup` asks a few questions and writes the config, and `hermes-server doctor` finds what is wrong and says how to fix it. Admins see the same in Settings, *Administration*, under *Health*
+- For hosts: `hermes-server config update` adds new settings to your `hermes.toml` and keeps the rest, a misspelled setting says what was probably meant, and `check-config` shows what was changed in the app
+- New guides: a server at home, email, moving a server, and troubleshooting, which *About* opens too
 
 ### Changed
+- When a server can't be reached, Hermes says why in plain words and what to try. The first start asks for your invite link first
 - The updater window downloads everything first and then unpacks it, so its text and bar no longer jump back and forth. It shows how much is done and how fast
 - Hermes opens faster on Windows
 - Avatars, server icons and picture previews are kept on your disk, so they show at once the next time instead of downloading again. Previews from encrypted chats stay encrypted there, unused ones go after a month, and signing out removes them all

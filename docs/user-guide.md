@@ -19,17 +19,8 @@ easy to find. For hosting a server, see [self-hosting.md](self-hosting.md) and t
   your messages on a new device, then a few first choices (theme, notifications, who can message
   you, a microphone test). *Settings → Account → Run Setup again* shows the last two pages again.
 - Later, open an invite link (`hermes://…` or the `https://…/invite/…` link a friend sends), or use
-  **Add an account**: pick a server by name, or choose *Another server, or an invite link*.
-- Your own servers can be in that list too. Add them to `config.toml` (a domain, an IPv4 or an IPv6
-  address, with a port if it isn't 7700):
-
-  ```toml
-  [[servers]]
-  name = "Home"
-  address = "192.168.1.5:7700"
-  ```
-
-  A portable copy leaves this list out, because its settings lie beside the program, where someone
+  **Add an account**: paste a link or an address, or pick a server by name.
+- Your own servers can be in that list too: *Settings → Account → Servers to pick from*. A portable copy leaves this list out, because its settings lie beside the program, where someone
   else could have put them.
 - You can be signed in to several servers (instances) at once. Each one has its own spaces, DMs
   and friends.
@@ -208,6 +199,8 @@ Windows keeps them still too).
 - **Keybinds:** every shortcut above can be changed.
 - **Diagnostics:** tests your connection to each server, your microphone and speakers. *Developer
   mode* adds *Copy … ID* to menus. *Keep old logs for* sets how long old logs stay.
+- **`config.toml`** in the config folder (*About → Settings file*) has every setting with what it is for; see
+  [settings-app.md](settings-app.md). Restart Hermes after editing it.
 - **About:** version, *Check for updates*, logs and debug info for bug reports.
 
 ## Panes
@@ -218,6 +211,7 @@ sidebar and `Ctrl+U` hides the member list.
 
 ## When something goes wrong
 
+- [Troubleshooting](troubleshooting.md) lists common problems and what to do.
 - *Reconnect* and *Go offline* are in the menu of each account (instance).
 - *Settings → Diagnostics* explains what works and what doesn't.
 - Logs are in the `logs` folder of your config folder (*About → Logs*). A crash leaves a

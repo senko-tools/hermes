@@ -2,7 +2,8 @@
 
 Installing the server is explained step by step in the
 [README](../README.md#hosting-a-server): an install script, Docker, a game server panel, or by
-hand. This page covers what comes after.
+hand. This page covers what comes after. More: [a server at home](home-network.md), [email](email.md),
+[moving a server](moving-a-server.md), [every setting](settings-server.md).
 
 - [Optional: behind Caddy or nginx](#optional-behind-caddy-or-nginx)
 - [Inviting people](#inviting-people)
@@ -18,7 +19,7 @@ hand. This page covers what comes after.
 ## Optional: behind Caddy or nginx
 
 Only for people who already run a web server with a certificate for the domain. Hermes then
-speaks plain HTTP on localhost and the web server does TLS. **Voice still needs UDP 7700 open
+speaks plain HTTP and the web server does TLS. **Voice still needs UDP 7700 open
 directly to Hermes**: web servers cannot forward it.
 
 In `/etc/hermes/hermes.toml`:
@@ -29,8 +30,7 @@ public_host = "chat.example.com"
 public_port = 443          # what clients connect to (the web server)
 
 [network]
-bind = "127.0.0.1"
-port = 7700
+port = 7700                # the web server passes on to this one; voice uses it directly
 trusted_proxies = ["127.0.0.1", "::1"]   # so rate limits see the real client address
 
 [tls]
@@ -64,7 +64,8 @@ location / {
 ```
 
 Voice goes around the web server, straight to Hermes: the app uses `network.port` over UDP (7700
-here), so open **UDP 7700** in the firewall. If your router or host maps another port to it, set
+here), so open **UDP 7700** in the firewall, and leave TCP 7700 closed. Don't set `bind` to
+`127.0.0.1`: voice could then not be reached either. If your router or host maps another port to it, set
 that one as `public_port` under `[voice]`.
 
 ## Inviting people
@@ -96,7 +97,10 @@ Account problems are fixed on the server (with the install script, prefix these 
 | `hermes-server user disable alice` / `enable alice` | blocks or unblocks an account |
 | `hermes-server user set-tagless alice#1234 true` | lets the account go without a `#1234` tag (`false` gives it one again) |
 | `hermes-server invite create` | a new invite link (also a new owner link if nobody has registered yet) |
-| `hermes-server check-config` | checks the config file and prints what is used |
+| `hermes-server setup` | asks for the address, name and port, and writes the config file |
+| `hermes-server doctor` | looks at everything that commonly goes wrong, and says how to fix it |
+| `hermes-server check-config` | checks the config file and prints what is used, also what was changed in the app |
+| `hermes-server config update` | adds settings a newer version brought to the config file; yours stay, and a copy is kept |
 | `hermes-server version` | the installed version |
 
 These commands are safe while the server runs; it notices the changes within 10 seconds.
@@ -135,7 +139,7 @@ to be deleted with `deleting`.
 ## Email (off by default)
 
 Hermes sends mail through a mail provider (or your own mail server); it is not a mail server itself.
-Mail is used for three things: confirming an address, setting a new password, and telling people of a new
+[email.md](email.md) has the settings of common providers. Mail is used for three things: confirming an address, setting a new password, and telling people of a new
 sign-in. It never holds messages, names from chats or links.
 
 ```toml
@@ -168,7 +172,8 @@ from = "Hermes <hermes@example.org>"
 
 - **Backups:** the install script makes a copy of the database every night in
   `/var/backups/hermes` (the last 14 days). By hand: `hermes-server backup /path/to/backup.db` (safe while the
-  server runs). Uploaded files live in `<data dir>/files`; copy that folder too.
+  server runs). Uploaded files live in `<data dir>/files`; copy that folder too, and `<data dir>/certs` and the
+  config file. The install script saves all of them.
   Docker: `docker compose exec hermes /hermes-server backup /data/backup.db`.
 - **Upgrades:** re-run the install script, `docker compose pull && docker compose up -d`, or
   reinstall the panel server. The database is upgraded automatically on start. Clients and
@@ -182,6 +187,8 @@ and puts the backup in place. Copy `<data_dir>/files` back as well. The nightly 
 daily copies of the files that hard-link what has not changed, so they take little room.
 
 ## Settings worth knowing
+
+Every setting with its default is in [settings-server.md](settings-server.md).
 
 - `network.bind` is `"::"` by default: every address, IPv4 and IPv6, on one socket (also where the system's
   `bindv6only` says otherwise). Where IPv6 is off it listens on `0.0.0.0` instead and says so in the log. It also
@@ -215,16 +222,8 @@ read them. Reports carry what the reporter chooses to share.
 
 ## Troubleshooting
 
-| Problem | Fix |
-|---|---|
-| The app says it cannot reach the server | Check that TCP 7700 is open in every firewall (the server's own and the provider's), and that `public_host` is right: `hermes-server check-config`. |
-| Text works but voice does not connect | UDP 7700 is blocked. Open **UDP** 7700 in every firewall; with a reverse proxy, UDP must go straight to Hermes. Some school or office networks block UDP entirely. |
-| Voice works for some people but not others | The domain has an IPv6 address (AAAA record) that the server does not listen on: text falls back to IPv4, apps before 1.4.0 do not for voice. Listen on IPv6 too (`network.bind = "::"`, now the default; on a game server panel see the README's IPv6 steps), or remove the AAAA record. Current apps try IPv6 and IPv4 side by side, so one that does not get through costs a quarter of a second. |
-| "The certificate changed" warning | The server's own certificate was replaced (for example the data folder was deleted). If you did that, choose *Trust the new certificate*; otherwise do not continue. |
-| The setup link expired | `hermes-server invite create` prints a new one while nobody has registered yet. |
-| Let's Encrypt failed during install | Port 80 must be reachable from the internet and the domain must point at this server. Re-run the installer; it falls back to a self-signed certificate meanwhile. |
-| *address already in use* on start | Another program (often another Hermes server) uses the port. `sudo ss -tulpn \| grep 7700` shows which; stop it or give this server another port. |
-| Something else | `journalctl -u hermes -n 100` (or `docker compose logs hermes`) shows the last log lines; in the app, *Settings → Diagnostics* tests each part and *Copy report* helps when asking for help. |
+`hermes-server doctor` finds most problems and says how to fix them. The rest is in
+[troubleshooting.md](troubleshooting.md#hosting-a-server).
 
 ## Limiting disk use
 
