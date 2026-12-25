@@ -81,7 +81,7 @@ impl Shell {
                             .child(crate::ui::tag("BOT")),
                     )
                     .child(muted(by))
-                    .child(muted(commands_line(bot)))
+                    .child(muted(format!("Commands: {}", commands_line(bot))))
                     .when(!less.is_empty(), |d| {
                         d.child(
                             div()

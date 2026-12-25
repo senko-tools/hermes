@@ -36,30 +36,12 @@ impl Shell {
             && cursor == text.len()
             && !typed.contains(char::is_whitespace)
         {
-            let typed = typed.to_lowercase();
-            for (_, command) in self.plugin_commands() {
-                let insert = format!("/{} ", command.name);
-                if suggestions.len() < MAX_SUGGESTIONS
-                    && command.name.starts_with(&typed)
-                    && !suggestions.iter().any(|s| s.insert == insert)
-                {
-                    suggestions.push(Suggestion {
-                        label: format!("/{}  {}", command.name, command.description),
-                        insert,
-                    });
-                }
-            }
-        }
-        if let Some(typed) = text.strip_prefix('/')
-            && cursor == text.len()
-            && let Some(s) = self.core.store().instance(&key.0)
-        {
-            let taken: Vec<String> = suggestions.iter().map(|s| s.insert.clone()).collect();
-            for found in bots::suggest(s, key.1, typed) {
-                if suggestions.len() < MAX_SUGGESTIONS && !taken.contains(&found.insert) {
-                    suggestions.push(found);
-                }
-            }
+            let others = self.others_commands(key, typed);
+            // Hermes' own come first, but leave room: a bare `/` alone would fill the list.
+            let room = MAX_SUGGESTIONS - others.len().min(MAX_SUGGESTIONS / 2);
+            suggestions.truncate(room);
+            suggestions.extend(others);
+            suggestions.truncate(MAX_SUGGESTIONS);
         }
         let Some(view) = self.chats.get_mut(key) else {
             return;
@@ -69,6 +51,32 @@ impl Shell {
         }
         view.suggestions = suggestions;
         cx.notify();
+    }
+
+    /// The commands of plugins and bots that start with `typed`; Hermes' own of the same name win.
+    fn others_commands(&self, key: &ChannelKey, typed: &str) -> Vec<Suggestion> {
+        let typed = typed.to_lowercase();
+        let plugins = self
+            .plugin_commands()
+            .into_iter()
+            .filter(|(_, command)| command.name.starts_with(&typed))
+            .map(|(_, command)| Suggestion {
+                label: format!("/{}  {}", command.name, command.description),
+                insert: format!("/{} ", command.name),
+            });
+        let store = self.core.store();
+        let bots = store
+            .instance(&key.0)
+            .map(|s| bots::suggest(s, key.1, &typed))
+            .unwrap_or_default();
+        let mut taken: HashSet<String> = commands::COMMANDS
+            .iter()
+            .map(|(name, _)| format!("/{name} "))
+            .collect();
+        plugins
+            .chain(bots)
+            .filter(|s| taken.insert(s.insert.clone()))
+            .collect()
     }
 
     /// Replaces the token before the cursor with suggestion `n`.

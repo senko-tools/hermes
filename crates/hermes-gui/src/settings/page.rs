@@ -376,7 +376,10 @@ impl Shell {
         match tab {
             Tab::Account => self.load_sessions(cx),
             Tab::Plugins => self.find_plugins(cx),
-            Tab::Bots => self.load_own_bots(cx),
+            Tab::Bots => {
+                self.load_own_bots(cx);
+                self.start_bots_poll(cx);
+            }
             Tab::Admin => self.load_admin(cx),
             Tab::Voice => {
                 self.load_devices(cx);

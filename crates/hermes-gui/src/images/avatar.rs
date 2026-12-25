@@ -72,6 +72,7 @@ impl Shell {
                 )))
                 .into_any_element();
         }
+        let bot = user.is_some_and(|u| u.bot.is_some());
         div()
             .flex()
             .flex_shrink_0()
@@ -87,12 +88,14 @@ impl Shell {
                     .and_then(|file| self.images.profile_marker(inst, file, AVATAR_PIXELS)),
             )
             .child(crate::assets::icon(
-                if theme::avatar_radius(size) < size / 2. {
+                if bot {
+                    crate::assets::ROBOT
+                } else if theme::avatar_radius(size) < size / 2. {
                     crate::assets::SILHOUETTE_SQUIRCLE
                 } else {
                     crate::assets::SILHOUETTE
                 },
-                size,
+                if bot { size * 0.6 } else { size },
                 theme::text_tertiary(),
             ))
             .into_any_element()

@@ -16,7 +16,12 @@ pub struct BotsPage {
     list: Remote<Vec<OwnBot>>,
     /// A key just made: it can be copied now, and never again.
     made: Option<MadeKey>,
+    /// Counts the openings of the page; the timer of an older one stops.
+    poll: u64,
 }
+
+/// How often the page asks which bots run.
+const POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
 struct MadeKey {
     bot: Id,
@@ -24,11 +29,11 @@ struct MadeKey {
     line: Zeroizing<String>,
 }
 
-/// "2 commands" in words that say which.
+/// "/roll [dice], /stats".
 pub(crate) fn commands_line(bot: &BotProfile) -> String {
     let names: Vec<String> = bot.commands.iter().map(bots::usage).collect();
     match names.is_empty() {
-        true => "No commands yet".to_owned(),
+        true => "none yet".to_owned(),
         false => names.join(", "),
     }
 }
@@ -52,6 +57,7 @@ impl Shell {
         if page.bots.inst.as_ref() != Some(&inst) {
             page.bots = BotsPage {
                 inst: Some(inst.clone()),
+                poll: page.bots.poll,
                 ..BotsPage::default()
             };
         }
@@ -71,12 +77,40 @@ impl Shell {
                 {
                     page.bots.list = match result {
                         Ok(list) => Remote::Ready(list),
+                        // What is shown is better than an error that comes and goes.
+                        Err(_) if matches!(page.bots.list, Remote::Ready(_)) => return,
                         Err(err) => Remote::Failed(err),
                     };
                 }
                 cx.notify();
             },
         );
+    }
+
+    /// The page follows bots that start and stop while it shows.
+    pub(super) fn start_bots_poll(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.settings else {
+            return;
+        };
+        page.bots.poll += 1;
+        let poll = page.bots.poll;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                let alive = this.update(cx, |this, cx| {
+                    let page = this.settings.as_ref();
+                    let showing = page.is_some_and(|p| p.tab == Tab::Bots && p.bots.poll == poll);
+                    if showing && this.focused {
+                        this.load_own_bots(cx);
+                    }
+                    showing
+                });
+                if !matches!(alive, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// A bot has a new key: it is shown once.

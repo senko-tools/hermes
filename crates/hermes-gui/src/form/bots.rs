@@ -131,7 +131,7 @@ impl Shell {
             .filter(|a| !a.is_empty())
             .map_or(String::new(), |a| format!("“{a}”\n\n"));
         let text = format!(
-            "{about}Made by {}. {}.\n\nIt gets the commands and messages people send to it, and \
+            "{about}Made by {}. Commands: {}.\n\nIt gets the commands and messages people send to it, and \
              nothing else. From now on you stand for it: it can never do more here than you.",
             bot.owner.handle(),
             commands_line(bot),
