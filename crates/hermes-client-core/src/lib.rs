@@ -28,6 +28,7 @@ pub mod notify;
 pub mod os_open;
 pub mod password;
 pub mod picture;
+mod picture_cache;
 pub mod profile;
 pub mod read_marks;
 pub mod remote_file;

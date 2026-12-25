@@ -55,6 +55,7 @@ impl Shell {
         if self.settings.is_some() {
             return;
         }
+        self.load_theme_previews();
         let voice = self.config.voice.clone();
         let font = self.config.font.clone();
         let text_field = |value: String,
@@ -731,6 +732,21 @@ impl Shell {
         let dir = self.core.paths().map(|p| p.dir.join(theme::THEMES_DIR));
         let loaded = Theme::load(&self.config.general.theme, dir.as_deref());
         self.themes = theme::available(dir.as_deref());
+        // Every theme is read only for the settings' cards, not on each start.
+        if self.settings.is_some() {
+            self.load_theme_previews();
+        }
+        let text = cx.text_system().clone();
+        theme::set_active(loaded.theme, &self.config.font, &text);
+        theme::apply_to_kit(cx);
+        if let Some(warning) = loaded.warnings.into_iter().next() {
+            self.warn(warning, cx);
+        }
+        cx.notify();
+    }
+
+    fn load_theme_previews(&mut self) {
+        let dir = self.core.paths().map(|p| p.dir.join(theme::THEMES_DIR));
         self.theme_previews = self
             .themes
             .iter()
@@ -743,13 +759,6 @@ impl Shell {
                 (name.clone(), failed.map_or(Ok(preview.theme), Err))
             })
             .collect();
-        let text = cx.text_system().clone();
-        theme::set_active(loaded.theme, &self.config.font, &text);
-        theme::apply_to_kit(cx);
-        if let Some(warning) = loaded.warnings.into_iter().next() {
-            self.warn(warning, cx);
-        }
-        cx.notify();
     }
 
     /// Copies the current theme to a new file in the themes folder, to edit it.

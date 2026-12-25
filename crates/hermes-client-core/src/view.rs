@@ -90,6 +90,37 @@ pub fn channel_tree(store: &InstanceStore, space: Id) -> Vec<TreeChannel> {
     out
 }
 
+/// Whether anything in `space` is unread, and how often I am mentioned there: what
+/// [`channel_tree`] says in all, without building it (the rail asks for every server on every
+/// frame).
+pub fn space_unread(store: &InstanceStore, space: Id) -> (bool, u32) {
+    let Some(state) = store.spaces.get(&space) else {
+        return (false, 0);
+    };
+    if store.view_as(space).is_some() {
+        // A preview hides channels: the tree knows which.
+        return channel_tree(store, space)
+            .iter()
+            .fold((false, 0), |(unread, mentions), c| {
+                (unread || c.unread, mentions + c.mentions)
+            });
+    }
+    let (mut unread, mut mentions) = (false, 0);
+    for c in state.channels.values() {
+        if c.kind == ChannelKind::Unknown {
+            continue;
+        }
+        mentions += store.mention_count(c.id);
+        let look = !unread && c.kind.has_messages() && !is_quiet(store, c.id);
+        unread |= look && store.unread(c.id);
+        for t in store.threads_of(c.id) {
+            mentions += store.mention_count(t.channel.id);
+            unread |= look && store.unread(t.channel.id);
+        }
+    }
+    (unread, mentions)
+}
+
 /// Who is in a voice channel of a space.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VoiceHere {
@@ -1200,6 +1231,38 @@ mod tests {
             !can_restart_channel_key(&s, Id(11)),
             "@everyone has no Manage Server"
         );
+    }
+
+    #[test]
+    fn a_servers_badge_is_what_its_channels_show() {
+        use hermes_proto::models::ReadState;
+        let mut s = crate::testing::fixtures::store();
+        let space = Id(10);
+        let ids: Vec<Id> = s.spaces[&space].channels.keys().copied().collect();
+        let summed = |s: &InstanceStore| {
+            channel_tree(s, space)
+                .iter()
+                .fold((false, 0), |(unread, mentions), c| {
+                    (unread || c.unread, mentions + c.mentions)
+                })
+        };
+        for id in ids {
+            for (last, read, mentions) in
+                [(None, 0, 0), (Some(Id(900)), 0, 2), (Some(Id(900)), 900, 0)]
+            {
+                let state = s.spaces.get_mut(&space).unwrap();
+                state.channels.get_mut(&id).unwrap().last_message_id = last;
+                s.read_states.insert(
+                    id,
+                    ReadState {
+                        channel_id: id,
+                        last_read_id: Id(read),
+                        mention_count: mentions,
+                    },
+                );
+                assert_eq!(space_unread(&s, space), summed(&s), "{id}");
+            }
+        }
     }
 
     #[test]

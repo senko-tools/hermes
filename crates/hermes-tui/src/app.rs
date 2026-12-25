@@ -615,6 +615,7 @@ impl App {
                         | Changed::Spaces
                         | Changed::Space(_)
                         | Changed::Channel(_)
+                        | Changed::LastMessage(_)
                         | Changed::ReadState(_)
                         | Changed::Dms
                         | Changed::VoiceStates

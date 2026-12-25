@@ -255,13 +255,8 @@ impl Shell {
                     continue;
                 };
                 for (id, state) in &s.spaces {
-                    let mut badge = Badge::default();
-                    for c in view::channel_tree(s, *id) {
-                        badge.add(Badge {
-                            unread: c.unread,
-                            mentions: c.mentions,
-                        });
-                    }
+                    let (unread, mentions) = view::space_unread(s, *id);
+                    let badge = Badge { unread, mentions };
                     found.push((inst.clone(), *id, state.space.name.clone(), badge));
                 }
             }

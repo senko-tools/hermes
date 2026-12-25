@@ -102,16 +102,14 @@ impl Shell {
             self.run(
                 cx,
                 async move {
-                    let rest = core.rest(&inst)?;
                     // The thumbnail of an animated picture is still: its original moves.
-                    let bytes = if maybe_animated("", &filename) {
-                        rest.download(id, &filename).await
-                    } else {
-                        rest.thumbnail(id).await
-                    }?;
+                    let moves = maybe_animated("", &filename);
+                    let bytes = core.profile_picture(&inst, id, &filename, moves).await?;
                     tokio::task::spawn_blocking(move || decode_preview(&bytes, Some(max)))
                         .await
                         .map_err(|e| e.to_string())?
+                        // Nothing that can't be read stays on the disk.
+                        .inspect_err(|_| core.forget_picture(&inst, id))
                 },
                 move |this, result, _, _| {
                     let img = match result {
@@ -226,6 +224,7 @@ impl Shell {
                 tokio::task::spawn_blocking(move || decode_preview(&bytes, Some(SEALED_PREVIEW)))
                     .await
                     .map_err(|e| e.to_string())?
+                    .inspect_err(|_| core.forget_picture(&inst, attachment.id))
             },
             move |this, result, _, _| {
                 if this.images.accounts.get(&key.0) == account.as_ref() {

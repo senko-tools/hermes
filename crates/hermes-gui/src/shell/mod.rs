@@ -169,9 +169,8 @@ impl FrameRate {
 }
 
 /// The member list of each (instance, channel) shown.
-type MemberGroupsCache = std::cell::RefCell<
-    HashMap<(InstanceId, Id), std::rc::Rc<Vec<hermes_client_core::view::MemberGroup>>>,
->;
+type MemberGroupsCache =
+    std::cell::RefCell<HashMap<(InstanceId, Id), std::rc::Rc<Vec<crate::members::MemberEntry>>>>;
 
 pub struct Shell {
     pub core: Core,
@@ -382,6 +381,7 @@ pub struct Shell {
     pub link_cards: HashMap<String, crate::link_card::LinkCard>,
     /// The member list, grouped and sorted, per server.
     pub member_groups_cache: MemberGroupsCache,
+    pub member_list: std::cell::RefCell<crate::members::MemberList>,
     /// Plays mouse-wheel notches back smoothly.
     pub smooth_scroll: crate::smooth_scroll::SmoothScroll,
     /// When the window is next drawn for a moving picture (a timer waits for it), if it is.

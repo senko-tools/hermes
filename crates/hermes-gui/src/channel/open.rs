@@ -89,6 +89,7 @@ impl Shell {
                 list,
                 rows: Vec::new(),
                 signatures: Vec::new(),
+                stale: false,
                 read_marker: marker,
                 divider_seen: std::rc::Rc::default(),
                 loading_older: false,
@@ -225,10 +226,11 @@ impl Shell {
         let shown = self.shown_chats().contains(&key);
         if shown {
             self.follow_read_marker(&key);
-        }
-        self.sync_rows(&key);
-        if shown {
+            self.sync_rows(&key);
             self.mark_open_read(cx);
+        } else if let Some(view) = self.chats.get_mut(&key) {
+            // `load_chat` brings it up to date when it shows again.
+            view.stale = true;
         }
     }
 

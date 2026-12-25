@@ -158,6 +158,7 @@ impl Shell {
             markup_cache: Default::default(),
             link_cards: HashMap::new(),
             member_groups_cache: Default::default(),
+            member_list: Default::default(),
             smooth_scroll: crate::smooth_scroll::SmoothScroll::default(),
             redraw_at: Default::default(),
             crop: None,
@@ -228,7 +229,9 @@ impl Shell {
             _subscriptions: subscriptions,
         };
         this.restore_layout();
-        crate::open::clear_pasted();
+        let _ = std::thread::Builder::new()
+            .name("clear-pasted".into())
+            .spawn(crate::open::clear_pasted);
         this.reload_theme(cx);
         this.system_reduce_motion = cx.reduce_motion();
         this.show_members = this.config.sidebar.show_members;

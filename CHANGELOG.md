@@ -34,6 +34,9 @@ How to write it:
 
 ### Changed
 - The updater window downloads everything first and then unpacks it, so its text and bar no longer jump back and forth. It shows how much is done and how fast
+- Hermes opens faster on Windows
+- Avatars, server icons and picture previews are kept on your disk, so they show at once the next time instead of downloading again. Previews from encrypted chats stay encrypted there, unused ones go after a month, and signing out removes them all
+- Less work while other channels are busy, and long member lists scroll smoothly
 - Hermes also looks for updates every six hours while it runs. Closing the notice hides it until Hermes starts again
 - The installer asks what to install: the terminal client and a desktop shortcut are your choice. The terminal client no longer comes with updates or the portable zip
 - Some colours in the dark, light and neko themes are a little stronger, so hints, channel names, errors and status dots are easier to read

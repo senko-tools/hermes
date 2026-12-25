@@ -138,6 +138,9 @@ pub enum Changed {
     Space(Id),
     /// A channel's settings or its place in the tree.
     Channel(Id),
+    /// Something new was written in a channel. Apart from [`Changed::Channel`], which means its
+    /// name, place or permissions and makes the views work everything out again.
+    LastMessage(Id),
     Messages(Id),
     Members(Id),
     Users,
@@ -593,11 +596,14 @@ impl InstanceStore {
         }
     }
 
-    fn learn_author(&mut self, message: &Message) {
-        if !message.webhook {
-            let author = &message.author;
-            self.users.insert(author.id, author.clone());
+    /// Remembers a message's author; whether that was news.
+    fn learn_author(&mut self, message: &Message) -> bool {
+        let author = &message.author;
+        if message.webhook || self.users.get(&author.id) == Some(author) {
+            return false;
         }
+        self.users.insert(author.id, author.clone());
+        true
     }
 
     /// Whether only webhooks write in the channel.
@@ -931,13 +937,28 @@ impl InstanceStore {
     pub fn resolve_pending(&mut self, local_id: LocalId, message: Message) {
         let channel = message.channel_id;
         self.remove_pending(channel, local_id);
+        // The answer to the request can be here before the gateway's event: without this the
+        // channel would look unread, and be marked read once more.
+        self.read_by_writing(channel, message.id);
         self.insert_message(message);
     }
 
+    /// My own message is in the channel: it is read up to there (the server sees it so too).
+    fn read_by_writing(&mut self, channel: Id, message: Id) {
+        let state = self.read_states.entry(channel).or_insert(ReadState {
+            channel_id: channel,
+            last_read_id: message,
+            mention_count: 0,
+        });
+        state.last_read_id = state.last_read_id.max(message);
+        state.mention_count = 0;
+    }
+
     /// Adds a new message to its window (if the window is live) and updates the channel.
-    fn insert_message(&mut self, message: Message) {
+    /// Whether it told something new about its author.
+    fn insert_message(&mut self, message: Message) -> bool {
         let channel_id = message.channel_id;
-        self.learn_author(&message);
+        let news = self.learn_author(&message);
         if let Some(channel) = self.channel_mut(channel_id)
             && channel.last_message_id.is_none_or(|l| l < message.id)
         {
@@ -951,6 +972,7 @@ impl InstanceStore {
             window.upsert(message);
             window.cap_start();
         }
+        news
     }
 
     /// Trims windows not viewed for 10 minutes (except `keep`) to the last page.
@@ -1122,7 +1144,7 @@ impl InstanceStore {
             ServerEvent::MessageCreate(message) => {
                 let channel = message.channel_id;
                 let me = self.me_id();
-                let mut changed = vec![C::Messages(channel), C::Channel(channel)];
+                let mut changed = vec![C::Messages(channel), C::LastMessage(channel)];
                 if let Some(nonce) = &message.nonce
                     && let Some(window) = self.windows.get_mut(&channel)
                 {
@@ -1134,14 +1156,7 @@ impl InstanceStore {
                     changed.push(C::Typing(channel));
                 }
                 if Some(message.author.id) == me {
-                    // My own message: the channel is read up to here.
-                    let state = self.read_states.entry(channel).or_insert(ReadState {
-                        channel_id: channel,
-                        last_read_id: message.id,
-                        mention_count: 0,
-                    });
-                    state.last_read_id = state.last_read_id.max(message.id);
-                    state.mention_count = 0;
+                    self.read_by_writing(channel, message.id);
                     changed.push(C::ReadState(channel));
                 } else if self.mentions_me(&message) {
                     let state = self.read_states.entry(channel).or_insert(ReadState {
@@ -1154,7 +1169,9 @@ impl InstanceStore {
                         changed.push(C::ReadState(channel));
                     }
                 }
-                self.insert_message(message);
+                if self.insert_message(message) {
+                    changed.push(C::Users);
+                }
                 changed
             }
             ServerEvent::MessageUpdate(message) => {
@@ -1220,7 +1237,11 @@ impl InstanceStore {
                 vec![C::Typing(channel_id)]
             }
             ServerEvent::ReadStateUpdate(state) => {
+                // Often the echo of what this device just sent.
                 let channel = state.channel_id;
+                if self.read_states.get(&channel) == Some(&state) {
+                    return vec![];
+                }
                 self.read_states.insert(channel, state);
                 vec![C::ReadState(channel)]
             }
@@ -1754,6 +1775,40 @@ pub(crate) mod tests {
         s.set_view_as(Id(40), Some(ViewAs::Roles(vec![])));
         s.apply(ServerEvent::SpaceDelete { id: Id(40) }, 0);
         assert_eq!(s.view_as(Id(40)), None);
+    }
+
+    /// What the views redraw for: a new message is not a change of its channel, an echo of what
+    /// is known is none at all, and my own message is read however it arrives.
+    #[test]
+    fn only_news_is_a_change() {
+        let mut s = store();
+        live_window(&mut s, 11);
+        let bob = user(2, "bob");
+        s.learn_author(&message(99, 11, &bob, ""));
+        let hello = ServerEvent::MessageCreate(message(100, 11, &bob, "hello"));
+        assert_eq!(
+            s.apply(hello, 0),
+            [Changed::Messages(Id(11)), Changed::LastMessage(Id(11))]
+        );
+        let mut renamed = bob.clone();
+        renamed.display_name = Some("Bobby".into());
+        let again = ServerEvent::MessageCreate(message(101, 11, &renamed, "it's me"));
+        assert!(s.apply(again, 0).contains(&Changed::Users));
+        assert!(s.unread(Id(11)));
+
+        let read = ReadState {
+            channel_id: Id(11),
+            last_read_id: Id(101),
+            mention_count: 0,
+        };
+        let event = ServerEvent::ReadStateUpdate(read);
+        assert_eq!(s.apply(event.clone(), 0), [Changed::ReadState(Id(11))]);
+        assert_eq!(s.apply(event, 0), []);
+
+        let me = user(1, "alice");
+        s.resolve_pending(1, message(102, 11, &me, "hi"));
+        assert!(!s.unread(Id(11)));
+        assert_eq!(s.read_states[&Id(11)].last_read_id, Id(102));
     }
 
     /// #86: voice channels are never unread, a channel whose last message went back (a delete)

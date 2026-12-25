@@ -236,12 +236,17 @@ pub fn set_active(
     font: &hermes_client_core::config::Font,
     text: &gpui_kit::TextSystem,
 ) {
-    let installed = text.all_font_names();
+    // Listing the system's fonts takes a while: only for a font that did not come with Hermes.
+    let installed = std::cell::OnceCell::new();
     let family = |name: &str| -> SharedString {
         let name = name.trim();
-        if name.is_empty() {
+        if name.is_empty() || name == FONT {
             FONT.into()
-        } else if !installed.iter().any(|n| n == name) {
+        } else if !installed
+            .get_or_init(|| text.all_font_names())
+            .iter()
+            .any(|n| n == name)
+        {
             tracing::info!("font {name:?} is not installed; using {FONT:?}");
             FONT.into()
         } else {

@@ -24,7 +24,7 @@ refresh() {
 }
 
 if [ "${1:-}" = "--uninstall" ]; then
-    rm -rf "$app_dir"
+    rm -rf "$app_dir" "${XDG_CACHE_HOME:-$HOME/.cache}/hermes/pictures"
     rm -f "$desktop_file" "$config/autostart/$APP_ID.desktop"
     for f in "$icons"/*/apps/"$APP_ID".png; do rm -f "$f"; done
     refresh

@@ -16,9 +16,9 @@ use hermes_client_core::store::{Changed, PendingState};
 use hermes_client_core::{CertStatus, Core, CoreError, CoreEvent, CoreEvents, Draft, InstanceId};
 
 use common::{
-    CHANNEL_STATE_MAX_AGE, TestServer, WAIT, channel_pair, core, draft, eventually, general, join,
-    new_device, reads, say, shown, sign_up, start, start_with, wait_for, wait_for_device,
-    wait_for_window, wait_links, wait_status,
+    CHANNEL_STATE_MAX_AGE, TestServer, WAIT, channel_owner, channel_pair, core, core_in, draft,
+    eventually, general, join, new_device, reads, say, shown, sign_up, start, start_with, wait_for,
+    wait_for_device, wait_for_window, wait_links, wait_status,
 };
 
 #[tokio::test]
@@ -1179,7 +1179,8 @@ async fn files_in_channels_are_encrypted_with_their_names() {
 #[tokio::test]
 async fn a_picture_in_a_channel_has_a_sealed_preview_beside_it() {
     let server = start_with("channel-preview", true).await;
-    let (alice, _a_events, a, _, channel, _) = channel_pair(&server).await;
+    let (alice, _a_events, a, _, channel, _) =
+        channel_owner(&server, core_in(&server.dir.join("alice"))).await;
     let path = server.dir.join("photo.png");
     let picture = image::RgbImage::from_fn(1600, 1200, |x, y| {
         image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x ^ y) % 239) as u8])
@@ -1219,6 +1220,28 @@ async fn a_picture_in_a_channel_has_a_sealed_preview_beside_it() {
     let shown = image::load_from_memory(&preview).unwrap();
     assert_eq!((shown.width(), shown.height()), (400, 300));
 
+    // It is kept on the disk as it came: encrypted. The next time nothing is downloaded.
+    let kept = || -> Vec<std::path::PathBuf> {
+        let folders = std::fs::read_dir(alice.paths().unwrap().pictures());
+        (folders.into_iter().flatten().flatten())
+            .flat_map(|f| std::fs::read_dir(f.path()).unwrap())
+            .map(|f| f.unwrap().path())
+            .filter(|p| p.extension().is_none_or(|e| e != "tmp"))
+            .collect()
+    };
+    eventually(&alice, "the preview is kept", |_| kept().len() == 1).await;
+    let file = kept().remove(0);
+    let sealed = std::fs::read(&file).unwrap();
+    assert!(image::load_from_memory(&sealed).is_err());
+    let thumb = opened[0].sealed.as_ref().unwrap().thumb.as_ref().unwrap();
+    let name = file.file_stem().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(name, thumb.id.to_string());
+    assert_eq!(alice.thumbnail(&a, &opened[0]).await.unwrap(), preview);
+    // A spoiled one is not kept: the time after that it is downloaded again.
+    std::fs::write(&file, b"spoiled").unwrap();
+    assert!(alice.thumbnail(&a, &opened[0]).await.is_err());
+    assert_eq!(alice.thumbnail(&a, &opened[0]).await.unwrap(), preview);
+
     let raw = alice
         .rest(&a)
         .unwrap()
@@ -1227,6 +1250,15 @@ async fn a_picture_in_a_channel_has_a_sealed_preview_beside_it() {
         .unwrap();
     assert_eq!(raw[0].attachments.len(), 2, "the file and its preview");
     assert!(raw[0].attachments.iter().all(|a| !a.has_thumb));
+
+    // It goes with its message, and everything goes on signing out.
+    eventually(&alice, "it is kept again", |_| kept().len() == 1).await;
+    alice.delete_message(&a, channel, raw[0].id).await.unwrap();
+    assert_eq!(kept().len(), 0);
+    alice.thumbnail(&a, &opened[0]).await.ok();
+    alice.logout(&a).await.unwrap();
+    let left = std::fs::read_dir(alice.paths().unwrap().pictures());
+    assert_eq!(left.into_iter().flatten().count(), 0);
 }
 
 #[tokio::test]

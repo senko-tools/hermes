@@ -73,6 +73,16 @@ pub(super) fn core() -> (Core, CoreEvents) {
     Core::new(Default::default(), options)
 }
 
+/// [`core`] that keeps its files in `dir`.
+pub(super) fn core_in(dir: &std::path::Path) -> (Core, CoreEvents) {
+    let options = CoreOptions {
+        channel_state_max_age: CHANNEL_STATE_MAX_AGE,
+        paths: Some(hermes_client_core::config::ConfigPaths::in_dir(dir)),
+        ..CoreOptions::in_memory("hermes-test")
+    };
+    Core::new(Default::default(), options)
+}
+
 /// Waits for `inst` to reach `want`, skipping other events.
 pub(super) async fn wait_status(events: &mut CoreEvents, inst: &str, want: ConnStatus) {
     wait_for(events, &format!("{want:?}"), |e| {
@@ -206,7 +216,14 @@ pub(super) fn draft(text: &str) -> Draft {
 pub(super) async fn channel_pair(
     server: &TestServer,
 ) -> (Core, CoreEvents, InstanceId, Id, Id, String) {
-    let (alice, mut alice_events) = core();
+    channel_owner(server, core()).await
+}
+
+/// [`channel_pair`] with an app made before.
+pub(super) async fn channel_owner(
+    server: &TestServer,
+    (alice, mut alice_events): (Core, CoreEvents),
+) -> (Core, CoreEvents, InstanceId, Id, Id, String) {
     let a = sign_up(
         server,
         &alice,

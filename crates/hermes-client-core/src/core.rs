@@ -487,6 +487,7 @@ pub(crate) struct Inner {
     pub(crate) accounts: crate::secure::Accounts,
     /// Recovery keys and device links (`key_recovery`).
     pub(crate) recovery: crate::key_recovery::Recovery,
+    pub(crate) pictures: crate::picture_cache::PictureCache,
     pub(crate) backups: crate::key_backup::Backups,
     /// What I have read, kept on this device while syncing read marks is off.
     local_reads: Mutex<LocalReadMarks>,
@@ -639,6 +640,7 @@ impl Core {
                 voice,
                 accounts: Mutex::default(),
                 recovery: Default::default(),
+                pictures: Default::default(),
                 backups: Default::default(),
                 notified: Mutex::default(),
             }),
@@ -738,6 +740,11 @@ impl Core {
         self.inner.config.read_any().clone()
     }
 
+    /// Reads from the configuration without copying all of it. `f` must not call the core.
+    pub fn with_config<T>(&self, f: impl FnOnce(&ClientConfig) -> T) -> T {
+        f(&self.inner.config.read_any())
+    }
+
     pub fn paths(&self) -> Option<&ConfigPaths> {
         self.inner.paths.as_ref()
     }
@@ -805,7 +812,7 @@ impl Core {
     }
 
     pub fn instance_ids(&self) -> Vec<InstanceId> {
-        self.config().instances.into_iter().map(|i| i.id).collect()
+        self.with_config(|c| c.instances.iter().map(|i| i.id.clone()).collect())
     }
 
     pub fn status(&self, inst: &str) -> ConnStatus {
@@ -1295,6 +1302,7 @@ impl Core {
         self.leave_voice_on(inst);
         let _ = self.inner.tokens.delete(inst, &handle.username);
         self.inner.instances.lock_any().remove(inst);
+        self.wipe_pictures(inst, &handle.username);
         self.store_mut().instances.remove(inst);
         self.emit(CoreEvent::InstanceStatus {
             inst: inst.to_owned(),
@@ -1638,12 +1646,14 @@ impl Core {
                         ServerEvent::DevicesUpdate { user_id, devices } => {
                             self.devices_changed(&inst, *user_id, std::mem::take(devices));
                         }
-                        ServerEvent::MessageDelete { id, .. } => {
+                        ServerEvent::MessageDelete { id, channel_id } => {
                             self.index_remove(&inst, *id);
+                            self.forget_message_pictures(&inst, *channel_id, *id);
                         }
-                        ServerEvent::MessageDeleteBulk { ids, .. } => {
+                        ServerEvent::MessageDeleteBulk { ids, channel_id } => {
                             for id in ids.iter() {
                                 self.index_remove(&inst, *id);
+                                self.forget_message_pictures(&inst, *channel_id, *id);
                             }
                         }
                         ServerEvent::ChannelKeyRequest(request) => {
@@ -1755,7 +1765,7 @@ impl Core {
         let Some(s) = store.instance(inst) else {
             return;
         };
-        let rules = self.config().notifications;
+        let rules = self.with_config(|c| c.notifications.clone());
         let offset = crate::time::local_offset_secs();
         let minute = ((now / 1000 + offset).rem_euclid(86_400) / 60) as u32;
         if notify::quiet(&rules.quiet_from, &rules.quiet_to, minute) {
@@ -2043,6 +2053,7 @@ impl Core {
         if last_thing {
             return self.delete_message(inst, channel, message).await;
         }
+        self.forget_message_pictures(inst, channel, message);
         let response = self
             .rest(inst)?
             .remove_attachment(channel, message, attachment)
@@ -2072,6 +2083,7 @@ impl Core {
     pub async fn delete_message(&self, inst: &str, channel: Id, message: Id) -> Result<()> {
         self.rest(inst)?.delete_message(channel, message).await?;
         self.index_remove(inst, message);
+        self.forget_message_pictures(inst, channel, message);
         let changed = self.with_store(inst, |s| {
             s.apply(
                 ServerEvent::MessageDelete {
@@ -2248,7 +2260,7 @@ impl Core {
             return;
         }
         self.changed(inst, [Changed::ReadState(channel)]);
-        if !self.config().privacy.send_read_marks {
+        if !self.with_config(|c| c.privacy.send_read_marks) {
             self.keep_read_mark(inst, channel, message);
             return;
         }

@@ -12,6 +12,7 @@ use hermes_proto::models::{Attachment, ChannelKind, Message, MessageKind};
 
 use crate::core::{Core, CoreError, CoreEvent, InstanceId, Result, content_type, now_ms};
 use crate::e2ee::{self, Directory, E2eeError, Identity, Inner, InnerAttachment};
+use crate::picture_cache::Form;
 use crate::store::Changed;
 use crate::sync::LockAny;
 use crate::tokens::TokenStore;
@@ -673,12 +674,17 @@ impl Core {
     pub async fn thumbnail(&self, inst: &str, attachment: &Attachment) -> Result<Vec<u8>> {
         let rest = self.rest(inst)?;
         let Some(thumb) = attachment.sealed.as_ref().and_then(|s| s.thumb.clone()) else {
-            return Ok(rest.thumbnail(attachment.id).await?);
+            let load = async { Ok(rest.thumbnail(attachment.id).await?) };
+            return (self.kept_picture(inst, attachment.id, Form::Small, load)).await;
         };
-        let bytes = rest.download(thumb.id, &thumb.stored_name).await?;
+        // Kept as it came: encrypted.
+        let load = async { Ok(rest.download(thumb.id, &thumb.stored_name).await?) };
+        let bytes = (self.kept_picture(inst, thumb.id, Form::File, load)).await?;
+        let id = thumb.id;
         tokio::task::spawn_blocking(move || e2ee::open_file(&bytes, &thumb.key, &thumb.nonce))
             .await
             .map_err(|e| CoreError::Io(e.to_string()))?
+            .inspect_err(|_| self.forget_picture(inst, id))
             .map_err(|e| CoreError::Encryption(format!("The file could not be decrypted: {e}")))
     }
 

@@ -142,8 +142,11 @@ impl Shell {
         let window = s.window(key.1);
         let closing = theme::fade() * 2 + std::time::Duration::from_millis(40);
         view.gone.retain(|_, (_, since)| since.elapsed() < closing);
+        // Not for what was deleted while nobody looked.
+        let stale = std::mem::take(&mut view.stale);
         for (ix, row) in view.rows.iter().enumerate() {
-            if let Row::Message(m) = row
+            if !stale
+                && let Row::Message(m) = row
                 && window.and_then(|w| w.get(m.id)).is_some_and(|m| m.deleted)
                 && let Some(bounds) = view.list.bounds_for_item(ix)
                 && bounds.size.height > px(0.)

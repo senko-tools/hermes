@@ -322,6 +322,8 @@ pub struct ChatView {
     pub rows: Vec<Row>,
     /// What each row showed when last measured: a change means measuring it again.
     signatures: Vec<u64>,
+    /// Its messages changed while it was not shown: the rows are of then.
+    stale: bool,
     /// My read marker when the channel was opened (the divider position). While I watch the
     /// newest messages it follows them, so what I see arrive gets no divider.
     pub read_marker: Option<Id>,
@@ -516,7 +518,7 @@ fn token_before(text: &str, cursor: usize) -> Option<(usize, String)> {
 
 /// The length of the text two row lists share at the start and the end: `splice` then only touches
 /// the part between, and the list keeps its scroll position.
-fn common_ends(old: &[RowKey], new: &[RowKey]) -> (usize, usize) {
+pub fn common_ends<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
     let front = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let back = old[front..]
         .iter()

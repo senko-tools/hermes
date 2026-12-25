@@ -92,6 +92,19 @@ impl ConfigPaths {
         self.dir.join("logs")
     }
 
+    /// Where small pictures are kept ([`crate::picture_cache`]): `pictures` in the folder of the
+    /// configuration, on Linux `~/.cache/hermes/pictures` for the default one.
+    pub fn pictures(&self) -> PathBuf {
+        #[cfg(target_os = "linux")]
+        if let Some(base) = directories::BaseDirs::new() {
+            let folder = crate::profile::PROFILE.folder();
+            if !self.portable && self.dir == base.config_dir().join(folder) {
+                return base.cache_dir().join(folder).join("pictures");
+            }
+        }
+        self.dir.join("pictures")
+    }
+
     #[cfg(target_os = "linux")]
     fn linux_state_logs(&self) -> Option<PathBuf> {
         let base = directories::BaseDirs::new()?;
