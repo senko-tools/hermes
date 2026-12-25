@@ -378,6 +378,11 @@ if [ -d /var/lib/hermes/files ]; then
     cp -anu /var/lib/hermes/files/. "$today"/
     chown -R hermes:hermes "$today"
 fi
+# The settings and the certificates: with them a new machine is this server again, and nobody has
+# to confirm a new fingerprint. They hold private keys, so only root and hermes may read them.
+umask 027
+tar -czf "$d/config-$(date +%F).tar.gz" -C / etc/hermes $([ -d /var/lib/hermes/certs ] && echo var/lib/hermes/certs)
+chown hermes:hermes "$d/config-$(date +%F).tar.gz"
 find "$d" -maxdepth 1 -type f -mtime +14 -delete
 ls -d "$d"/files-*/ 2>/dev/null | head -n -14 | xargs -r rm -rf
 EOF
@@ -431,7 +436,7 @@ EOF
 if [ -n "$link" ]; then
     cat <<EOF
 
-  FIRST-TIME SETUP: open this link in the Hermes client (paste it into "Add instance")
+  FIRST-TIME SETUP: open this link in the Hermes client (the + button, "Join with a link")
   to create the OWNER account. Single use, valid for 24 hours:
 
     $link

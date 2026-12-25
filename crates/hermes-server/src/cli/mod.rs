@@ -201,10 +201,6 @@ async fn serve(config: Config) -> ExitCode {
         return ExitCode::FAILURE;
     };
     state.fingerprint = tls.fingerprint().copied();
-    if let Err(err) = setup::first_start(&state, tls.fingerprint()).await {
-        tracing::error!("could not create the setup invite: {err}");
-        return ExitCode::FAILURE;
-    }
     let listeners = match crate::bind::listen(&state.config()) {
         Ok(listeners) => listeners,
         Err(err) => {
@@ -222,7 +218,7 @@ async fn serve(config: Config) -> ExitCode {
                     tracing::info!("voice (QUIC) listens on udp {addr}, certificate {cert_sha256}");
                     state.voice.set_endpoint(crate::voice::EndpointInfo {
                         cert_sha256,
-                        port: state.config().public_port(),
+                        port: state.config().voice_port(),
                     });
                     quic.push(endpoint);
                 }
@@ -234,6 +230,11 @@ async fn serve(config: Config) -> ExitCode {
         }
     } else {
         tracing::info!("voice is disabled (voice.enabled = false)");
+    }
+    // Only now that the ports are ours: a link nobody can open helps nobody.
+    if let Err(err) = setup::first_start(&state, tls.fingerprint()).await {
+        tracing::error!("could not create the setup invite: {err}");
+        return ExitCode::FAILURE;
     }
     let state = Arc::new(state);
     crate::console::start(state.clone());

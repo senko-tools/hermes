@@ -120,7 +120,7 @@ impl fmt::Display for EndpointError {
             EndpointError::Tls(err) => write!(f, "voice certificate: {err}"),
             EndpointError::Rustls(err) => write!(f, "voice TLS setup: {err}"),
             EndpointError::Quic(err) => write!(f, "voice QUIC setup: {err}"),
-            EndpointError::Bind(addr, err) => write!(f, "could not listen on udp {addr}: {err}"),
+            EndpointError::Bind(addr, err) => f.write_str(&crate::bind::refused(*addr, err)),
         }
     }
 }

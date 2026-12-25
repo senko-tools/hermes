@@ -80,6 +80,7 @@ enabled = true
 default_bitrate = 64000             # bits/s, per new voice channel
 max_bitrate = 128000
 max_users_per_room = 25
+public_port = 0                     # UDP port clients reach voice at; 0 = network.port when tls.mode = "off" (a web server does not forward voice), else the public port
 
 [log]
 level = "info"                      # trace | debug | info | warn | error, or an EnvFilter string

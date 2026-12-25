@@ -14,7 +14,7 @@ services:
       - "7700:7700/udp"
     environment:
       HERMES__INSTANCE__NAME: "My Friends"
-      HERMES__INSTANCE__PUBLIC_HOST: "hermes.senko.tools"
+      HERMES__INSTANCE__PUBLIC_HOST: "your-domain.example"   # your domain or IP address; Hermes does not start with this example
       HERMES__STORAGE__DATA_DIR: "/data"
     volumes:
       - ./data:/data

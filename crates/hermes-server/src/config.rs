@@ -497,7 +497,12 @@ pub struct VoiceConfig {
     pub default_bitrate: u32,
     pub max_bitrate: u32,
     pub max_users_per_room: u32,
+    /// 0 = worked out; see [`Config::voice_port`].
+    pub public_port: u16,
 }
+
+/// What the examples say where the host's own address belongs. Never a real one.
+pub const PLACEHOLDER_HOST: &str = "your-domain.example";
 
 impl Default for VoiceConfig {
     fn default() -> Self {
@@ -506,6 +511,7 @@ impl Default for VoiceConfig {
             default_bitrate: 64_000,
             max_bitrate: 128_000,
             max_users_per_room: 25,
+            public_port: 0,
         }
     }
 }
@@ -696,6 +702,17 @@ impl Config {
         }
     }
 
+    /// The UDP port clients reach voice at. Behind a web server (`tls.mode = "off"`) only the
+    /// web pages come in at `instance.public_port`: nothing forwards voice, so it is the port
+    /// Hermes itself listens on.
+    pub fn voice_port(&self) -> u16 {
+        match (self.voice.public_port, self.tls.mode) {
+            (0, TlsMode::Off) => self.network.port,
+            (0, _) => self.public_port(),
+            (port, _) => port,
+        }
+    }
+
     /// Returns `(errors, warnings)`. The server must not start with errors.
     pub fn check(&self) -> (Vec<String>, Vec<String>) {
         let mut errors = Vec::new();
@@ -770,6 +787,12 @@ impl Config {
                  until it is set to the domain or public IP clients use"
                     .into(),
             );
+        }
+        if self.instance.public_host.trim() == PLACEHOLDER_HOST {
+            errors.push(format!(
+                "instance.public_host is still the example `{PLACEHOLDER_HOST}`: set it to the \
+                 domain or IP address people reach this server at"
+            ));
         }
         if self.network.port == 0 {
             errors.push("network.port must be between 1 and 65535".into());
@@ -1128,6 +1151,19 @@ mod tests {
             assert_eq!(load_ok().config.network.port, 7700);
             Ok(())
         });
+    }
+
+    #[test]
+    fn voice_goes_around_the_web_server() {
+        let mut c = Config::default();
+        c.instance.public_port = 443;
+        assert_eq!(c.voice_port(), 443, "both ports are forwarded alike");
+        c.tls.mode = TlsMode::Off;
+        assert_eq!(c.voice_port(), 7700, "a web server forwards no voice");
+        c.voice.public_port = 9000;
+        assert_eq!(c.voice_port(), 9000);
+        c.instance.public_host = PLACEHOLDER_HOST.into();
+        assert!(c.check().0[0].contains("still the example"));
     }
 
     #[test]

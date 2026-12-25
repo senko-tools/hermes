@@ -3,6 +3,7 @@
 use crate::common;
 
 use common::start;
+use hermes_proto::permissions::Permissions;
 use hermes_server::config::RegistrationMode;
 use serde_json::json;
 
@@ -98,6 +99,29 @@ async fn webhooks_post_in_feed_channels_where_nobody_else_writes() {
         .get(&no_keys, Some(&alice))
         .await
         .err(400, "BAD_REQUEST");
+
+    // One made by someone who may not manage the channel any more stops working.
+    let alice_id = server.get("/users/@me", Some(&alice)).await.ok()["id"].clone();
+    let alice_id = alice_id.as_str().unwrap();
+    let manage = Permissions::MANAGE_CHANNELS.bits();
+    let role = server.role(&owner, &id, "Builders", manage).await;
+    server.assign(&owner, &id, alice_id, &[&role]).await;
+    let made = server
+        .post(&hooks, Some(&alice), json!({ "name": "Alice's" }))
+        .await
+        .ok();
+    let (hers, token) = (&made["webhook"]["id"], &made["token"]);
+    let hers = format!(
+        "/webhooks/{}/{}",
+        hers.as_str().unwrap(),
+        token.as_str().unwrap()
+    );
+    let sent = post(hers.clone(), json!({ "content": "x" })).await;
+    assert_eq!(sent.status, 204);
+    server.assign(&owner, &id, alice_id, &[]).await;
+    post(hers, json!({ "content": "x" }))
+        .await
+        .err(403, "MISSING_PERMISSION");
 
     let gone = server
         .delete(&format!("{hooks}/{hook}"), Some(&owner))

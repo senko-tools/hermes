@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use hermes_proto::ApiError;
 use hermes_proto::api::{CreateWebhookRequest, CreatedWebhook, PostWebhookRequest};
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use hermes_proto::models::{AuditAction, ChannelKind, MessageKind, Webhook};
 use hermes_proto::permissions::Permissions;
+use hermes_proto::{ApiError, ErrorCode};
 use serde_json::json;
 
 use super::{ApiResult, Error, Json, Path, audit, perms, validate};
@@ -134,6 +134,15 @@ pub async fn post(
         .await?
         .filter(|(_, hash)| *hash == token_hash(&token))
         .ok_or_else(|| Error::not_found("webhook"))?;
+    // It speaks with the rights of who made it, so it stops with them.
+    let maker = webhook.created_by;
+    let active = (state.cache().users.get(&maker)).is_some_and(|u| !u.disabled);
+    if !active || manageable(&state, webhook.channel_id, maker).is_err() {
+        return Err(Error(ApiError::new(
+            ErrorCode::MissingPermission,
+            "Whoever made this webhook may not manage webhooks here any more. Make a new one.",
+        )));
+    }
     let max = state.config().limits.max_message_length as usize;
     validate::message_content(&req.content, max)
         .map_err(|problem| validate::field_error("content", problem))?;

@@ -54,6 +54,10 @@ How to write it:
 - Settings, Privacy says when your account has a recovery key made on another device, and when a backup has not worked
 
 ### Fixed
+- Servers behind nginx or Caddy: voice works when set up as the guide says. The app was sent to the web server's port, which can't carry voice
+- Link previews are never fetched from your home network, also not when a public name points there
+- A webhook stops working when whoever made it is disabled or may not manage the channel any more
+- Servers: the setup link is shown only once the port is really open, and a port that is taken says so. The Docker example no longer points at someone else's server, and the nightly backup includes the settings and certificates
 - Linux: after an update the new version starts, not the old one once more
 - A new version that can't start is no longer tried over and over with automatic updates on. Hermes goes back to the old version, says so, and waits for the next start
 - Setting up a recovery key on a second device could replace the good backup of your keys with a nearly empty one. Hermes now asks for the recovery key you already have, and only replaces it if you say you lost it

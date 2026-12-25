@@ -45,7 +45,7 @@ without email, whoever runs it can give you a new password.
 
 - The rail on the left lists your servers. *Move up* and *Move down* in a server's menu reorder
   them.
-- **Text channels** are for chat. Clicking a **voice channel** joins it.
+- **Text channels** are for chat. Double-click a **voice channel** to join it.
 - Drag channels to reorder them or move them into categories. You need *Manage channels* for
   this.
 - **DMs and group DMs** are listed with your friends under the Friends icon on the rail. Someone
@@ -141,7 +141,7 @@ The *Mentions* page (in the command bar) lists every message that mentions you.
 
 ## Voice, calls and screen sharing
 
-- Click a voice channel to join it. The panel at the bottom has mute, deafen, screen share and
+- Double-click a voice channel to join it (*Settings → Voice* can make it one click). The panel at the bottom has mute, deafen, screen share and
   leave. `Ctrl+Shift+M` and `Ctrl+Shift+D` toggle mute and deafen.
 - **Push-to-talk** and its key are in *Settings → Voice & Audio*. That tab also has noise
   suppression, echo cancellation, automatic gain and the input sensitivity meter.

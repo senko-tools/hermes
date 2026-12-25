@@ -58,6 +58,26 @@ pub fn listen(config: &Config) -> Result<Vec<(SocketAddr, TcpListener)>, String>
     listen_on(&config.network.bind.addrs(), config.network.port)
 }
 
+/// Why `addr` can't be listened on, and what to do.
+pub fn refused(addr: SocketAddr, err: &io::Error) -> String {
+    let port = addr.port();
+    match err.kind() {
+        io::ErrorKind::AddrInUse => format!(
+            "port {port} is already in use by another program (or Hermes is running already): \
+             stop that one, or choose another network.port"
+        ),
+        io::ErrorKind::PermissionDenied => format!(
+            "this account may not use port {port}: choose a network.port above 1023, or allow \
+             it (on Linux the service needs CAP_NET_BIND_SERVICE)"
+        ),
+        io::ErrorKind::AddrNotAvailable => format!(
+            "{} is not an address of this machine: check network.bind",
+            addr.ip()
+        ),
+        _ => format!("could not listen on {addr}: {err}"),
+    }
+}
+
 fn listen_on(ips: &[IpAddr], port: u16) -> Result<Vec<(SocketAddr, TcpListener)>, String> {
     let any_v4 = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
     let only = v6_only(ips);
@@ -72,11 +92,10 @@ fn listen_on(ips: &[IpAddr], port: u16) -> Result<Vec<(SocketAddr, TcpListener)>
                     "could not listen on {addr} ({err}); IPv6 seems off on this host, listening \
                      on {fallback} (IPv4 only) instead"
                 );
-                let listener = tcp(fallback, false)
-                    .map_err(|err| format!("could not listen on {fallback}: {err}"))?;
+                let listener = tcp(fallback, false).map_err(|err| refused(fallback, &err))?;
                 out.push((fallback, listener));
             }
-            Err(err) => return Err(format!("could not listen on {addr}: {err}")),
+            Err(err) => return Err(refused(addr, &err)),
         }
     }
     Ok(out)

@@ -63,8 +63,9 @@ location / {
 }
 ```
 
-The voice part of the app uses the same port number over UDP (`network.port`, 7700 here), so
-open **UDP 7700** in the firewall.
+Voice goes around the web server, straight to Hermes: the app uses `network.port` over UDP (7700
+here), so open **UDP 7700** in the firewall. If your router or host maps another port to it, set
+that one as `public_port` under `[voice]`.
 
 ## Inviting people
 
