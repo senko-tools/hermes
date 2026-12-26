@@ -694,3 +694,62 @@ fn gpu_quality_recovery_frames_replace_keyframes() {
         );
     }
 }
+
+/// A monitor standing on its side: its picture comes lying down and is turned upright.
+#[test]
+#[ignore = "needs a GPU with video support"]
+fn gpu_portrait_pictures_are_turned_upright() {
+    use super::gpu_average::GpuAverage;
+
+    let device = device();
+    // Three by two pixels, each its own colour: 0 1 2 / 3 4 5.
+    let pixels: Vec<u8> = (0..6u8).flat_map(|n| [n * 40, 0, 0, 255]).collect();
+    let lying = bgra(&device, 3, 2, &pixels);
+    let want: [(u8, (u32, u32), [u8; 6]); 3] = [
+        (1, (2, 3), [3, 0, 4, 1, 5, 2]),
+        (2, (3, 2), [5, 4, 3, 2, 1, 0]),
+        (3, (2, 3), [2, 5, 1, 4, 0, 3]),
+    ];
+    for (turn, size, order) in want {
+        let mut turner = GpuAverage::turning(&device.device, (3, 2), turn).unwrap();
+        assert_eq!(turner.output(), size);
+        let upright = turner.average(&lying).unwrap();
+        let got = read_bgra(&device, upright, size);
+        let got: Vec<u8> = got.as_chunks::<4>().0.iter().map(|p| p[0] / 40).collect();
+        assert_eq!(got, order, "{turn} quarter turns");
+    }
+}
+
+/// The pixels of a BGRA texture.
+fn read_bgra(device: &CaptureDevice, texture: &ID3D11Texture2D, (w, h): (u32, u32)) -> Vec<u8> {
+    // SAFETY: a staging copy of the live texture, mapped for reading while its rows are copied.
+    unsafe {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        texture.GetDesc(&mut desc);
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        let mut staging = None;
+        let made = device
+            .device
+            .CreateTexture2D(&desc, None, Some(&mut staging));
+        made.unwrap();
+        let staging = staging.unwrap();
+        device.context.CopyResource(&staging, texture);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        let map = device
+            .context
+            .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped));
+        map.unwrap();
+        let mut out = Vec::new();
+        for row in 0..h as usize {
+            let from = mapped
+                .pData
+                .cast::<u8>()
+                .add(row * mapped.RowPitch as usize);
+            out.extend_from_slice(std::slice::from_raw_parts(from, w as usize * 4));
+        }
+        device.context.Unmap(&staging, 0);
+        out
+    }
+}

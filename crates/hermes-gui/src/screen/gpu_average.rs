@@ -30,6 +30,8 @@ const SHADER: &str = r"
 cbuffer Sizes : register(b0) {
     float2 scale; // source pixels per target pixel
     float2 size;  // the source's size
+    int turn;     // quarter turns clockwise instead, at the same size
+    int3 unused;
 };
 Texture2D<float4> source : register(t0);
 float4 vs(uint id : SV_VertexID) : SV_Position {
@@ -37,6 +39,14 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
     return float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1);
 }
 float4 ps(float4 pos : SV_Position) : SV_Target {
+    if (turn != 0) {
+        int2 p = int2(pos.xy);
+        int2 end = int2(size) - 1;
+        int2 from = turn == 1 ? int2(p.y, end.y - p.x)
+            : turn == 2 ? end - p
+            : int2(end.x - p.y, p.x);
+        return source.Load(int3(from, 0));
+    }
     float2 lo = floor(pos.xy) * scale;
     float2 hi = lo + scale;
     int2 first = int2(floor(lo));
@@ -134,6 +144,34 @@ impl GpuAverage {
         input: (u32, u32),
         output: (u32, u32),
     ) -> Result<GpuAverage, String> {
+        GpuAverage::make(device, input, output, 0)
+    }
+
+    /// Turns pictures of `input` size by quarter turns clockwise (1 to 3) instead.
+    pub fn turning(
+        device: &ID3D11Device,
+        input: (u32, u32),
+        turn: u8,
+    ) -> Result<GpuAverage, String> {
+        let output = if turn == 2 { input } else { (input.1, input.0) };
+        GpuAverage::make(device, input, output, turn)
+    }
+
+    pub fn output(&self) -> (u32, u32) {
+        self.output
+    }
+
+    /// Lets go of the last source texture, for one that is only lent.
+    pub fn forget_source(&mut self) {
+        self.source = None;
+    }
+
+    fn make(
+        device: &ID3D11Device,
+        input: (u32, u32),
+        output: (u32, u32),
+        turn: u8,
+    ) -> Result<GpuAverage, String> {
         let (vs_code, ps_code) = shaders()?;
         // SAFETY: COM calls on the live device, with descriptions, initial data and out-pointers
         // that live through each call.
@@ -159,14 +197,20 @@ impl GpuAverage {
             device
                 .CreateRasterizerState(&rasterizer_desc, Some(&mut rasterizer))
                 .map_err(failed("averaging rasterizer"))?;
-            let values: [f32; 4] = [
+            // The turn is read as a whole number: its bits, not its value.
+            let turn = f32::from_bits(u32::from(turn));
+            let values: [f32; 8] = [
                 input.0 as f32 / output.0 as f32,
                 input.1 as f32 / output.1 as f32,
                 input.0 as f32,
                 input.1 as f32,
+                turn,
+                0.0,
+                0.0,
+                0.0,
             ];
             let buffer_desc = D3D11_BUFFER_DESC {
-                ByteWidth: 16,
+                ByteWidth: 32,
                 Usage: D3D11_USAGE_IMMUTABLE,
                 BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
                 ..Default::default()

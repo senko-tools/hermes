@@ -26,7 +26,10 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
     ID3D11Multithread, ID3D11Texture2D,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_ROTATE90, DXGI_MODE_ROTATION_ROTATE180,
+    DXGI_MODE_ROTATION_ROTATE270, DXGI_SAMPLE_DESC,
+};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
     DXGI_OUTDUPL_POINTER_SHAPE_INFO, IDXGIAdapter, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1,
@@ -37,6 +40,7 @@ use windows::core::Interface;
 use super::codec::Frame;
 use super::cursor::{Pointer, Shape};
 use super::cursor_gpu::CursorDrawer;
+use super::gpu_average::GpuAverage;
 
 /// Why [`Duplicator::next`] failed.
 #[derive(Debug)]
@@ -85,6 +89,11 @@ pub struct Duplicator {
     /// `None` until the first picture, and `Err` for good if it could not be made (no pointer
     /// then).
     drawer: Option<Result<CursorDrawer, ()>>,
+    /// How the monitor stands: the duplicated picture lies as the panel does, and is turned
+    /// upright by this many quarter turns clockwise.
+    turn: u8,
+    /// Turns it, for pictures of this size.
+    turner: Option<(GpuAverage, (u32, u32))>,
 }
 
 impl Duplicator {
@@ -124,6 +133,12 @@ impl Duplicator {
                     let duplication = output
                         .DuplicateOutput(&device)
                         .map_err(|e| failed("desktop duplication", e))?;
+                    let turn = match duplication.GetDesc().Rotation {
+                        DXGI_MODE_ROTATION_ROTATE90 => 1,
+                        DXGI_MODE_ROTATION_ROTATE180 => 2,
+                        DXGI_MODE_ROTATION_ROTATE270 => 3,
+                        _ => 0,
+                    };
                     return Ok(Duplicator {
                         device,
                         context,
@@ -135,6 +150,8 @@ impl Duplicator {
                         composed: None,
                         pointer: Pointer::default(),
                         drawer: None,
+                        turn,
+                        turner: None,
                     });
                 }
             }
@@ -249,8 +266,23 @@ impl Duplicator {
                     desc.Format
                 )));
             }
-            let clean = self.texture(Slot::Clean, desc.Width, desc.Height)?;
-            self.context.CopyResource(&clean, &texture);
+            if self.turn == 0 {
+                let clean = self.texture(Slot::Clean, desc.Width, desc.Height)?;
+                self.context.CopyResource(&clean, &texture);
+                return Ok(true);
+            }
+            let size = (desc.Width, desc.Height);
+            let mut turner = match self.turner.take() {
+                Some((turner, of)) if of == size => turner,
+                _ => GpuAverage::turning(&self.device, size, self.turn).map_err(Error::Other)?,
+            };
+            let (width, height) = turner.output();
+            let clean = self.texture(Slot::Clean, width, height)?;
+            let upright = turner.average(&texture).map_err(Error::Other)?;
+            self.context.CopyResource(&clean, upright);
+            // The desktop's texture is only lent until the frame is released.
+            turner.forget_source();
+            self.turner = Some((turner, size));
             Ok(true)
         }
     }

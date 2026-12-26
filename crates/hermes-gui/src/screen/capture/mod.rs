@@ -475,6 +475,18 @@ pub fn hardware_bitrate(width: u32, height: u32, fps: u32) -> u32 {
 mod tests {
     use super::*;
 
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn a_slow_link_gets_fewer_frames_without_flicker() {
+        let full = 1_000_000;
+        assert_eq!(run::pace(800_000, full, 1), 1);
+        assert_eq!(run::pace(400_000, full, 1), 2);
+        assert_eq!(run::pace(100_000, full, 1), 4);
+        assert_eq!(run::pace(500_000, full, 2), 2, "not up again right away");
+        assert_eq!(run::pace(700_000, full, 2), 1);
+        assert_eq!(run::pace(350_000, full, 4), 2);
+    }
+
     /// Needs a desktop: `cargo test -p hermes-gui windows_are_listed -- --ignored`.
     #[test]
     #[ignore = "needs a desktop"]

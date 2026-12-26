@@ -1393,6 +1393,23 @@ pub(super) fn scale(frame: Frame, quality: Quality) -> Frame {
     }
 }
 
+/// Every how many frames one is sent, for a link that carries `bits` of the `full` bitrate: with
+/// too little for each frame fewer but clear ones are better than a blur. Going back up takes
+/// more than going down, so that it does not flicker between the two.
+#[cfg(any(windows, target_os = "linux"))]
+pub(super) fn pace(bits: u32, full: u32, now: u32) -> u32 {
+    let share = u64::from(bits) * 100 / u64::from(full.max(1));
+    match now {
+        1 if share < 20 => 4,
+        1 if share < 45 => 2,
+        2 if share < 20 => 4,
+        2 if share >= 65 => 1,
+        4 if share >= 65 => 1,
+        4 if share >= 30 => 2,
+        _ => now,
+    }
+}
+
 /// The encoder thread: encodes and sends what the capture thread hands over, until it stops.
 #[cfg(any(windows, target_os = "linux"))]
 pub(super) fn encode_loop(
@@ -1403,6 +1420,7 @@ pub(super) fn encode_loop(
     stats: &Stats,
 ) {
     crate::screen::background_priority();
+    use super::estimate::{ESTIMATE_FLOOR, Estimate, Verdict};
     use hermes_client_core::voice::{ScreenFrame, ShareCaps};
 
     // The software encoder makes the full layer only, in H.264.
@@ -1414,14 +1432,70 @@ pub(super) fn encode_loop(
     let mut last_keyframe: Option<Instant> = None;
     // A frame was refused: nothing the watchers could decode goes out until a keyframe.
     let mut resync = false;
-    while let Ok(frame) = frames.recv() {
+    // What the link carries, and every how many frames one is sent for it.
+    let mut estimate: Option<Estimate> = None;
+    let mut every = 1;
+    // A new encoder has not been told yet.
+    let mut fresh = false;
+    let interval = Duration::from_secs(1) / quality.fps.max(1);
+    let mut last_encoded: Option<Instant> = None;
+    // The newest picture that was held back: it goes out later if no other comes.
+    let mut held: Option<Arc<Frame>> = None;
+    loop {
+        let frame = if held.is_some() {
+            match frames.recv_timeout(interval) {
+                Ok(frame) => frame,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => match held.take() {
+                    Some(frame) => frame,
+                    None => continue,
+                },
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match frames.recv() {
+                Ok(frame) => frame,
+                Err(_) => return,
+            }
+        };
+        held = None;
         let begin = Instant::now();
+        // A link that is full gets less, instead of a queue that ends in a frozen picture.
+        let net = core.share_send_stats();
+        let behind = net.as_ref().is_some_and(|n| n.behind(interval * every));
+        if let (Some(net), Some(encoder)) = (&net, encoder.as_mut()) {
+            let full = encoder.full_bitrate();
+            let estimate =
+                estimate.get_or_insert_with(|| Estimate::new(full, ESTIMATE_FLOOR.min(full), full));
+            estimate.set_ceiling(full);
+            if let Verdict::Down(bits) | Verdict::Up(bits) = estimate.update(begin, net, behind) {
+                let before = every;
+                every = pace(bits, full, every);
+                encoder.set_pace(bits, quality.fps as f32 / every as f32);
+                if every != before {
+                    tracing::info!(
+                        "screen share: {} fps at {} kbit/s for this link",
+                        quality.fps / every,
+                        bits / 1000
+                    );
+                }
+            }
+        }
+        // Half a frame early is on time: frames come a little irregularly.
+        let wait = (interval * every).saturating_sub(interval / 2);
+        let early = every > 1 && last_encoded.is_some_and(|t| t.elapsed() < wait);
+        if (early || behind) && !keyframe.load(Ordering::Relaxed) && last_keyframe.is_some() {
+            stats.held.fetch_add(1, Ordering::Relaxed);
+            held = Some(frame);
+            continue;
+        }
+        last_encoded = Some(begin);
         let requested = keyframe.swap(false, Ordering::Relaxed);
         let first = last_keyframe.is_none();
         let resync_due = resync && last_keyframe.is_none_or(|t| t.elapsed() >= RESYNC_GAP);
         let key = requested || first || resync_due;
         if resync && !key {
             stats.dropped.fetch_add(1, Ordering::Relaxed);
+            held = Some(frame);
             continue;
         }
         // A shared window changed size: a new encoder at the new size, from a keyframe.
@@ -1440,7 +1514,10 @@ pub(super) fn encode_loop(
                 quality.max_bitrate,
             );
             match created {
-                Ok(e) => encoder = Some(e),
+                Ok(e) => {
+                    encoder = Some(e);
+                    fresh = true;
+                }
                 Err(err) => {
                     tracing::warn!("screen share encoder: {err}");
                     core.stop_screen_share();
@@ -1448,7 +1525,13 @@ pub(super) fn encode_loop(
                 }
             }
         }
-        match encoder.as_mut().map(|e| e.encode(&frame, key)) {
+        let encoded = encoder.as_mut().map(|e| e.encode(&frame, key));
+        if std::mem::take(&mut fresh)
+            && let (Some(encoder), Some(estimate)) = (encoder.as_mut(), &estimate)
+        {
+            encoder.set_pace(estimate.bitrate(), quality.fps as f32 / every as f32);
+        }
+        match encoded {
             Some(Ok(Some((data, is_key)))) => {
                 if is_key {
                     resync = false;

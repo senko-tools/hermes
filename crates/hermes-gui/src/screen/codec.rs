@@ -100,6 +100,47 @@ impl Encoder {
         })
     }
 
+    /// What it needs for its size and frame rate, within the upload limit.
+    pub fn full_bitrate(&self) -> u32 {
+        bitrate(self.size.0, self.size.1, self.fps).min(self.max_bitrate.unwrap_or(u32::MAX))
+    }
+
+    /// Follows what the link carries: `bits` per second, for `fps` frames of them. Without a
+    /// keyframe, unlike a new encoder.
+    #[allow(unsafe_code)]
+    pub fn set_pace(&mut self, bits: u32, fps: f32) {
+        /// `SBitrateInfo` of OpenH264's `codec_app_def.h`.
+        #[repr(C)]
+        struct BitrateInfo {
+            layer: std::ffi::c_int,
+            bitrate: std::ffi::c_int,
+        }
+        // The names there: `ENCODER_OPTION_FRAME_RATE`, `ENCODER_OPTION_BITRATE` and
+        // `SPATIAL_LAYER_ALL`.
+        const FRAME_RATE: std::ffi::c_int = 4;
+        const BITRATE: std::ffi::c_int = 5;
+        const ALL_LAYERS: std::ffi::c_int = 4;
+        let mut fps = fps;
+        let mut info = BitrateInfo {
+            layer: ALL_LAYERS,
+            bitrate: i32::try_from(bits.min(self.full_bitrate())).unwrap_or(i32::MAX),
+        };
+        // SAFETY: both options read a value of the type passed (a float, the struct above) during
+        // the call and keep no pointer; neither is one the wrapper relies on. Before the first
+        // frame the encoder is not set up yet and answers with an error, which is harmless: it
+        // then starts with the bitrate it was made with.
+        let results = unsafe {
+            let api = self.inner.raw_api();
+            [
+                api.set_option(FRAME_RATE, (&raw mut fps).cast()),
+                api.set_option(BITRATE, (&raw mut info).cast()),
+            ]
+        };
+        if results.iter().any(|r| *r != 0) {
+            tracing::debug!("the encoder did not take {bits} bit/s at {fps} fps: {results:?}");
+        }
+    }
+
     /// Encodes one frame (its width and height must be even). `keyframe` forces an IDR frame;
     /// returns the access unit and whether it is a keyframe, or `None` if nothing came out.
     pub fn encode(
@@ -303,6 +344,48 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A link that carries less gets less, without a new keyframe.
+    #[test]
+    fn the_encoder_follows_a_slower_link() {
+        let (w, h) = (640u32, 360u32);
+        let mut encoder = Encoder::new(w, h, 30.0, None).unwrap();
+        let mut seed = 1u32;
+        let mut second = |encoder: &mut Encoder, first: bool| {
+            let (mut bytes, mut keys) = (0, 0);
+            for n in 0..30 {
+                // Faint grain, new in every frame: sharp with many bits, smooth with few.
+                let mut pixels = vec![255u8; (w * h * 4) as usize];
+                for px in pixels.as_chunks_mut::<4>().0 {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    px[..3].fill(120 + (seed >> 28) as u8);
+                }
+                let frame = Frame {
+                    width: w,
+                    height: h,
+                    bgra: true,
+                    pixels,
+                };
+                let made = encoder.encode(&frame, first && n == 0).unwrap();
+                if let Some((data, key)) = made {
+                    bytes += data.len();
+                    keys += u32::from(key);
+                }
+            }
+            (bytes, keys)
+        };
+        second(&mut encoder, true);
+        let (before, _) = second(&mut encoder, false);
+        encoder.set_pace(300_000, 30.0);
+        second(&mut encoder, false);
+        let (after, keys) = second(&mut encoder, false);
+        assert!(after * 2 < before, "{before} bytes a second, then {after}");
+        assert_eq!(keys, 0);
+        encoder.set_pace(u32::MAX, 30.0);
+        second(&mut encoder, false);
+        let (again, _) = second(&mut encoder, false);
+        assert!(again > after, "{after} bytes a second, then {again}");
+    }
 
     /// How fast software encoding and decoding are at 1080p, with a picture that changes all over
     /// every frame (the hardest case): `cargo test --release -p hermes-gui
