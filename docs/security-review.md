@@ -121,3 +121,18 @@ Known limits: a hostile server that makes up a member can read what a bot writes
 commands that a bot does not have; the bot ignores them. A bot that reads has the channel's key, so its program could pass
 that on, like any member's. A hostile server can keep from an app that an account is a bot; it then shows as a member, and gets keys
 where they are shared automatically. Apps from 1.5.1 and older believe the server on who reads. The server sees who uses which bot and when.
+
+# Cameras in calls (2026-12-27)
+
+Written and reviewed by the same hands.
+
+| What could go wrong | What stops it | Where |
+|---|---|---|
+| A camera turns on by itself, or a server turns it on | only the button in the preview does; no message from a server can. Leaving or moving ends it | `voice/` in the app |
+| Another camera opens than the one chosen | a chosen camera that is missing is an error, on Windows and Linux. Found and fixed: PipeWire would have taken any other | `screen/camera/` |
+| Someone without the right shows a camera | the *Share screen* right, checked at the start and while frames are passed on | `server/src/voice/share.rs` |
+| The server or others look at it | encrypted like a share, with a key of its own. What kind of picture it is, is part of what is sealed, so a camera can't be passed off as a screen | `e2ee.md` |
+| Pictures too big for other apps | 512 KiB and 1280 pixels at most, checked by the server and again by each app; the same rate limits as shares | `VideoHeader::fits` |
+| A picture nobody wants to see | *Hide camera* in the person's menu | `Shell::hidden_cameras` |
+
+Known limit: the server sees who has a camera on, when, and how much it sends.

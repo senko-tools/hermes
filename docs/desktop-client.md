@@ -308,6 +308,22 @@ Built on Ubuntu 22.04 (glibc 2.35), like the release. What differs from Windows,
 - **Logs:** `$XDG_STATE_HOME/hermes/logs` for the default config dir. Freeze reports list every
   thread's state and kernel wait in place of a minidump.
 
+## Keyboard and screen readers
+
+gpui hands what the window shows to Windows (UI Automation) and Linux (AT-SPI), but only elements with an id **and** a
+role. A control without them does not exist for a screen reader.
+
+- `ui/names.rs` has the words for it: `.named(role, name)`, `.tip(text)` (a tooltip that is also the name), `said` (plain
+  text), `headline`, `announcer` (read out when it changes). The shared controls in `ui/` name themselves, except
+  `switch` and `list_row`: their callers add `.aria_label(..)`.
+- What can be clicked can be reached with Tab: `ui::quiet_tab_stop` for what is clicked while writing (a click leaves the
+  keyboard in the message box), the controls in `ui/` do it by themselves.
+- Messages are walked with one focus for the list and a framed row in it (`channel/walk.rs`).
+- Dialogs and popups made with `modal::dialog` and `modal::popup_card` get the keyboard when they open, keep Tab inside,
+  and give it back when they close (`modal::end_layers`).
+- To see what a reader is told on Linux: run the app in a session with `at-spi-bus-launcher`, set `ScreenReaderEnabled` on
+  `org.a11y.Status`, and list the tree with `gi.repository.Atspi`. On Windows: Accessibility Insights.
+
 ## More windows (#105)
 Every extra window shows only its content, as the share pop-out does (`screen/popout.rs`): a
 `WeakEntity<Shell>`, drawn again through `cx.observe(&shell)` (never per vsync), its place kept by

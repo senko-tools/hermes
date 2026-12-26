@@ -62,6 +62,8 @@ How to write it:
 - *Your messages as text* in Settings, *Account*: everything you wrote, opened on your device. The file is not encrypted
 - More keys that work in every app: deafen, mute, unmute, and a push-to-mute key you hold to be silent
 - Moderators see in the channel list when reports are waiting
+- Hermes can be used without a mouse: `Tab` reaches everything that can be pressed, and stays inside open menus and dialogs. `Shift+Tab` from the message box goes into the messages, where the arrows move a frame, `R` replies, `E` edits, `A` reacts and `Enter` opens the menu
+- Screen readers: buttons, settings, channels, people and messages have names, and new messages in the open chat are read out. This is new and has not been tried by someone who relies on it yet, so please say what is missing
 - New guides: a server at home, email, moving a server, and troubleshooting, which *About* opens too
 
 ### Changed

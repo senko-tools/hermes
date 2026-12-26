@@ -70,6 +70,25 @@ without email, whoever runs it can give you a new password.
 - **Personal touches:** in a person's menu, *Name them for me…* and *Personal note…* are seen
   only by you.
 
+## With the keyboard or a screen reader
+
+- `Tab` and `Shift+Tab` go through everything that can be pressed; `Enter` or `Space` presses it. In a menu or a dialog
+  they stay inside it, and `Escape` closes it.
+- **Messages:** `Shift+Tab` from the message box (or `Ctrl+Up`, which can be changed in *Settings → Keybinds*) puts a frame
+  around the newest message. `Up`, `Down`, `Page Up`, `Page Down`, `Home` and `End` move it, and `Escape` goes back to the
+  message box.
+
+  | Key | What it does with the framed message |
+  |---|---|
+  | `R` | Reply |
+  | `E` | Edit, if it is yours |
+  | `A` | React: `1` to `9` choose one, `0` shows all emoji |
+  | `Enter` or the menu key | Its menu |
+  | `Ctrl+C` | Copy the text |
+
+- **Screen readers** (Narrator, NVDA, Orca): everything has a name, and a framed message is read out whole. What others
+  write in the open chat is read as it comes; *Settings → Notifications → Read out new messages* turns that off.
+
 ## Search
 
 Search all your servers, or one server or channel, with `Ctrl+F` or the search button. Filters
