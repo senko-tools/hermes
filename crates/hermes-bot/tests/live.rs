@@ -696,7 +696,8 @@ async fn a_new_device_of_the_owner_has_to_be_confirmed() {
     // Until bob's app has heard of the new key it seals for the old one, which nobody runs.
     let mut err = ask().await.unwrap_err();
     for _ in 0..50 {
-        if !err.contains("not running") {
+        // And until the laptop has announced its own key, nobody stands for the bot's.
+        if !err.contains("not running") && !err.contains("not confirmed by its owner") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

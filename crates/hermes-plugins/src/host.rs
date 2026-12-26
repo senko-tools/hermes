@@ -21,6 +21,39 @@ const MEMORY: usize = 32 * 1024 * 1024;
 const START_MS: u64 = 1000;
 /// How long a timer or an answer may keep it busy.
 const TURN_MS: u64 = 50;
+/// The most that counts between two looks at the clock. Luau looks all the time while it works, so
+/// a longer gap is the computer doing something else.
+const GAP: Duration = Duration::from_millis(5);
+
+/// How long a script may go on working. A busy computer that pauses the process for a moment does
+/// not use it up.
+#[derive(Clone, Copy)]
+struct Work {
+    left: Duration,
+    looked: Instant,
+    /// Past this it ends in any case.
+    end: Instant,
+}
+
+impl Work {
+    fn start(ms: u64) -> Work {
+        let (now, left) = (Instant::now(), Duration::from_millis(ms));
+        Work {
+            left,
+            looked: now,
+            end: now + left + Duration::from_secs(1),
+        }
+    }
+
+    /// Takes off what it worked since the last look. Whether its time is up.
+    fn is_over(&mut self, now: Instant) -> bool {
+        let gap = now.saturating_duration_since(self.looked).min(GAP);
+        self.left = self.left.saturating_sub(gap);
+        self.looked = now;
+        self.left.is_zero() || now > self.end
+    }
+}
+
 /// Timers, and requests without an answer, at a time.
 const MAX_WAITING: usize = 100;
 
@@ -115,7 +148,7 @@ struct Host {
     main: String,
     load: Function,
     /// When the code running now has to be done.
-    until: Rc<Cell<Instant>>,
+    work: Rc<Cell<Work>>,
     waiting: HashMap<u64, (Thread, Job)>,
     timers: Rc<RefCell<Vec<Timer>>>,
 }
@@ -156,11 +189,14 @@ impl Host {
             | StdLib::OS;
         let lua = Lua::new_with(libs, mlua::LuaOptions::new())?;
         lua.set_memory_limit(MEMORY)?;
-        let until = Rc::new(Cell::new(Instant::now() + Duration::from_millis(START_MS)));
-        let deadline = until.clone();
+        let work = Rc::new(Cell::new(Work::start(START_MS)));
+        let left = work.clone();
         lua.set_interrupt(move |_| {
             // Also inside `pcall`: past its time, everything it goes on with fails the same way.
-            if Instant::now() > deadline.get() {
+            let mut now = left.get();
+            let over = now.is_over(Instant::now());
+            left.set(now);
+            if over {
                 return Err(mlua::Error::runtime(
                     "it worked for too long and was stopped",
                 ));
@@ -274,7 +310,7 @@ impl Host {
             dispatch,
             main,
             load,
-            until,
+            work,
             waiting: HashMap::new(),
             timers,
         })
@@ -341,10 +377,10 @@ impl Host {
 
     /// Runs a coroutine until it is done or waits for Hermes.
     fn go_on(&mut self, thread: Thread, args: impl mlua::IntoLuaMulti, job: Job, ms: u64) {
-        self.until.set(Instant::now() + Duration::from_millis(ms));
+        self.work.set(Work::start(ms));
         let result = thread.resume::<Value>(args);
         // What Hermes' own side does between two turns is not the plugin's time.
-        self.until.set(Instant::now() + Duration::from_secs(3600));
+        self.work.set(Work::start(3_600_000));
         match result {
             Ok(value) if thread.is_resumable() => {
                 let request = match value {
@@ -565,6 +601,17 @@ mod tests {
                 "{message:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_pause_of_the_computer_is_not_work() {
+        let mut work = Work::start(50);
+        let begun = work.looked;
+        let ms = Duration::from_millis;
+        assert!(!work.is_over(begun + ms(300)), "paused, not working");
+        assert!((1..=44).all(|n| !work.is_over(begun + ms(300 + n))));
+        assert!(work.is_over(begun + ms(345)), "50 ms of work");
+        assert!(Work::start(50).is_over(begun + ms(2000)), "never this long");
     }
 
     #[test]
