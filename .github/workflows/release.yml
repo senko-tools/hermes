@@ -9,6 +9,8 @@ name: release
 #     with an LGPL FFmpeg for sound and video files, and hermes-tui for Windows and Linux
 #   - Hermes-<version>-x86_64-linux.tar.gz (the GUI for Linux with crates/hermes-gui/linux/install.sh;
 #     FFmpeg comes from the system there)
+#   - hermes-bot for x86_64 and aarch64 Linux (static musl) and x86_64 Windows
+#   - for now update-manifest*.json with a few .zst files, for the updater of 1.5.1 and older
 #   - install.sh, hermes.service, egg-hermes.json, and SHA256SUMS with its signature
 # The files for small in-app updates are not part of the release: they go to the update stores of
 # HERMES_UPDATE_ORIGINS, before the release is made (docs/update-hosting.md).
@@ -20,6 +22,9 @@ name: release
 # dev -f version=1.3.0`). The workflow tags the commit `v<version>` itself. Running on `dev` lets
 # the builds use the Rust caches of earlier `dev` runs; a tag push still releases too, but GitHub
 # gives a tag run no caches from `dev`, so everything is compiled from scratch.
+#
+# It stops by itself when CI did not pass for that commit, or a setting that updates need is missing.
+# The steps of a release day are in docs/releasing.md.
 #
 # FFmpeg stays the one of the last release, so updates don't carry it each time. Every few releases,
 # and when FFmpeg fixes a security problem, add `-f refresh_ffmpeg=true` to take its newest build.
@@ -46,11 +51,15 @@ on:
         default: false
 
 permissions:
+  actions: read # to see whether CI passed
   contents: write
   packages: write
 
 env:
   CARGO_TERM_COLOR: always
+  # The compiler of ci.yml, too: change both together. Actions and tools are pinned to exact
+  # versions (the version is in the comment), so nobody else's update gets into a release unseen.
+  RUST_VERSION: "1.99.1"
   SQLX_OFFLINE: "true"
   # Also built into the servers: the key of the updates they may host.
   HERMES_UPDATE_PUBLIC_KEY: ${{ vars.HERMES_UPDATE_PUBLIC_KEY }}
@@ -66,7 +75,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: v
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -94,6 +103,53 @@ jobs:
             echo "version=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Settings for updates
+        # Without them a release would go out whose apps can't update themselves, or not by small
+        # updates. A fork may leave them out (docs/update-hosting.md).
+        if: steps.v.outputs.publish == 'true'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          SOURCES: ${{ vars.HERMES_UPDATE_SOURCES }}
+          ORIGINS: ${{ vars.HERMES_UPDATE_ORIGINS }}
+        run: |
+          missing=()
+          [ -n "$UPDATE_SIGNING_KEY" ] || missing+=("secret UPDATE_SIGNING_KEY")
+          [ -n "$HERMES_UPDATE_PUBLIC_KEY" ] || missing+=("variable HERMES_UPDATE_PUBLIC_KEY")
+          [ -n "$SOURCES" ] || missing+=("variable HERMES_UPDATE_SOURCES")
+          [ -n "$ORIGINS" ] || missing+=("variable HERMES_UPDATE_ORIGINS")
+          [ ${#missing[@]} -gt 0 ] || exit 0
+          text="$(IFS=,; echo "${missing[*]}") not set (docs/update-hosting.md)"
+          if [ "$GITHUB_REPOSITORY" = "senko-tools/hermes" ]; then
+            echo "::error title=No release::$text"
+            exit 1
+          fi
+          echo "::warning title=Updates::$text"
+
+  tests:
+    name: CI passed
+    # Nothing is published unless the CI workflow passed for this very commit. It waits for a run
+    # that is still going, while the builds go on beside it.
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 110); do
+            state=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+              --limit 1 --json status,conclusion -q '.[] | .status + " " + .conclusion')
+            echo "CI: ${state:-no run}"
+            case "$state" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error title=No release::CI did not pass for $GITHUB_SHA"; exit 1 ;;
+              "") echo "::error title=No release::CI never ran for $GITHUB_SHA. Push it to dev or main first"; exit 1 ;;
+            esac
+            sleep 60
+          done
+          echo "::error title=No release::CI is still not done"
+          exit 1
 
   server-linux:
     name: server ${{ matrix.target }}
@@ -103,11 +159,12 @@ jobs:
       matrix:
         target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
       - name: musl toolchain (x86_64)
@@ -122,7 +179,7 @@ jobs:
       - name: Build (aarch64, cross-compiled with zig)
         if: matrix.target == 'aarch64-unknown-linux-musl'
         run: |
-          pip3 install --user cargo-zigbuild
+          pip3 install --user cargo-zigbuild==0.25.1 ziglang==0.17.1
           cargo zigbuild --release --locked -p hermes-server --target ${{ matrix.target }}
       - name: Package
         run: |
@@ -131,14 +188,56 @@ jobs:
           file "$bin"
           file "$bin" | grep -Eq "static(ally|-pie) linked"
           tar -czf "dist/hermes-server-${{ matrix.target }}.tar.gz" -C "$(dirname "$bin")" hermes-server
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-${{ matrix.target }}
           path: dist/
           if-no-files-found: error
 
+  bot-linux:
+    name: bot (Linux)
+    # One file that runs on any Linux, for a VPS or a Raspberry Pi. zig brings the C++ library its
+    # script engine needs.
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: bot-linux
+      - name: Build
+        run: |
+          pip3 install --user cargo-zigbuild==0.25.1 ziglang==0.17.1
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            cargo zigbuild --release --locked -p hermes-bot --target "$target"
+          done
+      - name: Package
+        run: |
+          mkdir dist
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            bin="target/$target/release/hermes-bot"
+            file "$bin" | grep -Eq "static(ally|-pie) linked"
+            mkdir -p "stage/$target"
+            cp "$bin" LICENSE-GPL-3.0 "stage/$target/"
+            cp -r examples/bots "stage/$target/examples"
+            tar -czf "dist/hermes-bot-$VERSION-$target.tar.gz" -C "stage/$target" .
+          done
+          target/x86_64-unknown-linux-musl/release/hermes-bot --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bot-linux
+          path: dist/
+          if-no-files-found: error
+
   server-windows:
-    name: server x86_64-pc-windows-msvc
+    name: server and bot x86_64-pc-windows-msvc
+    needs: version
     # Its own runner: the GUI job's build is the slowest part of a release.
     runs-on: windows-latest
     defaults:
@@ -148,20 +247,30 @@ jobs:
       # No VC++ redistributable needed on the user's machine.
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: server-windows
       - name: Build
-        run: cargo build --release --locked -p hermes-server
-      - name: Package
         run: |
-          mkdir -p dist stage
+          cargo build --release --locked -p hermes-server
+          # On its own, without what only the app needs.
+          cargo build --release --locked -p hermes-bot
+      - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p dist stage bot
+          cp target/release/hermes-bot.exe LICENSE-GPL-3.0 bot/
+          cp -r examples/bots bot/examples
+          (cd bot && 7z a -tzip -bso0 "../dist/hermes-bot-$VERSION-x86_64-pc-windows-msvc.zip" .)
           cp target/release/hermes-server.exe LICENSE-AGPL-3.0 stage/
           (cd stage && 7z a -tzip -bso0 "../dist/hermes-server-x86_64-pc-windows-msvc.zip" .)
           ls -l dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-server
           path: dist/
@@ -187,9 +296,11 @@ jobs:
       # New versions and full downloads come from the releases of the repository this runs in.
       HERMES_UPDATE_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # `-nasm`: builds cached from before NASM was installed lack OpenH264's assembly.
           key: windows-gui-release-nasm
@@ -346,15 +457,32 @@ jobs:
           target/release/make-update.exe build --dir stage/portable --version "$VERSION" \
             --out update "${previous[@]}"
           ls -l update
-      - uses: actions/upload-artifact@v7
+          # Apps up to 1.5.1 only look for update files in the release itself. They get a manifest
+          # without patches there, and the files that changed since the last release. Drop this
+          # (and its twin for Linux) once nobody uses those versions any more.
+          last=$(ls prev | sort -V | tail -1 || true)
+          target/release/make-update.exe build --dir stage/portable --version "$VERSION" --out old
+          mkdir -p dist-old
+          cp old/update-manifest.json dist-old/
+          for file in old/*.zst; do
+            name=$(basename "$file" .zst)
+            cmp -s "stage/portable/$name" "prev/$last/files/$name" || cp "$file" dist-old/
+          done
+          ls -l dist-old
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
           path: dist/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-windows
           path: update/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: old-updater-windows
+          path: dist-old/
           if-no-files-found: error
 
   tui-linux:
@@ -365,9 +493,11 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: tui-linux
       - name: ALSA headers
@@ -379,7 +509,7 @@ jobs:
           mkdir -p dist stage
           cp target/release/hermes-tui LICENSE-GPL-3.0 stage/
           tar -czf "dist/hermes-tui-$VERSION-x86_64-unknown-linux-gnu.tar.gz" -C stage .
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tui-linux
           path: dist/
@@ -400,9 +530,11 @@ jobs:
       # New versions and full downloads come from the releases of the repository this runs in.
       HERMES_UPDATE_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: linux-gui
       - name: System libraries
@@ -472,17 +604,25 @@ jobs:
           target/release/make-update build --platform linux --dir update-src --version "$VERSION" \
             --out update "${previous[@]}"
           ls -l update
-      - uses: actions/upload-artifact@v7
+          # For apps up to 1.5.1, as on Windows.
+          target/release/make-update build --platform linux --dir update-src --version "$VERSION" --out dist-old
+          ls -l dist-old
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
           path: dist/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-linux
           path: update/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: old-updater-linux
+          path: dist-old/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: make-update
           path: target/release/make-update
@@ -490,14 +630,18 @@ jobs:
 
   docker:
     name: docker image
-    needs: [version, server-linux]
+    needs: [version, tests, server-linux]
+    # `tests` is skipped in a dry run, which pushes nothing.
+    if: >-
+      !cancelled() && needs.server-linux.result == 'success' &&
+      (needs.tests.result == 'success' || needs.version.outputs.publish != 'true')
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
       DOCKER_BUILD_RECORD_UPLOAD: "false"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: server-*
           path: artifacts
@@ -518,14 +662,14 @@ jobs:
             *) tags="$tags,$IMAGE:latest" ;;
           esac
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         if: needs.version.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ctx
           platforms: linux/amd64,linux/arm64
@@ -542,18 +686,18 @@ jobs:
     # (docs/update-hosting.md). Before the release: apps that see a release no store has yet would
     # download all of Hermes. When it fails the release still comes out, and this job can be run
     # again on its own (it takes the same files).
-    needs: [version, server-linux, server-windows, windows, linux, tui-linux, docker]
+    needs: [version, tests, server-linux, server-windows, windows, linux, tui-linux, bot-linux, docker]
     if: needs.version.outputs.publish == 'true' && vars.HERMES_UPDATE_ORIGINS != '' && !contains(needs.version.outputs.version, '-')
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: update-*
           path: update
           merge-multiple: true
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: make-update
           path: bin
@@ -577,36 +721,42 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
 
   release:
-    needs: [version, server-linux, server-windows, windows, linux, tui-linux, docker, update-store]
+    needs: [version, tests, server-linux, server-windows, windows, linux, tui-linux, bot-linux, docker, update-store]
     # Also when the update stores could not be reached or there are none.
     if: >-
       !cancelled() && needs.docker.result == 'success' && needs.windows.result == 'success' &&
       needs.linux.result == 'success' && needs.server-linux.result == 'success' &&
-      needs.server-windows.result == 'success' && needs.tui-linux.result == 'success'
+      needs.server-windows.result == 'success' && needs.tui-linux.result == 'success' &&
+      needs.bot-linux.result == 'success' &&
+      (needs.tests.result == 'success' || needs.version.outputs.publish != 'true')
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Only the release files (the Docker job uploads a build record artifact too).
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: server-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: windows
           path: dist
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: windows-server
           path: dist
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: linux
           path: dist
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tui-linux
+          path: dist
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: bot-linux
           path: dist
       - name: Add the install files and checksums
         working-directory: dist
@@ -614,7 +764,7 @@ jobs:
           cp ../deploy/systemd/hermes.service ../deploy/install.sh ../deploy/pterodactyl/egg-hermes.json .
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: make-update
           path: bin
@@ -631,6 +781,20 @@ jobs:
           chmod +x bin/make-update
           bin/make-update sign --file dist/SHA256SUMS
           ls -l dist
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: old-updater-*
+          path: old
+          merge-multiple: true
+      - name: Files for the updater of 1.5.1 and older
+        # Not in SHA256SUMS: their manifests, signed here, name every hash.
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          [ -n "$UPDATE_SIGNING_KEY" ] || exit 0
+          for manifest in old/update-manifest*.json; do bin/make-update sign --file "$manifest"; done
+          cp old/* dist/
+          ls -l old
       # The release text, from CHANGELOG.md (a dry run shows what `## Unreleased` would give).
       - name: Release notes
         env:
@@ -645,7 +809,7 @@ jobs:
           cat notes.md
       - name: Upload (dry run)
         if: needs.version.outputs.publish != 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dry-run
           path: dist/
