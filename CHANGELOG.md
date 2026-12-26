@@ -57,6 +57,7 @@ How to write it:
 - Search with `has:video`, `has:sound`, `has:poll` and `has:pinned`, and with `from:` and the name someone shows, like `from:"Bob Smith"`
 - *Jump to date* has a calendar
 - The theme can follow the system: one for light, one for dark (Settings, *Appearance*)
+- Cameras in calls: the camera button shows you a preview first, and others see you once you press *Turn on camera*. It works beside a screen share, is encrypted like everything else in the call, and never turns on by itself. Your server needs this version too
 - Sharing a window shares only the sound of its program. *Everything* is still there beside the sound switch. A browser counts as one program, with all its tabs
 - *Your messages as text* in Settings, *Account*: everything you wrote, opened on your device. The file is not encrypted
 - More keys that work in every app: deafen, mute, unmute, and a push-to-mute key you hold to be silent

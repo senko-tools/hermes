@@ -204,6 +204,7 @@ impl Shell {
             camera_dialog: None,
             cameras: HashMap::new(),
             watched_cameras: HashSet::new(),
+            hidden_cameras: HashSet::new(),
             cameras_small: true,
             share_menu: None,
             share_generation: 0,

@@ -278,6 +278,12 @@ Built on Ubuntu 22.04 (glibc 2.35), like the release. What differs from Windows,
     through XFixes.
   - Wayland: the ScreenCast portal's dialog, then PipeWire. The restore token is kept in
     `voice.share_restore_token`, so the next share skips the dialog until "Choose something else".
+- **Cameras** (`screen/camera/`, `camera_dialog.rs`; Windows too): Media Foundation's source reader
+  or PipeWire, then OpenH264 on the CPU: 720p at 30 fps for a large view, 360p at 15 for tiles and my
+  own mirrored preview. `Shell::sync_cameras` turns the camera off when it is neither on for the room
+  nor in the open dialog. A camera waits before a share does. `HERMES_FAKE_CAMERA=1` gives debug
+  builds a moving test picture. On PipeWire the chosen camera must be there: the session manager
+  would open any other one instead.
 - **A share's sound** (`screen/sound/linux.rs`): a PipeWire capture stream that Hermes links to
   every app's playback, except its own (matched by its client's process id and cpal's
   `cpal-pulseaudio-<pid>` name).

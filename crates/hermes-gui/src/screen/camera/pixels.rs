@@ -17,13 +17,23 @@ fn bgra(y: u8, u: u8, v: u8) -> [u8; 4] {
 
 /// YUY2: two pixels in four bytes. `None` when there are too few bytes.
 pub fn yuy2(data: &[u8], stride: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+    packed(data, stride, width, height, [0, 1, 3])
+}
+
+/// UYVY: the same in another order.
+pub fn uyvy(data: &[u8], stride: usize, width: u32, height: u32) -> Option<Vec<u8>> {
+    packed(data, stride, width, height, [1, 0, 2])
+}
+
+/// `at`: where the first brightness and the two colours are in the four bytes.
+fn packed(data: &[u8], stride: usize, width: u32, height: u32, at: [usize; 3]) -> Option<Vec<u8>> {
     let (w, h) = (width as usize, height as usize);
     let mut out = Vec::with_capacity(w * h * 4);
     for y in 0..h {
         let row = data.get(y * stride..)?.get(..w.div_ceil(2) * 4)?;
         for x in 0..w {
             let p = &row[x / 2 * 4..x / 2 * 4 + 4];
-            out.extend_from_slice(&bgra(p[x % 2 * 2], p[1], p[3]));
+            out.extend_from_slice(&bgra(p[x % 2 * 2 + at[0]], p[at[1]], p[at[2]]));
         }
     }
     Some(out)
@@ -65,6 +75,8 @@ mod tests {
         let a = yuy2(&yuy, 6, 2, 2).unwrap();
         assert_eq!(a, nv12(&nv, 4, 2, 2).unwrap());
         assert_eq!(a.len(), 16);
+        let uyvy = [90, 81, 240, 81, 0, 0, 90, 81, 240, 81];
+        assert_eq!(a, super::uyvy(&uyvy, 6, 2, 2).unwrap());
     }
 
     #[test]

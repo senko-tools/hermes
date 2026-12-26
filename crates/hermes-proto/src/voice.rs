@@ -410,6 +410,10 @@ pub const PACKET_TYPE_CAMERA: u8 = 4;
 pub const VIDEO_HEADER_LEN: usize = 12;
 /// Frames larger than this (header included) are dropped: room for a 4K keyframe.
 pub const MAX_VIDEO_FRAME: usize = 2 * 1024 * 1024;
+/// The largest a camera's frame and its sides may be. Smaller than a share's: cameras show without
+/// being asked for, so nobody can wear out the whole room with one.
+pub const MAX_CAMERA_FRAME: usize = 512 * 1024;
+pub const MAX_CAMERA_DIMENSION: u16 = 1280;
 /// Largest width and height a share may have (3840×2160 fits).
 pub const MAX_VIDEO_DIMENSION: u16 = 3840;
 /// A sharer sends at most this many frames per second on average; the server drops the rest.
@@ -494,6 +498,21 @@ pub enum VideoSource {
 
 impl VideoSource {
     pub const ALL: [VideoSource; 2] = [VideoSource::Screen, VideoSource::Camera];
+}
+
+impl VideoHeader {
+    /// Whether a frame of `len` bytes (this header included) keeps to what its source may send.
+    pub fn fits(&self, len: usize) -> bool {
+        match self.source {
+            VideoSource::Screen => len <= MAX_VIDEO_FRAME,
+            VideoSource::Camera => {
+                len <= MAX_CAMERA_FRAME
+                    && self.codec.is_h264()
+                    && self.width <= MAX_CAMERA_DIMENSION
+                    && self.height <= MAX_CAMERA_DIMENSION
+            }
+        }
+    }
 }
 
 /// The header of a screen share or camera frame. One frame (an H.264 access unit in Annex B form) is

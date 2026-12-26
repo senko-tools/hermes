@@ -142,12 +142,16 @@ Server settings, *Bots*, adds one (needs *Manage Server*); Settings, *Bots*, mak
 
 ## Voice, calls and screen sharing
 
-- Double-click a voice channel to join it (*Settings → Voice* can make it one click). The panel at the bottom has mute, deafen, screen share and
+- Double-click a voice channel to join it (*Settings → Voice* can make it one click). The panel at the bottom has mute, deafen, camera, screen share and
   leave. `Ctrl+Shift+M` and `Ctrl+Shift+D` toggle mute and deafen.
 - **Push-to-talk** and its key are in *Settings → Voice & Audio*. That tab also has noise
   suppression, echo cancellation, automatic gain and the input sensitivity meter.
 - **Per-person volume:** right-click someone in voice → *Volume…* or *Mute for me*.
 - **Calls:** *Join voice* in a DM's or group DM's menu starts a call; the others are rung.
+- **Camera:** the camera button first shows a picture only you see, where you can also pick another
+  camera. *Turn on camera* shows it to the call. Press the button again to turn it off; it never
+  turns on by itself. Click someone's picture to enlarge it, or choose *Hide camera* in their menu. The button is missing where the server
+  needs an update.
 - **Screen sharing:** the share button opens a picker of screens and windows, with a switch for
   sharing their sound (when the server passes it on). Others click your share to watch it, and can pop it out into its own window.
   Quality and frame rate are in *Settings → Screen sharing*.

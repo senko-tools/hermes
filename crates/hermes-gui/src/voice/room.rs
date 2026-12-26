@@ -282,10 +282,15 @@ impl Shell {
     }
 
     /// The camera that fills this person's tile: not beside a screen share I see, nor on my own tile
-    /// while I share (it says who watches); there it is a small inset.
+    /// while I share (it says who watches); there it takes the avatar's place, or is a small inset.
     fn filling_camera(&self, key: &ChannelKey, own: bool) -> Option<&crate::screen::Share> {
         let beside = self.screens.contains_key(key) || (own && self.core.sharing_screen());
-        self.cameras.get(key).filter(|_| !beside)
+        self.camera_of(key, own).filter(|_| !beside)
+    }
+
+    /// Somebody's camera as the room sees it: mine only once it is on for the others.
+    fn camera_of(&self, key: &ChannelKey, own: bool) -> Option<&crate::screen::Share> {
+        (self.cameras.get(key)).filter(|_| !own || self.core.camera_on())
     }
 
     /// Shows or hides the numbers on screen share tiles (all of them, and the pop-out's).
@@ -342,7 +347,7 @@ impl Shell {
             .popped_out
             .as_ref()
             .is_some_and(|(key, _)| *key == share_key);
-        let camera = self.cameras.get(&share_key);
+        let camera = self.camera_of(&share_key, own);
         let filling = self.filling_camera(&share_key, own);
         let content: AnyElement = match picture {
             None if filling.is_some() => div()
@@ -531,7 +536,13 @@ impl Shell {
                 // Half the tile's height, never too small to see (#12).
                 let side = (tile.1 * 0.5).clamp(40., AVATAR_MAX);
                 let short = tile.1 < 130.;
-                let avatar = {
+                let avatar = if let Some(camera) = camera {
+                    img(camera.image.clone())
+                        .h(px(side))
+                        .w(px(side * share_aspect(camera)))
+                        .rounded(theme::radius_small())
+                        .into_any_element()
+                } else {
                     let store = self.core.store();
                     let user = store.instance(inst).and_then(|s| s.user(p.user));
                     self.avatar(inst, user, side)
@@ -608,7 +619,7 @@ impl Shell {
         let click_key = share_key.clone();
         let has_picture = picture.is_some() || filling.is_some();
         // Beside a share: small, in the corner nothing else uses.
-        let inset = camera.filter(|_| filling.is_none()).map(|camera| {
+        let inset = camera.filter(|_| picture.is_some()).map(|camera| {
             let width = (tile.0 * 0.26).clamp(72., 320.);
             div()
                 .absolute()

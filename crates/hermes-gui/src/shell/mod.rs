@@ -462,6 +462,8 @@ pub struct Shell {
     pub cameras: HashMap<ChannelKey, Share>,
     /// Whose cameras I receive now.
     pub watched_cameras: HashSet<ChannelKey>,
+    /// Whose cameras I don't want to see (until Hermes closes).
+    pub hidden_cameras: HashSet<ChannelKey>,
     /// They show small enough for their low layer.
     pub cameras_small: bool,
     /// The share picker, while it is open.

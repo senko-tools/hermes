@@ -1,7 +1,7 @@
 # End-to-end encryption
 
 Direct messages, group DMs, messages in server channels, their files and reactions, and all voice (DM
-calls and space voice channels, with screen share video and sound) are encrypted on the sender's device
+calls and space voice channels, with screen share video and sound, and cameras) are encrypted on the sender's device
 and only readable on the devices of the people they are for. The server stores and forwards ciphertext.
 Nobody types a code for it: the password you sign in with is enough.
 
@@ -157,7 +157,7 @@ signed over the room, the sender and the recipient. It is replaced whenever who 
 change, so someone who leaves cannot follow what comes after and someone who joins cannot read what came
 before. Only people the gateway also shows in the room get it.
 
-Voice, stream sound and stream video each use a key derived from it, with ChaCha20-Poly1305 and a counter that
+Voice, stream sound, stream video and camera video each use a key derived from it, with ChaCha20-Poly1305 and a counter that
 never repeats under a key. The clear header of an audio datagram keeps only its type, sequence and timestamp, which
 are authenticated; loudness moved inside, and the content is padded to 32 bytes. Packet version 2 keeps
 clients from before this out, in both directions, so nothing is ever sent or played in clear.

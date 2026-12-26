@@ -420,6 +420,14 @@ impl Shell {
                 Target::Member(inst, _, user) => self.core.user_muted(inst, *user),
                 _ => false,
             },
+            camera_hidden: match target {
+                Target::Member(inst, _, user) => {
+                    let key = (inst.clone(), *user);
+                    let filming = self.core.cameras().contains(&key);
+                    filming.then(|| self.hidden_cameras.contains(&key))
+                }
+                _ => None,
+            },
             saved: match target {
                 Target::Message(inst, _, message) => self.core.is_saved(inst, *message),
                 _ => false,

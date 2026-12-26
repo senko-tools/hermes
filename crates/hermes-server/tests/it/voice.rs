@@ -899,6 +899,10 @@ async fn cameras_go_beside_screen_shares() {
     );
     assert_eq!(u64::from(header.sender_id), alice_pid);
 
+    // Cameras show unasked, so one as large as a share's goes nowhere.
+    a.send_frame(camera, &vec![0; voice_max_frame() / 2]).await;
+    assert!(b.recv_video(500).await.is_none());
+
     let (carol, _) = server.member(&owner, &space_id, "carol").await;
     let (_c, c_ready) = server.voice_join(&carol, &general).await;
     assert_eq!(c_ready["filming"], json!([alice_pid]));

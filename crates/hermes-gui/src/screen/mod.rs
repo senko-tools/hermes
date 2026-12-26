@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::{AppContext as _, Context, RenderImage, Window};
 use hermes_client_core::proto::id::Id;
-use hermes_client_core::proto::voice::{VideoCodec, VideoLayer, VideoSource};
+use hermes_client_core::proto::voice::{MAX_CAMERA_DIMENSION, VideoCodec, VideoLayer, VideoSource};
 use hermes_client_core::voice::RemoteFrame;
 use hermes_client_core::{Core, InstanceId};
 use image::Frame;
@@ -736,7 +736,11 @@ impl Shell {
             camera.show_preview(trying || room_shows);
         }
         let filming = match room_shows {
-            true => self.core.cameras(),
+            true => {
+                let mut all = self.core.cameras();
+                all.retain(|key| !self.hidden_cameras.contains(key));
+                all
+            }
             false => Vec::new(),
         };
         if let Some(latest) = &self.screen_latest {
@@ -905,14 +909,18 @@ impl Shell {
 struct CameraDecoders {
     decoders: HashMap<(InstanceId, Id), (codec::Decoder, std::time::Instant, ())>,
     asked: HashMap<Id, std::time::Instant>,
+    /// Whose pictures turned out larger than cameras may be: not decoded again.
+    refused: std::collections::HashSet<Id>,
 }
 
 impl CameraDecoders {
     /// `busy`: more frames wait, so this one is only decoded, not shown.
     fn frame(&mut self, core: &Core, frame: RemoteFrame, latest: &Latest, busy: bool) {
         let key = (frame.inst, frame.user);
-        // Cameras are only sent as H.264.
-        if !frame.header.codec.is_h264() {
+        // The server checks this too. What a frame says of its size can be a lie, so the picture is
+        // looked at as well.
+        let len = frame.data.len() + hermes_client_core::proto::voice::VIDEO_HEADER_LEN;
+        if !frame.header.fits(len) || self.refused.contains(&frame.user) {
             return;
         }
         let now = std::time::Instant::now();
@@ -932,6 +940,16 @@ impl CameraDecoders {
             None => Err("no whole picture yet".into()),
         };
         match decoded {
+            Ok(Some(p)) if p.width.max(p.height) > u32::from(MAX_CAMERA_DIMENSION) => {
+                tracing::warn!(
+                    "camera of {}: {}x{} is too large",
+                    frame.user,
+                    p.width,
+                    p.height
+                );
+                self.decoders.remove(&key);
+                self.refused.insert(frame.user);
+            }
             Ok(Some(picture)) if !busy => {
                 if let Some(image) = to_image(picture, latest.camera_size()) {
                     latest.put((key, VideoSource::Camera), image);

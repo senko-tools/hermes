@@ -251,12 +251,15 @@ Client → server:
 | `share_stop` | `{}` |
 | `watch` | `{participant_id, watching}`: start or stop receiving someone's share |
 | `request_keyframe` | `{participant_id}`: a frame of their share was lost (only while watching) |
+| `camera_start`, `camera_stop` | `{low_layer?}`, `{}`: my camera, beside a share or without one (needs `STREAM`). The four camera ops only go to a server that said `cameras` |
+| `watch_camera` | `{participant_id, watching, layer?}` |
+| `request_camera_keyframe` | `{participant_id}` |
 
 Server → client:
 
 | op | d |
 |---|---|
-| `ready` | `{participant_id, room_id, bitrate, participants: [{participant_id, user_id}], sharing?: [participant_id]}` (the others in the room; `sharing`: those of them sharing their screen, left out when empty) |
+| `ready` | `{participant_id, room_id, bitrate, participants: [{participant_id, user_id}], sharing?: [participant_id]}` (the others in the room; `sharing`: those of them sharing their screen, left out when empty; `cameras`: true where the server forwards cameras; `filming?`: those whose camera is on) |
 | `participant_joined` | `{participant_id, user_id}` |
 | `participant_left` | `{participant_id}` |
 | `server_state` | `{server_mute, server_deaf}` |
@@ -269,6 +272,9 @@ Server → client:
 | `share_stopped` | `{participant_id}` (also implied by `participant_left`; watchers must `watch` again when it restarts) |
 | `keyframe_requested` | `{}`: send your next screen share frame as a keyframe |
 | `share_watchers` | `{count}`: how many members watch your share; sent after `share_start` and whenever it changes. While it is 0 frames go nowhere, and clients stop capturing (clients that never receive it, from an older server, keep sending) |
+| `camera_started`, `camera_stopped` | `{participant_id}` |
+| `camera_keyframe_requested` | `{layer?, recovery?}` |
+| `camera_watchers` | `{count, low}`: always sent after `camera_start` |
 
 An invalid or expired `auth` token, or any op before `auth`, answers `error {code: "UNAUTHORIZED"}`
 and the server closes the connection. After `kicked` or `leave` the connection stays open.
@@ -291,7 +297,12 @@ The server drops datagrams that are malformed, larger than 1000 bytes, or from s
 muted (self or server) or lack `SPEAK`, and forwards the rest to everyone else in the room who is
 not deafened. It never waits for a slow receiver.
 
-### Screen shares
+### Screen shares and cameras
+
+A camera's frames are sent like a share's, with type 4 in the header instead of 2, always as H.264.
+Apps and servers that predate cameras never get them: a client only sends to a server that said
+`cameras`, and the server only forwards to who asked with `watch_camera`. A frame is at most 512 KiB
+and its picture at most 1280 pixels on a side; the server drops larger ones.
 
 Who shares is told only on the control stream, never on the gateway: only people in the call
 know about a share or receive it. Each frame is one H.264 access unit (Annex B), sent on its own

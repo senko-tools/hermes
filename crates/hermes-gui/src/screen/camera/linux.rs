@@ -99,7 +99,10 @@ pub fn run(
     _slot: &StopSlot,
     each: &mut dyn FnMut(Frame),
 ) -> Result<(), String> {
-    pw::init();
+    // The session manager would take any other camera for one that is gone.
+    if !nodes()?.iter().any(|camera| camera.id == id) {
+        return Err("The camera was unplugged.".into());
+    }
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(|e| e.to_string())?;
     let core = context
@@ -115,6 +118,7 @@ pub fn run(
             "target.object" => id,
             // Unplugged: not another camera instead.
             "node.dont-reconnect" => "true",
+            "node.dont-fallback" => "true",
         },
     )
     .map_err(|e| e.to_string())?;
@@ -215,12 +219,13 @@ fn plain(raw: &VideoInfoRaw, bytes: &[u8], stride: usize) -> Option<Frame> {
     let at_least = width as usize
         * match format {
             VideoFormat::NV12 => 1,
-            VideoFormat::YUY2 => 2,
+            VideoFormat::YUY2 | VideoFormat::UYVY => 2,
             _ => 4,
         };
     let stride = stride.max(at_least);
     let pixels = match format {
         VideoFormat::YUY2 => pixels::yuy2(bytes, stride, width, height)?,
+        VideoFormat::UYVY => pixels::uyvy(bytes, stride, width, height)?,
         VideoFormat::NV12 => pixels::nv12(bytes, stride, width, height)?,
         _ => {
             let mut out = Vec::with_capacity(at_least * height as usize);
@@ -277,6 +282,7 @@ fn format_pod(jpeg: bool) -> Result<Vec<u8>, String> {
             Id,
             VideoFormat::YUY2,
             VideoFormat::YUY2,
+            VideoFormat::UYVY,
             VideoFormat::NV12,
             VideoFormat::BGRx,
             VideoFormat::BGRA,
@@ -308,4 +314,37 @@ fn format_pod(jpeg: bool) -> Result<Vec<u8>, String> {
     )
     .map(|(cursor, _)| cursor.into_inner())
     .map_err(|e| format!("{e:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With a PipeWire that has a camera (or its test source): lists it and reads for a moment.
+    #[test]
+    #[ignore = "needs PipeWire with a camera"]
+    fn a_pipewire_camera_is_read() {
+        let found = list();
+        let camera = found.first().expect("a camera");
+        let stop = AtomicBool::new(false);
+        let mut sizes = Vec::new();
+        run(&camera.id, &stop, &StopSlot::default(), &mut |f| {
+            assert_eq!(f.pixels.len(), (f.width * f.height * 4) as usize);
+            sizes.push((f.width, f.height));
+            if sizes.len() == 20 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+        println!("{camera:?}: {:?}", sizes[0]);
+        assert!(
+            run(
+                "no such camera",
+                &AtomicBool::new(false),
+                &StopSlot::default(),
+                &mut |_| { panic!("another camera instead") }
+            )
+            .is_err()
+        );
+    }
 }

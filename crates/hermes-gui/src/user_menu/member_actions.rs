@@ -113,6 +113,14 @@ impl Shell {
                     .set_user_muted(&inst, user, action == Action::MuteForMe);
                 cx.notify();
             }
+            Action::HideCamera => {
+                self.hidden_cameras.insert((inst, user));
+                cx.notify();
+            }
+            Action::ShowCamera => {
+                self.hidden_cameras.remove(&(inst, user));
+                cx.notify();
+            }
             Action::ServerMute => self.patch_member_voice(&inst, user, voice(Some(true), None), cx),
             Action::ServerUnmute => {
                 self.patch_member_voice(&inst, user, voice(Some(false), None), cx);

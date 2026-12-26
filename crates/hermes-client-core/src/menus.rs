@@ -145,6 +145,8 @@ pub enum Action {
     /// Opens the volume slider of someone in voice.
     Volume,
     MuteForMe,
+    HideCamera,
+    ShowCamera,
     UnmuteForMe,
     MoveServerUp,
     MoveServerDown,
@@ -274,6 +276,8 @@ impl Action {
             Action::Profile => "Profile",
             Action::Volume => "Volume…",
             Action::MuteForMe => "Mute for me",
+            Action::HideCamera => "Hide camera",
+            Action::ShowCamera => "Show camera",
             Action::UnmuteForMe => "Unmute for me",
             Action::ServerMute => "Server mute",
             Action::ServerUnmute => "Server unmute",
@@ -564,6 +568,8 @@ pub struct Extra {
     pub account_muted: bool,
     /// The person is muted for me (a member's menu).
     pub locally_muted: bool,
+    /// Their camera is on in my call, and whether I hid it (a member's menu).
+    pub camera_hidden: Option<bool>,
     /// The message is in my saved messages (a message's menu).
     pub saved: bool,
     /// Developer mode: menus offer copying IDs.
@@ -865,7 +871,7 @@ pub fn entries_with(
                         Action::Block
                     }],
                 );
-                voice_entries(s, *user, extra.locally_muted, &mut out);
+                voice_entries(s, *user, extra, &mut out);
             }
             out.push(None);
             push(&mut out, [Action::CopyUsername]);
@@ -1097,7 +1103,7 @@ pub fn grouped(entries: &[Option<Entry>]) -> Vec<Grouped> {
 
 /// Someone else in voice: how I hear them, then what moderators may do, checked like the server
 /// does in the channel they are in and only for members below my highest role.
-fn voice_entries(s: &InstanceStore, user: Id, locally_muted: bool, out: &mut Entries) {
+fn voice_entries(s: &InstanceStore, user: Id, extra: Extra, out: &mut Entries) {
     let Some(state) = s.voice_states.get(&user) else {
         return;
     };
@@ -1106,13 +1112,20 @@ fn voice_entries(s: &InstanceStore, user: Id, locally_muted: bool, out: &mut Ent
         out,
         [
             Action::Volume,
-            if locally_muted {
+            if extra.locally_muted {
                 Action::UnmuteForMe
             } else {
                 Action::MuteForMe
             },
         ],
     );
+    if let Some(hidden) = extra.camera_hidden {
+        let action = match hidden {
+            true => Action::ShowCamera,
+            false => Action::HideCamera,
+        };
+        push(out, [action]);
+    }
     let channel = state.channel_id;
     let Some(space) = s.space_of(channel) else {
         return;

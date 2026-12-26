@@ -522,6 +522,9 @@ impl Voice {
         let Ok(header) = VideoHeader::decode(&frame) else {
             return;
         };
+        if !header.fits(frame.len()) {
+            return;
+        }
         let source = header.source;
         let from = |participant: u16| (participant, source);
         let layer = if header.low {
