@@ -93,6 +93,13 @@ impl Shell {
                         cx,
                     ),
                 ),
+                flag!(
+                    self,
+                    cx,
+                    "Calls ring in quiet hours",
+                    "Off: a call then only shows in its chat.",
+                    notifications.quiet_let_calls
+                ),
                 setting_fit(
                     "Words that notify me",
                     &if n.keywords.is_empty() {
@@ -242,18 +249,15 @@ impl Shell {
 
     /// Keys that work while another app (a game) has the focus. Unbound until set.
     fn global_keys_group(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
-        let keys: Vec<(&'static str, &'static str, &'static str)> = vec![(
-            crate::keybinds::GLOBAL_MUTE,
-            "Mute or unmute",
-            if cfg!(target_os = "linux") {
-                "On Wayland your desktop's shortcut settings may ask to confirm it."
-            } else {
-                ""
-            },
-        )];
-        let rows = keys
+        let rows = crate::keybinds::GLOBAL_KEYS
             .into_iter()
-            .map(|(name, title, hint)| {
+            .enumerate()
+            .map(|(at, (_, name, title))| {
+                let hint = if at == 0 && cfg!(target_os = "linux") {
+                    "On Wayland your desktop's shortcut settings may ask to confirm these."
+                } else {
+                    ""
+                };
                 let combo = self.config.keys.get(name).cloned().unwrap_or_default();
                 let waiting = page.capturing_key == Some(name);
                 let bound = !combo.trim().is_empty();

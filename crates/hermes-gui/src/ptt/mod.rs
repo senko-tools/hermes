@@ -277,26 +277,31 @@ pub fn poll(
 ) {
 }
 
-/// A key that works in every app (`GlobalKeys`).
+/// What a key that works in every app does. The order is that of the ids the portal sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlobalKey {
-    /// Mutes or unmutes the microphone.
+    ToggleMute,
+    ToggleDeafen,
     Mute,
+    Unmute,
 }
+
+/// How many kinds of [`GlobalKey`] there are.
+pub const GLOBAL_COUNT: usize = crate::keybinds::GLOBAL_KEYS.len();
 
 /// The registered global keys. Must be created on the main thread (the event loop's).
 pub struct GlobalKeys {
     inner: Inner,
-    /// The `[keys] toggle_mute_global` text that the mute key came from.
-    pub combo: String,
+    /// The texts from `[keys]` they came from, by [`GlobalKey`].
+    combos: [String; GLOBAL_COUNT],
 }
 
 enum Inner {
     Hotkey {
         manager: global_hotkey::GlobalHotKeyManager,
-        mute: Option<global_hotkey::hotkey::HotKey>,
+        keys: [Option<global_hotkey::hotkey::HotKey>; GLOBAL_COUNT],
     },
-    /// Wayland: the GlobalShortcuts portal binds it.
+    /// Wayland: the GlobalShortcuts portal binds them.
     #[cfg(target_os = "linux")]
     Portal,
 }
@@ -307,43 +312,45 @@ impl GlobalKeys {
         if crate::desktop::wayland() {
             return Ok(GlobalKeys {
                 inner: Inner::Portal,
-                combo: String::new(),
+                combos: Default::default(),
             });
         }
         Ok(GlobalKeys {
             inner: Inner::Hotkey {
                 manager: global_hotkey::GlobalHotKeyManager::new().map_err(|e| e.to_string())?,
-                mute: None,
+                keys: Default::default(),
             },
-            combo: String::new(),
+            combos: Default::default(),
         })
     }
 
     /// Which key a press of the registered hot key `id` was.
     pub fn which(&self, id: u32) -> Option<GlobalKey> {
-        match &self.inner {
-            Inner::Hotkey { mute, .. } => mute
-                .is_some_and(|k| k.id() == id)
-                .then_some(GlobalKey::Mute),
+        let at = match &self.inner {
+            Inner::Hotkey { keys, .. } => keys
+                .iter()
+                .position(|key| key.is_some_and(|k| k.id() == id))?,
             #[cfg(target_os = "linux")]
-            Inner::Portal => Some(GlobalKey::Mute),
-        }
+            Inner::Portal => id as usize,
+        };
+        crate::keybinds::GLOBAL_KEYS.get(at).map(|(key, ..)| *key)
     }
 
-    /// Registers `combo` (e.g. `Ctrl+Shift+F9`) as the global mute key; empty unregisters.
-    pub fn set_mute(&mut self, combo: &str) -> Result<(), String> {
-        if combo == self.combo {
+    /// Registers `combo` (e.g. `Ctrl+Shift+F9`) for `key`; empty unregisters.
+    pub fn set(&mut self, key: GlobalKey, combo: &str) -> Result<(), String> {
+        let at = key as usize;
+        if combo == self.combos[at] {
             return Ok(());
         }
-        self.combo = combo.to_owned();
+        self.combos[at] = combo.to_owned();
         match &mut self.inner {
-            Inner::Hotkey { manager, mute, .. } => register(manager, mute, combo),
+            Inner::Hotkey { manager, keys } => register(manager, &mut keys[at], combo),
             #[cfg(target_os = "linux")]
             Inner::Portal => {
                 if !combo.trim().is_empty() && portal::trigger(combo).is_none() {
                     return Err(format!("`{combo}` is not a global key"));
                 }
-                portal::set_mute(combo);
+                portal::set_global(at, combo);
                 Ok(())
             }
         }
@@ -376,21 +383,7 @@ fn register(
 pub fn global_presses(presses: tokio::sync::mpsc::UnboundedSender<u32>) {
     #[cfg(target_os = "linux")]
     if crate::desktop::wayland() {
-        // The portal binds only the mute key: each of its presses comes as id 0.
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        portal::start_mute(tx);
-        let spawned = std::thread::Builder::new()
-            .name("hermes-global-keys".into())
-            .spawn(move || {
-                while rx.blocking_recv().is_some() {
-                    if presses.send(0).is_err() {
-                        break;
-                    }
-                }
-            });
-        if let Err(err) = spawned {
-            tracing::warn!("global keys: {err}");
-        }
+        portal::start_global(presses);
         return;
     }
     let spawned = std::thread::Builder::new()
@@ -413,6 +406,13 @@ pub fn global_presses(presses: tokio::sync::mpsc::UnboundedSender<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_keys_are_listed_in_their_order() {
+        for (at, (key, ..)) in crate::keybinds::GLOBAL_KEYS.iter().enumerate() {
+            assert_eq!(*key as usize, at);
+        }
+    }
 
     #[test]
     fn key_names_map_to_virtual_keys() {

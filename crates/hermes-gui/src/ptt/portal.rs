@@ -17,19 +17,21 @@ use tokio::sync::watch;
 use super::Reach;
 
 const PTT_ID: &str = "push-to-talk";
-const MUTE_ID: &str = "toggle-mute";
+/// By `GlobalKey`. The first keeps the name it always had, so what people set in their desktop
+/// stays.
+const GLOBAL_IDS: [&str; super::GLOBAL_COUNT] = ["toggle-mute", "toggle-deafen", "mute", "unmute"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Wanted {
     /// The preferred triggers, in the XDG shortcuts format (`CTRL+SHIFT+m`).
     ptt: Option<String>,
-    mute: Option<String>,
+    global: [Option<String>; super::GLOBAL_COUNT],
 }
 
 struct State {
     wanted: watch::Sender<Wanted>,
     ptt: Mutex<Option<UnboundedSender<bool>>>,
-    mute: Mutex<Option<UnboundedSender<()>>>,
+    global: Mutex<Option<UnboundedSender<u32>>>,
     /// How the desktop describes the bound PTT key.
     bound_ptt: Mutex<Option<String>>,
 }
@@ -37,7 +39,7 @@ struct State {
 static STATE: LazyLock<State> = LazyLock::new(|| State {
     wanted: watch::Sender::new(Wanted::default()),
     ptt: Mutex::new(None),
-    mute: Mutex::new(None),
+    global: Mutex::new(None),
     bound_ptt: Mutex::new(None),
 });
 static STARTED: Once = Once::new();
@@ -56,8 +58,9 @@ pub fn start_ptt(changes: UnboundedSender<bool>) {
     ensure_started();
 }
 
-pub fn start_mute(presses: UnboundedSender<()>) {
-    *STATE.mute.lock().expect("portal mute") = Some(presses);
+/// Sends the place in `GlobalKey` of each key pressed.
+pub fn start_global(presses: UnboundedSender<u32>) {
+    *STATE.global.lock().expect("portal keys") = Some(presses);
     ensure_started();
 }
 
@@ -73,11 +76,11 @@ pub fn set_ptt(text: &str) {
     STATE.wanted.send_if_modified(|w| replace(&mut w.ptt, ptt));
 }
 
-pub fn set_mute(text: &str) {
-    let mute = trigger(text);
+pub fn set_global(at: usize, text: &str) {
+    let key = trigger(text);
     STATE
         .wanted
-        .send_if_modified(|w| replace(&mut w.mute, mute));
+        .send_if_modified(|w| replace(&mut w.global[at], key));
 }
 
 fn replace(slot: &mut Option<String>, value: Option<String>) -> bool {
@@ -94,7 +97,7 @@ async fn run() {
     let mut wanted_rx = STATE.wanted.subscribe();
     loop {
         let wanted = wanted_rx.borrow_and_update().clone();
-        if wanted.ptt.is_none() && wanted.mute.is_none() {
+        if wanted.ptt.is_none() && wanted.global.iter().all(Option::is_none) {
             if wanted_rx.changed().await.is_err() {
                 return;
             }
@@ -113,7 +116,6 @@ async fn run() {
                 }
                 tracing::info!(
                     ptt = ?bound.ptt_description,
-                    mute = ?bound.mute_description,
                     "global shortcuts bound through the portal"
                 );
                 listen(bound, &mut wanted_rx).await;
@@ -134,7 +136,6 @@ struct Bound {
     portal: GlobalShortcuts,
     session: ashpd::desktop::Session<GlobalShortcuts>,
     ptt_description: Option<String>,
-    mute_description: Option<String>,
 }
 
 async fn bind(wanted: &Wanted) -> Result<Bound, ashpd::Error> {
@@ -146,11 +147,11 @@ async fn bind(wanted: &Wanted) -> Result<Bound, ashpd::Error> {
     if let Some(ptt) = &wanted.ptt {
         shortcuts.push(NewShortcut::new(PTT_ID, "Push to talk").preferred_trigger(ptt.as_str()));
     }
-    if let Some(mute) = &wanted.mute {
-        shortcuts.push(
-            NewShortcut::new(MUTE_ID, "Mute or unmute the microphone")
-                .preferred_trigger(mute.as_str()),
-        );
+    for (at, key) in wanted.global.iter().enumerate() {
+        if let Some(key) = key {
+            let (.., title) = crate::keybinds::GLOBAL_KEYS[at];
+            shortcuts.push(NewShortcut::new(GLOBAL_IDS[at], title).preferred_trigger(key.as_str()));
+        }
     }
     let response = portal
         .bind_shortcuts(&session, &shortcuts, None, BindShortcutsOptions::default())
@@ -165,7 +166,6 @@ async fn bind(wanted: &Wanted) -> Result<Bound, ashpd::Error> {
     };
     Ok(Bound {
         ptt_description: description(PTT_ID),
-        mute_description: description(MUTE_ID),
         portal,
         session,
     })
@@ -203,12 +203,13 @@ async fn listen(bound: Bound, wanted_rx: &mut watch::Receiver<Wanted>) {
                     ptt_down = true;
                     send_ptt(true);
                 }
-                MUTE_ID => {
-                    if let Some(tx) = STATE.mute.lock().expect("portal mute").as_ref() {
-                        let _ = tx.send(());
+                id => {
+                    if let Some(at) = GLOBAL_IDS.iter().position(|known| *known == id)
+                        && let Some(tx) = STATE.global.lock().expect("portal keys").as_ref()
+                    {
+                        let _ = tx.send(at as u32);
                     }
                 }
-                _ => {}
             },
             Some(event) = deactivated.next() => {
                 if event.shortcut_id() == PTT_ID {

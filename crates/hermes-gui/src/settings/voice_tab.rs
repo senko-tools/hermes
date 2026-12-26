@@ -164,6 +164,15 @@ impl Shell {
                 &format!("{} ms", v.ptt_release_delay_ms),
                 sized(SLIDER_W, self.slider(page, SliderKind::ReleaseDelay)),
             ));
+        } else {
+            rows.push(setting_fit(
+                "Push-to-mute key",
+                "Mutes you while you hold it, in any app. Enter saves; empty for none.",
+                sized(
+                    SLIDER_W,
+                    crate::ui::TextField::new(&page.mute_key).render(self, cx),
+                ),
+            ));
         }
         let level = self.meter_shown.clamp(METER_MIN, 0.);
         // Automatic gain sits on the name's line, over the bar it changes.

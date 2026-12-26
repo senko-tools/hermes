@@ -1005,11 +1005,17 @@ impl Rest {
     }
 
     /// `seconds` of only being able to read; 0 ends it.
-    pub async fn timeout(&self, space: Id, user: Id, seconds: u32) -> Result<()> {
+    pub async fn timeout(
+        &self,
+        space: Id,
+        user: Id,
+        seconds: u32,
+        reason: Option<String>,
+    ) -> Result<()> {
         self.empty(
             Method::PUT,
             &format!("/spaces/{space}/members/{user}/timeout"),
-            Some(&hermes_proto::api::TimeoutRequest { seconds }),
+            Some(&hermes_proto::api::TimeoutRequest { seconds, reason }),
         )
         .await
     }
@@ -1711,6 +1717,18 @@ impl Rest {
             Method::POST,
             &format!("/channels/{channel}/call/ring"),
             Some(&CallRingRequest { user_ids }),
+        )
+        .await
+    }
+
+    /// Stops a call from ringing me, on all my devices. The caller is told that I declined, or
+    /// with `silently` nothing at all.
+    pub async fn decline_call(&self, channel: Id, silently: bool) -> Result<()> {
+        let how = if silently { "silence" } else { "decline" };
+        self.empty(
+            Method::POST,
+            &format!("/channels/{channel}/call/{how}"),
+            None::<&()>,
         )
         .await
     }

@@ -53,6 +53,7 @@ fn member(user: User) -> Member {
         nickname: None,
         role_ids: vec![],
         joined_at: 0,
+        timeout_until: None,
     }
 }
 
@@ -96,6 +97,7 @@ pub fn store() -> InstanceStore {
                 description: None,
                 icon: None,
                 owner_id: Id(1),
+                afk: None,
             },
             roles: vec![Role {
                 id: Id(10),
@@ -117,6 +119,7 @@ pub fn store() -> InstanceStore {
             members: vec![member(me), member(bob)],
             emojis: vec![],
             threads: vec![],
+            open_reports: 0,
             voice_states: vec![VoiceState {
                 user_id: Id(3),
                 channel_id: Id(14),

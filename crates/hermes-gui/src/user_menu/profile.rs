@@ -255,6 +255,10 @@ impl Shell {
             .unwrap_or_else(theme::accent);
         let presence = s.status(user);
         let looks_online = matches!(presence, Status::Online | Status::Dnd);
+        let timed_out = card
+            .space
+            .and_then(|space| view::timed_out(s, space, user, hermes_client_core::now_ms()))
+            .map(|until| self.day_and_time(until));
         let last_online = if looks_online {
             Some("Online now".to_owned())
         } else {
@@ -302,6 +306,7 @@ impl Shell {
             band,
             presence,
             last_online,
+            timed_out,
             in_voice,
         };
         let pictures = ProfilePictures {
@@ -397,6 +402,7 @@ impl Shell {
             ("Member since", f.joined.clone()),
             ("Your note", self.core.note(&f.inst, f.user)),
             ("Last online", f.last_online.clone()),
+            ("Timed out until", f.timed_out.clone()),
         ];
         for (title, text) in plain {
             if let Some(text) = text {
@@ -742,6 +748,7 @@ struct ProfileFacts {
     band: gpui_kit::Rgba,
     presence: Status,
     last_online: Option<String>,
+    timed_out: Option<String>,
     in_voice: Option<String>,
 }
 

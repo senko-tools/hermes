@@ -236,7 +236,7 @@ impl Shell {
     pub(super) fn tab_bans(
         &self,
         page: &SpacePage,
-        _s: &InstanceStore,
+        s: &InstanceStore,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let inst = page.inst.clone();
@@ -263,6 +263,14 @@ impl Shell {
                 .clone()
                 .filter(|r| !r.is_empty())
                 .unwrap_or_else(|| "no reason given".to_owned());
+            let when = time::format(ban.created_at, "%Y-%m-%d", self.utc_offset);
+            let by = (ban.banned_by)
+                .map(|by| format!(" by {}", s.display_name(Some(space), by)))
+                .unwrap_or_default();
+            let end = match ban.expires_at {
+                Some(end) => format!("ends {}", self.day_and_time(end)),
+                None => "for good".to_owned(),
+            };
             let user = ban.user.id;
             let unban_inst = inst.clone();
             let row = space_settings_list_row(
@@ -271,10 +279,7 @@ impl Shell {
                     ban.user.name(),
                     ban.user.username
                 )),
-                muted(format!(
-                    "{reason} · {}",
-                    time::format(ban.created_at, "%Y-%m-%d", self.utc_offset)
-                )),
+                muted(format!("{reason} · {when}{by} · {end}")),
             );
             entries.push(
                 row.child(crate::ui::button(

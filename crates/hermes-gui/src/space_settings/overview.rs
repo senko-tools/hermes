@@ -230,6 +230,27 @@ impl Shell {
                 ),
             ),
         ];
+        if editable && s.has_feature(hermes_client_core::proto::compat::features::AFK_CHANNEL) {
+            let now = match st.space.afk {
+                Some(afk) => {
+                    let name = (st.channels.get(&afk.channel_id))
+                        .and_then(|c| c.name.clone())
+                        .unwrap_or_else(|| "a channel you can't see".to_owned());
+                    format!("People away for {} minutes go to {name}.", afk.minutes)
+                }
+                None => "Where people go who are away while in voice.".to_owned(),
+            };
+            let afk_inst = inst.clone();
+            about.push(setting_fit(
+                "AFK channel",
+                &now,
+                crate::ui::Button::new("space-afk", "Change")
+                    .on_click(move |this, window, cx| {
+                        this.open_form_afk(afk_inst.clone(), space, window, cx);
+                    })
+                    .render(self, cx),
+            ));
+        }
         if view::can_in_space(s, space, Permissions::CREATE_INVITES) {
             let invite_inst = inst.clone();
             about.push(setting_fit(

@@ -51,6 +51,23 @@ const BAN_LENGTH: [(&str, u32); 5] = [
     ("30 days", 720),
 ];
 
+/// Up to the server's longest.
+const TIMEOUT_LENGTH: [(&str, u32); 5] = [
+    ("10 minutes", 10 * 60),
+    ("1 hour", 60 * 60),
+    ("1 day", 24 * 60 * 60),
+    ("7 days", 7 * 24 * 60 * 60),
+    ("28 days", 28 * 24 * 60 * 60),
+];
+
+const AFK_AFTER: [(&str, u32); 5] = [
+    ("5 minutes", 5),
+    ("10 minutes", 10),
+    ("15 minutes", 15),
+    ("30 minutes", 30),
+    ("1 hour", 60),
+];
+
 const BAN_DELETE: [(&str, u32); 4] = [
     ("Don't delete any", 0),
     ("From the last hour", 1),
@@ -132,6 +149,17 @@ pub enum Purpose {
         inst: InstanceId,
         space: Id,
         user: Id,
+    },
+    Timeout {
+        inst: InstanceId,
+        space: Id,
+        user: Id,
+    },
+    /// The voice channel for those who are away; the choices are none and then `channels`.
+    Afk {
+        inst: InstanceId,
+        space: Id,
+        channels: Vec<Id>,
     },
     Poll(crate::shell::ChannelKey),
     NewWebhook {
@@ -303,6 +331,8 @@ pub struct Form {
     pub text: String,
     pub fields: Vec<Field>,
     pub submit: &'static str,
+    /// The fields after this check show only while it is ticked.
+    pub gate: Option<usize>,
     /// The submit button is red (ban).
     pub danger: bool,
     pub busy: bool,
@@ -318,6 +348,7 @@ impl Form {
             purpose,
             title: title.into(),
             text: String::new(),
+            gate: None,
             fields: Vec::new(),
             submit,
             danger: false,
@@ -369,6 +400,11 @@ impl Form {
         }
     }
 
+    /// Whether field `i` shows, by [`Form::gate`].
+    fn shows(&self, i: usize) -> bool {
+        self.gate.is_none_or(|gate| i <= gate || self.checked(gate))
+    }
+
     fn checked(&self, i: usize) -> bool {
         matches!(self.fields.get(i), Some(Field::Check { value: true, .. }))
     }
@@ -397,6 +433,25 @@ mod tests {
         assert_eq!(channel_name("Game Night", true), "Game Night");
         assert_eq!(lookup(&SLOWMODE, "1 minute"), Some(60));
         assert_eq!(lookup(&SLOWMODE, "nope"), None);
+    }
+
+    #[test]
+    fn roles_show_only_for_a_private_channel() {
+        let mut form = Form::new(Purpose::AddFriend, "t", "ok");
+        for _ in 0..3 {
+            form.fields.push(Field::Check {
+                label: String::new(),
+                hint: String::new(),
+                value: false,
+            });
+        }
+        assert!((0..3).all(|i| form.shows(i)));
+        form.gate = Some(1);
+        assert!(form.shows(0) && form.shows(1) && !form.shows(2));
+        if let Field::Check { value, .. } = &mut form.fields[1] {
+            *value = true;
+        }
+        assert!(form.shows(2));
     }
 
     #[test]

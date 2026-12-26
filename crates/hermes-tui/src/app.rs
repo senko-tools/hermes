@@ -655,6 +655,13 @@ impl App {
                 caller,
             } => self.incoming_call(inst, channel, caller),
             CoreEvent::CallRingStopped { inst, channel } => self.call_ring_stopped(&inst, channel),
+            CoreEvent::CallDeclined { inst, user, .. } => {
+                let name = (self.core.store().instance(&inst)).map(|s| s.display_name(None, user));
+                self.info(format!(
+                    "{} declined your call",
+                    name.as_deref().unwrap_or("They")
+                ));
+            }
             // The sidebar shows who speaks.
             CoreEvent::Speaking { .. } => self.rebuild_sidebar(),
             CoreEvent::ConfigReloaded { warnings } => {

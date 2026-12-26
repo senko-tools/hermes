@@ -320,6 +320,7 @@ pub struct SettingsPage {
     /// Searching every setting by name and hint.
     search: Entity<InputState>,
     ptt_key: Entity<InputState>,
+    mute_key: Entity<InputState>,
     sliders: Vec<(SliderKind, Entity<SliderState>)>,
     _events: Vec<Subscription>,
 }

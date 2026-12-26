@@ -45,9 +45,20 @@ How to write it:
 - For hosts: `[bots]` in `hermes.toml` says who can make bots, and how many
 - For hosts: `hermes-server setup` asks a few questions and writes the config, and `hermes-server doctor` finds what is wrong and says how to fix it. Admins see the same in Settings, *Administration*, under *Health*
 - For hosts: `hermes-server config update` adds new settings to your `hermes.toml` and keeps the rest, a misspelled setting says what was probably meant, and `check-config` shows what was changed in the app
+- A call can be declined, which the caller sees, or silenced: then it stops ringing on all your devices, and for the caller it goes on as if you weren't there
+- People can be added to a group message, and *New message* has a list to pick from
+- An AFK channel for servers: people in voice who are away from their computer are taken there (server settings, *Overview*)
+- More keys that work in every app: deafen, mute, unmute, and a push-to-mute key you hold to be silent
+- Moderators see in the channel list when reports are waiting
 - New guides: a server at home, email, moving a server, and troubleshooting, which *About* opens too
 
 ### Changed
+- Timing someone out takes a length and a reason, and shows until when: to them in the message box, to others on their profile. *End timeout* is only offered when there is one
+- The ban list shows who banned someone and when it ends
+- In slow mode, a countdown above the message box says when you can write again
+- *Mute for me* is remembered
+- Quiet hours count for calls and message requests, too. A switch in Settings, *Notifications* lets calls through
+- Creating a channel shows the roles only when it is private
 - When a server can't be reached, Hermes says why in plain words and what to try. The first start asks for your invite link first
 - The updater window downloads everything first and then unpacks it, so its text and bar no longer jump back and forth. It shows how much is done and how fast
 - Hermes opens faster on Windows

@@ -89,8 +89,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             while let Some(down) = rx.recv().await {
                 let result = this.update(cx, |this, cx| {
-                    this.ptt_down = down;
-                    this.core.set_ptt(down);
+                    this.hold_key(down);
                     cx.notify();
                 });
                 if result.is_err() {
@@ -109,7 +108,10 @@ impl Shell {
                 while let Some(id) = rx.recv().await {
                     let result = this.update(cx, |this, cx| {
                         match this.global_keys.as_ref().and_then(|k| k.which(id)) {
-                            Some(ptt::GlobalKey::Mute) => this.toggle_mute(cx),
+                            Some(ptt::GlobalKey::ToggleMute) => this.toggle_mute(cx),
+                            Some(ptt::GlobalKey::ToggleDeafen) => this.toggle_deafen(cx),
+                            Some(ptt::GlobalKey::Mute) => this.set_muted(true),
+                            Some(ptt::GlobalKey::Unmute) => this.set_muted(false),
                             None => {}
                         }
                         cx.notify();
@@ -125,15 +127,32 @@ impl Shell {
 
     /// What the push-to-talk thread watches, from the config.
     pub fn update_ptt_keys(&self) {
-        let keys = ptt::virtual_keys(&self.config.voice.ptt_key).unwrap_or_default();
-        *self.ptt_keys.lock().expect("ptt keys") = keys;
-        // A key bound through the system is taken from other apps: only while it is in use.
-        let in_use = self.config.voice.mode == hermes_client_core::config::VoiceMode::PushToTalk;
-        ptt::ptt_key_changed(if in_use {
+        // One key is held to talk, or with voice activity to be silent.
+        let talk = self.config.voice.mode == hermes_client_core::config::VoiceMode::PushToTalk;
+        let key = if talk {
             &self.config.voice.ptt_key
         } else {
-            ""
-        });
+            &self.config.voice.push_to_mute_key
+        };
+        let keys = ptt::virtual_keys(key).unwrap_or_default();
+        *self.ptt_keys.lock().expect("ptt keys") = keys;
+        ptt::ptt_key_changed(key);
+        // The mode may have changed under a held key.
+        if !talk {
+            self.core.set_ptt(false);
+        } else if self.core.push_mute() {
+            self.core.set_push_mute(false);
+        }
+    }
+
+    /// The key that is held to talk, or to be silent, went down or up.
+    pub(crate) fn hold_key(&mut self, down: bool) {
+        self.ptt_down = down;
+        if self.config.voice.mode == hermes_client_core::config::VoiceMode::PushToTalk {
+            self.core.set_ptt(down);
+        } else {
+            self.core.set_push_mute(down);
+        }
     }
 
     /// A key or mouse button pressed or let go in a Hermes window: push-to-talk where it cannot
@@ -186,16 +205,15 @@ impl Shell {
     }
 
     pub fn register_global_keys(&mut self, cx: &mut Context<Self>) {
-        let combo = |name: &str| self.config.keys.get(name).cloned().unwrap_or_default();
-        let mute = combo(crate::keybinds::GLOBAL_MUTE);
         let Some(keys) = &mut self.global_keys else {
             return;
         };
         let mut failed = Vec::new();
-        if keys.combo != mute
-            && let Err(err) = keys.set_mute(&mute)
-        {
-            failed.push(format!("[keys] {}: {err}", crate::keybinds::GLOBAL_MUTE));
+        for (key, name, _) in crate::keybinds::GLOBAL_KEYS {
+            let combo = self.config.keys.get(name).cloned().unwrap_or_default();
+            if let Err(err) = keys.set(key, &combo) {
+                failed.push(format!("[keys] {name}: {err}"));
+            }
         }
         for warning in failed {
             self.warn(warning, cx);
@@ -280,12 +298,44 @@ impl Shell {
                     .await;
                 // Where the system cannot say, nobody counts as idle.
                 let idle = desktop::idle_time().unwrap_or_default();
-                if this.update(cx, |this, _| this.idle_for(idle)).is_err() {
+                if this
+                    .update(cx, |this, cx| {
+                        this.go_afk(idle, cx);
+                        this.idle_for(idle);
+                    })
+                    .is_err()
+                {
                     return;
                 }
             }
         })
         .detach();
+    }
+
+    /// Takes me to the server's AFK channel when I am in voice there, away for long enough, and
+    /// neither talk nor share my screen.
+    fn go_afk(&mut self, idle: std::time::Duration, cx: &mut Context<Self>) {
+        use hermes_client_core::proto::permissions::Permissions;
+        let Some((inst, channel)) = self.core.voice_channel() else {
+            return;
+        };
+        let away = idle.min(self.last_spoke.elapsed());
+        let to = {
+            let store = self.core.store();
+            let Some(s) = store.instance(&inst) else {
+                return;
+            };
+            (s.space_of(channel))
+                .and_then(|space| s.spaces.get(&space)?.space.afk)
+                .filter(|afk| afk.channel_id != channel)
+                .filter(|afk| away.as_secs() >= u64::from(afk.minutes) * 60)
+                .map(|afk| afk.channel_id)
+                .filter(|to| hermes_client_core::view::can(s, *to, Permissions::CONNECT))
+        };
+        if let Some(to) = to.filter(|_| !self.core.sharing_screen()) {
+            self.join_voice(inst, to, cx);
+            self.info("You were away, so you are in the AFK channel now", cx);
+        }
     }
 
     fn idle_for(&mut self, idle: std::time::Duration) {

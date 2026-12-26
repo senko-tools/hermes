@@ -131,6 +131,7 @@ impl Shell {
                 "Only the roles you tick below (and administrators) can see it.",
                 false,
             );
+        fields.form.gate = Some(2);
         for (_, role) in roles {
             fields = fields.check(&format!("Allow {role}"), "", false);
         }
@@ -301,6 +302,82 @@ impl Shell {
                 BAN_DELETE[0].0,
             )
             .choice("How long", "", &labels(&BAN_LENGTH), BAN_LENGTH[0].0);
+        self.finish(fields);
+    }
+
+    pub fn open_form_timeout(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        user: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = (self.core.store().instance(&inst))
+            .map(|s| s.display_name(Some(space), user))
+            .unwrap_or_default();
+        let form = Form::new(
+            Purpose::Timeout { inst, space, user },
+            format!("Time out {name}"),
+            "Time out",
+        )
+        .text("Until it ends they can read and listen, but not write, react or speak.");
+        let fields = Self::fields(form, window, cx)
+            .text("Reason (optional)", "Shown in the audit log", "")
+            .choice(
+                "How long",
+                "",
+                &labels(&TIMEOUT_LENGTH),
+                TIMEOUT_LENGTH[0].0,
+            );
+        self.finish(fields);
+    }
+
+    pub fn open_form_afk(
+        &mut self,
+        inst: InstanceId,
+        space: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (channels, now) = {
+            let store = self.core.store();
+            let Some(st) = store.instance(&inst).and_then(|s| s.spaces.get(&space)) else {
+                return;
+            };
+            let mut channels: Vec<_> = (st.channels.values())
+                .filter(|c| c.kind == ChannelKind::Voice)
+                .map(|c| (c.position, c.id, c.name.clone().unwrap_or_default()))
+                .collect();
+            channels.sort();
+            (channels, st.space.afk)
+        };
+        let names: Vec<&str> = ["None"]
+            .into_iter()
+            .chain(channels.iter().map(|(.., name)| name.as_str()))
+            .collect();
+        let chosen = now
+            .and_then(|afk| channels.iter().position(|(_, id, _)| *id == afk.channel_id))
+            .map_or(0, |at| at + 1);
+        let after = (AFK_AFTER.iter())
+            .find(|(_, minutes)| now.is_some_and(|afk| afk.minutes == *minutes))
+            .unwrap_or(&AFK_AFTER[1]);
+        let form = Form::new(
+            Purpose::Afk {
+                inst,
+                space,
+                channels: channels.iter().map(|(_, id, _)| *id).collect(),
+            },
+            "AFK channel",
+            "Save",
+        )
+        .text(
+            "Someone in voice who neither touches their computer nor says anything is taken to \
+             this channel. Not while they share their screen.",
+        );
+        let fields = Self::fields(form, window, cx)
+            .choice_at("Channel", "", &names, chosen)
+            .choice("After", "", &labels(&AFK_AFTER), after.0);
         self.finish(fields);
     }
 

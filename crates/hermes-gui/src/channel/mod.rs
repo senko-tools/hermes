@@ -541,6 +541,20 @@ pub fn typing_dots(id: impl Into<SharedString>, color: gpui_kit::Rgba) -> AnyEle
         .into_any_element()
 }
 
+impl Shell {
+    /// `at` (Unix ms) as people read it: the time, with the day in front unless it is today.
+    pub(crate) fn day_and_time(&self, at: i64) -> String {
+        let buffer = &self.config.buffer;
+        let clock = hermes_client_core::time::format(at, &buffer.timestamp_format, self.utc_offset);
+        let day = |at| hermes_client_core::time::format(at, &buffer.date_format, self.utc_offset);
+        if day(at) == day(hermes_client_core::now_ms()) {
+            clock
+        } else {
+            format!("{}, {clock}", day(at))
+        }
+    }
+}
+
 /// A day divider's text: the date in `[buffer] date_format`. `day` counts days since
 /// 1970-01-01 (local).
 pub fn day_label(day: i64, format: &str) -> String {

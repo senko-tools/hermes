@@ -190,6 +190,8 @@ pub struct SpaceState {
     pub members_loaded: bool,
     /// Its own emoji, by name.
     pub emojis: Vec<CustomEmoji>,
+    /// Reports waiting for me, if I moderate it.
+    pub open_reports: u32,
 }
 
 impl SpaceState {
@@ -206,6 +208,7 @@ impl SpaceState {
                 .collect(),
             members_loaded,
             emojis: snapshot.emojis,
+            open_reports: snapshot.open_reports,
         };
         state.sort_roles();
         state
@@ -674,6 +677,7 @@ impl InstanceStore {
             nickname: None,
             role_ids: Vec::new(),
             joined_at: 0,
+            timeout_until: None,
         }))
     }
 
@@ -1361,6 +1365,12 @@ impl InstanceStore {
                 state.sort_roles();
                 vec![C::Space(space), C::Members(space)]
             }
+            ServerEvent::ReportsOpen { space_id, open } => {
+                if let Some(state) = self.spaces.get_mut(&space_id) {
+                    state.open_reports = open;
+                }
+                vec![C::Space(space_id)]
+            }
             ServerEvent::SpaceEmojisUpdate { space_id, emojis } => {
                 let Some(state) = self.spaces.get_mut(&space_id) else {
                     return vec![];
@@ -1422,7 +1432,9 @@ impl InstanceStore {
                 }
                 vec![C::VoiceStates]
             }
-            ServerEvent::CallRing { .. } | ServerEvent::CallRingStop { .. } => vec![],
+            ServerEvent::CallRing { .. }
+            | ServerEvent::CallRingStop { .. }
+            | ServerEvent::CallDeclined { .. } => vec![],
             ServerEvent::DmCreate(dm) | ServerEvent::DmUpdate(dm) => {
                 let id = dm.id;
                 self.insert_dm(dm);
@@ -1566,6 +1578,7 @@ pub(crate) mod tests {
                     description: None,
                     icon: None,
                     owner_id: Id(2),
+                    afk: None,
                 },
                 roles: vec![Role {
                     id: Id(10),
@@ -1581,6 +1594,7 @@ pub(crate) mod tests {
                 members: vec![],
                 emojis: vec![],
                 threads: vec![],
+                open_reports: 0,
                 voice_states: vec![],
             }],
             dms: vec![],
@@ -1704,6 +1718,7 @@ pub(crate) mod tests {
                 nickname: None,
                 role_ids: vec![],
                 joined_at: 0,
+                timeout_until: None,
             },
             Member {
                 space_id: Id(10),
@@ -1711,6 +1726,7 @@ pub(crate) mod tests {
                 nickname: None,
                 role_ids: vec![Id(21)],
                 joined_at: 0,
+                timeout_until: None,
             },
         ];
         let mut other = ready.spaces[0].clone();
@@ -2246,6 +2262,7 @@ pub(crate) mod tests {
                 nickname: Some("Bobby".into()),
                 role_ids: vec![],
                 joined_at: 0,
+                timeout_until: None,
             }]
         ));
         assert_eq!(s.display_name(Some(Id(10)), Id(2)), "Bobby");

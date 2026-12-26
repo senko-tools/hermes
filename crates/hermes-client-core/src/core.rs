@@ -80,6 +80,12 @@ pub enum CoreEvent {
         inst: InstanceId,
         channel: Id,
     },
+    /// Someone I called declined.
+    CallDeclined {
+        inst: InstanceId,
+        channel: Id,
+        user: Id,
+    },
     /// `config.toml` changed on disk and was reloaded.
     ConfigReloaded {
         warnings: Vec<String>,
@@ -1771,6 +1777,14 @@ impl Core {
                 inst: inst.to_owned(),
                 channel: *channel_id,
             }),
+            ServerEvent::CallDeclined {
+                channel_id,
+                user_id,
+            } => self.emit(CoreEvent::CallDeclined {
+                inst: inst.to_owned(),
+                channel: *channel_id,
+                user: *user_id,
+            }),
             ServerEvent::SpaceCreate(snapshot) if snapshot.members.len() >= SNAPSHOT_MEMBER_CAP => {
                 self.spawn_members(inst, snapshot.space.id);
             }
@@ -1839,7 +1853,7 @@ impl Core {
                 let store = self.store();
                 store
                     .instance(inst)
-                    .filter(|_| !self.is_account_muted(inst))
+                    .filter(|_| !self.is_account_muted(inst) && !self.quiet_hours(now))
                     .and_then(|s| notify::request(s, &dm, self.account_presence(inst)))
             };
             if let Some(notification) = notification {
@@ -1854,6 +1868,19 @@ impl Core {
     /// From now on new messages in these chats, and only these, come as [`CoreEvent::NewMessage`].
     pub fn follow_chats(&self, chats: HashSet<(InstanceId, Id)>) {
         *self.inner.followed.lock_any() = chats;
+    }
+
+    /// Whether `now` (Unix ms) is in the quiet hours of the settings.
+    pub fn quiet_hours(&self, now: i64) -> bool {
+        let offset = crate::time::local_offset_secs();
+        let minute = ((now / 1000 + offset).rem_euclid(86_400) / 60) as u32;
+        self.with_config(|c| {
+            notify::quiet(
+                &c.notifications.quiet_from,
+                &c.notifications.quiet_to,
+                minute,
+            )
+        })
     }
 
     /// Only called while notifications are on.
@@ -1874,13 +1901,11 @@ impl Core {
         let Some(s) = store.instance(inst) else {
             return;
         };
-        let rules = self.with_config(|c| c.notifications.clone());
-        let offset = crate::time::local_offset_secs();
-        let minute = ((now / 1000 + offset).rem_euclid(86_400) / 60) as u32;
-        if notify::quiet(&rules.quiet_from, &rules.quiet_to, minute) {
+        if self.quiet_hours(now) {
             return;
         }
-        let keyword = notify::has_keyword(&rules.keywords, &message.content);
+        let keyword =
+            self.with_config(|c| notify::has_keyword(&c.notifications.keywords, &message.content));
         if let Some(notification) = notify::check_with(s, message, focused, presence, now, keyword)
         {
             drop(store);

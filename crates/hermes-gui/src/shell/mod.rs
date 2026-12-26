@@ -240,6 +240,8 @@ pub struct Shell {
     pub reactions_seen: std::cell::RefCell<crate::channel::ReactionsSeen>,
     /// A stand-in for an unreadable message was drawn since the last tick: its characters change.
     pub scramble_drawn: std::cell::Cell<bool>,
+    /// A slow mode countdown is on screen.
+    pub slow_mode_drawn: std::cell::Cell<bool>,
     /// While `buffer.animate_stand_ins` is off: the moment the stand-ins are drawn as, taken when
     /// they are first drawn after the channel opened or the setting went off (#99).
     pub stand_in_frozen_at: std::cell::Cell<Option<u64>>,
@@ -327,6 +329,8 @@ pub struct Shell {
     pub hover_scope: std::cell::Cell<&'static str>,
     /// The status went idle by itself, so it comes back by itself.
     pub auto_idle: bool,
+    /// When my microphone was last heard in voice, or this call started.
+    pub last_spoke: std::time::Instant,
     /// When a message sound last played: a burst of messages plays one.
     pub last_message_sound: Option<std::time::Instant>,
     /// What the system asked for, under the setting.

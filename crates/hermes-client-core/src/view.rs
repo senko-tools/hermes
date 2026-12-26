@@ -22,6 +22,24 @@ pub struct TreeChannel {
 }
 
 /// Whether a channel is muted or set to "nothing" (its own setting or its space's).
+/// How long slow mode keeps me from writing in `channel`, in milliseconds. By what is loaded: my
+/// last message is near the end if it is recent enough to matter.
+pub fn slow_mode_left(store: &InstanceStore, channel: Id, now: i64) -> Option<i64> {
+    let slow = i64::from(store.channel(channel)?.slowmode_secs) * 1000;
+    if slow == 0 || can(store, channel, Permissions::BYPASS_SLOWMODE) {
+        return None;
+    }
+    let me = store.me_id()?;
+    let last = (store.window(channel)?.messages.iter().rev()).find(|m| m.author.id == me)?;
+    Some(last.id.timestamp_ms() as i64 + slow - now).filter(|left| *left > 0)
+}
+
+/// Until when `user` can only read in `space`, if they were timed out and it is not over.
+pub fn timed_out(store: &InstanceStore, space: Id, user: Id, now: i64) -> Option<i64> {
+    let member = store.spaces.get(&space)?.members.get(&user)?;
+    member.timeout_until.filter(|until| *until > now)
+}
+
 pub fn is_quiet(store: &InstanceStore, channel: Id) -> bool {
     crate::notify::level(store, channel, crate::core::now_ms())
         .is_none_or(|l| l == hermes_proto::models::NotificationLevel::None)
@@ -1596,6 +1614,7 @@ mod tests {
             nickname: None,
             role_ids: roles,
             joined_at: 0,
+            timeout_until: None,
         };
         s.set_members(
             Id(10),
@@ -1665,6 +1684,7 @@ mod tests {
                 nickname: Some("Ally".into()),
                 role_ids: vec![],
                 joined_at: 0,
+                timeout_until: None,
             }],
         );
         let at = complete(&s, Id(11), "@al", 5);
@@ -1734,6 +1754,7 @@ mod tests {
             nickname: None,
             role_ids: vec![],
             joined_at: 0,
+            timeout_until: None,
         };
         s.set_members(
             Id(10),

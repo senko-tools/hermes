@@ -7,6 +7,10 @@
 //!
 //! ["share:hermes.senko.tools"]
 //! "1234567890" = 0.5
+//!
+//! # Muted for me.
+//! ["muted:hermes.senko.tools"]
+//! "1234567890" = 0.0
 //! ```
 
 use std::collections::BTreeMap;
@@ -75,6 +79,16 @@ impl UserVolumes {
         self.set_in(share_key(inst), user, volume)
     }
 
+    /// Whether I muted `user` for myself.
+    pub fn muted(&self, inst: &str, user: Id) -> bool {
+        self.get_in(&mute_key(inst), user) == 0.0
+    }
+
+    /// Mutes `user` for myself, without saving.
+    pub(crate) fn set_muted_unsaved(&mut self, inst: &str, user: Id, muted: bool) {
+        self.set_in(mute_key(inst), user, if muted { 0.0 } else { 1.0 });
+    }
+
     fn get_in(&self, table: &str, user: Id) -> f32 {
         self.volumes
             .get(table)
@@ -113,6 +127,11 @@ fn share_key(inst: &str) -> String {
     format!("share:{inst}")
 }
 
+/// The table of the people I muted for myself: 0 for each.
+fn mute_key(inst: &str) -> String {
+    format!("muted:{inst}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +154,12 @@ mod tests {
         assert_eq!(loaded.get_share("a", Id(1)), 0.25);
         assert_eq!(loaded.get("a", Id(1)), 1.5);
         assert_eq!(loaded.get_share("a", Id(2)), 1.0);
+        volumes.set_muted_unsaved("a", Id(2), true);
+        volumes.save().unwrap();
+        let loaded = UserVolumes::load(&path);
+        assert!(loaded.muted("a", Id(2)) && !loaded.muted("a", Id(1)));
+        volumes.set_muted_unsaved("a", Id(2), false);
+        assert!(!volumes.muted("a", Id(2)));
         volumes.set_share("a", Id(1), 1.0).unwrap();
         volumes.set("a", Id(1), 1.0).unwrap();
         volumes.set("a", Id(2), 1.0).unwrap();

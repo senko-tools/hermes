@@ -115,6 +115,7 @@ pub enum Action {
     CopyChannelId,
     DeleteChannel,
     RenameGroup,
+    AddPeople,
     LeaveGroup,
     /// Hides a 1:1 DM until a message or call reopens it.
     CloseDm,
@@ -155,9 +156,7 @@ pub enum Action {
     Report,
     Block,
     Unblock,
-    Timeout10Minutes,
-    Timeout1Hour,
-    Timeout1Day,
+    Timeout,
     EndTimeout,
     ServerMute,
     ServerUnmute,
@@ -254,6 +253,7 @@ impl Action {
             Action::CopyChannelId => "Copy channel ID",
             Action::DeleteChannel => "Delete channel",
             Action::RenameGroup => "Rename group…",
+            Action::AddPeople => "Add people…",
             Action::LeaveGroup => "Leave group",
             Action::CloseDm => "Close conversation",
             Action::AcceptRequest => "Accept request",
@@ -304,9 +304,7 @@ impl Action {
             Action::Report => "Report…",
             Action::Block => "Block",
             Action::Unblock => "Unblock",
-            Action::Timeout10Minutes => "Timeout for 10 minutes",
-            Action::Timeout1Hour => "Timeout for 1 hour",
-            Action::Timeout1Day => "Timeout for 1 day",
+            Action::Timeout => "Time out…",
             Action::EndTimeout => "End timeout",
             Action::Kick => "Kick",
             Action::Ban => "Ban…",
@@ -730,7 +728,7 @@ pub fn entries_with(
                     notification_entries(s, *channel, Some(NotificationLevel::All), &mut out);
                     out.push(None);
                     if c.kind == ChannelKind::GroupDm {
-                        push(&mut out, [Action::RenameGroup]);
+                        push(&mut out, [Action::AddPeople, Action::RenameGroup]);
                     }
                     if extra.developer {
                         push(&mut out, [Action::CopyChannelId]);
@@ -901,10 +899,10 @@ pub fn entries_with(
                     moderation.push(Action::ManageRoles);
                 }
                 if above && can(Permissions::KICK_MEMBERS) {
-                    moderation.push(Action::Timeout10Minutes);
-                    moderation.push(Action::Timeout1Hour);
-                    moderation.push(Action::Timeout1Day);
-                    moderation.push(Action::EndTimeout);
+                    moderation.push(Action::Timeout);
+                    if view::timed_out(s, *space, *user, crate::now_ms()).is_some() {
+                        moderation.push(Action::EndTimeout);
+                    }
                     moderation.push(Action::Kick);
                 }
                 if above && can(Permissions::BAN_MEMBERS) {

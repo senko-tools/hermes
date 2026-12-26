@@ -158,6 +158,8 @@ output_volume = 1.0
 mode = "voice_activity"
 # The push-to-talk key.
 ptt_key = ""
+# Mutes you while you hold it, with voice activity. Written like the key above; empty = none.
+push_to_mute_key = ""
 # How long the microphone stays on after letting go of it, in milliseconds.
 ptt_release_delay_ms = 150
 # How loud you must be for voice activity, in dB: closer to 0 = louder.
@@ -239,6 +241,8 @@ sound_other = true
 # No notifications between these times, such as "22:00" and "08:00"; empty = always.
 quiet_from = ""
 quiet_to = ""
+# Calls ring between those times, too.
+quiet_let_calls = false
 # Words that notify you like a mention, separated by spaces.
 keywords = ""
 

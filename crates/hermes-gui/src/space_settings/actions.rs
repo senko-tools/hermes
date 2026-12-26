@@ -27,6 +27,7 @@ impl Shell {
             description: (description != loaded_description.trim())
                 .then(|| (!description.is_empty()).then(|| description.clone())),
             icon_id: None,
+            afk: None,
         };
         let core = self.core.clone();
         let (inst, space) = key.clone();

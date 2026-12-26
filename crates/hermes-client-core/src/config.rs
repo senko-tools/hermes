@@ -568,6 +568,8 @@ pub struct Voice {
     pub output_volume: f64,
     pub mode: VoiceMode,
     pub ptt_key: String,
+    /// Mutes the microphone while it is held, with voice activity. Written like `ptt_key`.
+    pub push_to_mute_key: String,
     pub ptt_release_delay_ms: u32,
     pub vad_sensitivity: i32,
     /// How long voice activity stays open after you stop, in ms.
@@ -644,6 +646,7 @@ impl Default for Voice {
             output_volume: 1.0,
             mode: VoiceMode::VoiceActivity,
             ptt_key: String::new(),
+            push_to_mute_key: String::new(),
             ptt_release_delay_ms: 150,
             vad_sensitivity: -50,
             vad_hold_ms: 300,
@@ -696,6 +699,8 @@ pub struct Notifications {
     /// No notifications between these times (`HH:MM`, local); empty = none.
     pub quiet_from: String,
     pub quiet_to: String,
+    /// Calls ring in the quiet hours, too.
+    pub quiet_let_calls: bool,
     /// Words that notify like a mention, separated by spaces.
     pub keywords: String,
 }
@@ -715,6 +720,7 @@ impl Default for Notifications {
             sound_other: true,
             quiet_from: String::new(),
             quiet_to: String::new(),
+            quiet_let_calls: false,
             keywords: String::new(),
         }
     }

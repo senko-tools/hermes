@@ -103,9 +103,22 @@ const ALIASES: [(KeyAction, &str); 2] = [
     (KeyAction::ZoomIn, "Ctrl+Shift+="),
 ];
 
-/// `[keys]` entry of the global mute key (unbound by default). It is registered system-wide with
-/// `global-hotkey` instead of being a window keybind (see `crate::ptt`).
-pub const GLOBAL_MUTE: &str = "toggle_mute_global";
+/// `[keys]` entries of the keys that work in every app, unbound by default. They are registered
+/// system-wide instead of being window keybinds (see `crate::ptt`).
+pub const GLOBAL_KEYS: [(crate::ptt::GlobalKey, &str, &str); 4] = [
+    (
+        crate::ptt::GlobalKey::ToggleMute,
+        "toggle_mute_global",
+        "Mute or unmute",
+    ),
+    (
+        crate::ptt::GlobalKey::ToggleDeafen,
+        "toggle_deafen_global",
+        "Deafen or undeafen",
+    ),
+    (crate::ptt::GlobalKey::Mute, "mute_global", "Mute"),
+    (crate::ptt::GlobalKey::Unmute, "unmute_global", "Unmute"),
+];
 
 /// `[keys]` entries that were once read and are now left alone without a warning: the voice
 /// overlay's click-through key (clicks always go through it since 1.5.2), and split panes, which
@@ -214,7 +227,7 @@ impl Keybinds {
     pub fn from_config(keys: &BTreeMap<String, String>) -> (Keybinds, Vec<String>) {
         let mut warnings = Vec::new();
         for name in keys.keys() {
-            if name != GLOBAL_MUTE
+            if !GLOBAL_KEYS.iter().any(|(_, known, _)| name == known)
                 && !RETIRED.contains(&name.as_str())
                 && !ACTIONS.iter().any(|(_, n, ..)| n == name)
             {

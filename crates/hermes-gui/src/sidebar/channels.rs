@@ -12,6 +12,35 @@ impl Shell {
         }
     }
 
+    /// For moderators, while someone waits for them: how many reports are open.
+    fn reports_row(
+        &self,
+        inst: &InstanceId,
+        space: Id,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let open = (self.core.store().instance(inst))
+            .and_then(|s| Some(s.spaces.get(&space)?.open_reports))
+            .filter(|open| *open > 0)?;
+        let text = if open == 1 {
+            "1 open report".to_owned()
+        } else {
+            format!("{open} open reports")
+        };
+        let inst = inst.clone();
+        let id = format!("reports-{space}");
+        let row = crate::ui::list_row(self, id, false, theme::ROW_HEIGHT, cx)
+            .text_size(theme::secondary_size())
+            .text_color(theme::warning())
+            .child(icon(assets::BELL, 16., theme::warning()))
+            .child(div().flex_1().min_w_0().truncate().child(text))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let tab = crate::space_settings::Tab::Reports;
+                this.open_space_settings(inst.clone(), space, tab, window, cx);
+            }));
+        Some(row.into_any_element())
+    }
+
     pub(super) fn space_rows(
         &self,
         inst: InstanceId,
@@ -40,6 +69,7 @@ impl Shell {
             out
         };
         let mut rows = self.instance_notices(cx);
+        rows.extend(self.reports_row(&inst, space, cx));
         let show_people = self.config.sidebar.show_voice_users;
         let mut tree_rows = tree_rows
             .into_iter()

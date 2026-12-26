@@ -329,6 +329,10 @@ impl Shell {
         let selected_count = view.selected.len();
         let can_send = s.is_some_and(|s| view::can(s, channel, Permissions::SEND_MESSAGES));
         let feed = s.is_some_and(|s| s.is_feed(channel));
+        let timed_out = s.and_then(|s| {
+            view::timed_out(s, s.space_of(channel)?, s.me.as_ref()?.user.id, now_ms())
+        });
+        let can_send = can_send && timed_out.is_none();
         let reply_name = view.reply_to.map(|id| {
             s.and_then(|s| {
                 s.window(channel)?
@@ -373,10 +377,15 @@ impl Shell {
                 .text_size(theme::secondary_size())
                 .text_color(theme::text_tertiary())
                 .child(icon(assets::LOCK, 14., theme::text_tertiary()))
-                .child(if feed {
-                    "Only webhooks post here."
+                .child(if let Some(until) = timed_out {
+                    format!(
+                        "You are timed out until {}. You can read here, but not write.",
+                        self.day_and_time(until)
+                    )
+                } else if feed {
+                    "Only webhooks post here.".to_owned()
                 } else {
-                    "You cannot send messages in this channel."
+                    "You cannot send messages in this channel.".to_owned()
                 })
                 .into_any_element()
         } else {
@@ -392,9 +401,38 @@ impl Shell {
                 }
             }))
             .children(self.read_by_bots(&key))
+            .children(
+                (kind == FooterKind::Composer)
+                    .then(|| self.slow_mode_line(&key))
+                    .flatten(),
+            )
             .child(bottom)
             .into_any_element();
         Some((kind, bottom))
+    }
+
+    /// How long until slow mode lets me write again; counts down by the call clock.
+    fn slow_mode_line(&self, key: &ChannelKey) -> Option<AnyElement> {
+        let left = {
+            let store = self.core.store();
+            view::slow_mode_left(store.instance(&key.0)?, key.1, now_ms())?
+        };
+        self.slow_mode_drawn.set(true);
+        let secs = (left + 999) / 1000;
+        let text = match (secs / 3600, secs / 60 % 60, secs % 60) {
+            (0, 0, s) => format!("{s} s"),
+            (0, m, s) => format!("{m}:{s:02}"),
+            (h, m, s) => format!("{h}:{m:02}:{s:02}"),
+        };
+        Some(
+            div()
+                .px(px(20.))
+                .pb(px(4.))
+                .text_size(theme::caption_size())
+                .text_color(theme::text_tertiary())
+                .child(format!("Slow mode: you can write again in {text}"))
+                .into_any_element(),
+        )
     }
 
     pub(super) fn typing_line(&self, s: &InstanceStore, channel: Id) -> Option<String> {

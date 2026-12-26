@@ -141,8 +141,8 @@ struct State {
     decodes: Vec<VideoCodec>,
     server_mute: bool,
     server_deaf: bool,
-    /// inst → user → locally muted.
-    local_mutes: HashMap<(InstanceId, Id), bool>,
+    /// The push-to-mute key is held.
+    push_mute: bool,
     /// Who in the room is speaking right now (you included).
     speaking: HashSet<(InstanceId, Id)>,
     /// The microphone (`[1]`) or speakers (`[0]`) that cannot be opened, until they work again
@@ -547,22 +547,17 @@ impl Core {
     }
 
     pub fn user_muted(&self, inst: &str, user: Id) -> bool {
-        self.voice()
-            .state()
-            .local_mutes
-            .get(&(inst.to_owned(), user))
-            .copied()
-            .unwrap_or(false)
+        lock(&self.voice().volumes).muted(inst, user)
     }
 
-    /// Mutes a user for yourself only (not saved).
+    /// Mutes a user for yourself only; kept until you take it back.
     pub fn set_user_muted(&self, inst: &str, user: Id, muted: bool) {
-        self.voice()
-            .state()
-            .local_mutes
-            .insert((inst.to_owned(), user), muted);
+        lock(&self.voice().volumes).set_muted_unsaved(inst, user, muted);
         if let Some(pid) = self.participant_of(inst, user) {
             self.voice().engine.set_local_mute(pid, muted);
+        }
+        if let Err(err) = self.voice().save_volumes() {
+            tracing::warn!("could not save who is muted: {err}");
         }
     }
 
@@ -667,6 +662,18 @@ impl Core {
         self.voice().engine.set_ptt(pressed);
     }
 
+    /// The push-to-mute key is held or let go. Only the microphone hears of it, not the server:
+    /// it would flicker for everyone.
+    pub fn set_push_mute(&self, held: bool) {
+        self.voice().state().push_mute = held;
+        self.apply_self_state();
+    }
+
+    /// Whether the push-to-mute key is held.
+    pub fn push_mute(&self) -> bool {
+        self.voice().state().push_mute
+    }
+
     /// What the server should see: deafened implies muted.
     fn self_flags(state: &State) -> (bool, bool) {
         (state.self_mute || state.self_deaf, state.self_deaf)
@@ -674,17 +681,23 @@ impl Core {
 
     /// Pushes mute/deafen to the engine, the control stream and `PATCH /voice/@me`.
     fn apply_self_state(&self) {
-        let (mute, deaf, server, session) = {
+        let (mute, deaf, server, held, session) = {
             let state = self.voice().state();
             let (mute, deaf) = Self::self_flags(&state);
             let session = state
                 .session
                 .as_ref()
                 .map(|s| (s.inst.clone(), s.control.clone()));
-            (mute, deaf, (state.server_mute, state.server_deaf), session)
+            (
+                mute,
+                deaf,
+                (state.server_mute, state.server_deaf),
+                state.push_mute,
+                session,
+            )
         };
         let engine = &self.voice().engine;
-        engine.set_self_mute(mute || server.0);
+        engine.set_self_mute(mute || server.0 || held);
         engine.set_self_deaf(deaf || server.1);
         let Some((inst, control)) = session else {
             return;

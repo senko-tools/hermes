@@ -252,6 +252,9 @@ impl Shell {
             (Target::Channel(_, channel), Action::CopyChannelId) => {
                 self.copy(channel.to_string(), "Channel ID", cx);
             }
+            (Target::Channel(inst, channel), Action::AddPeople) => {
+                self.open_add_people(inst, channel, window, cx);
+            }
             (Target::Channel(inst, channel), Action::EditChannel | Action::RenameGroup) => {
                 self.open_form_edit_channel(inst, channel, window, cx);
             }
@@ -423,23 +426,14 @@ impl Shell {
             (Target::Member(inst, Some(space), user), Action::ChangeNickname) => {
                 self.open_form_nickname(inst, space, user, window, cx);
             }
-            (
-                Target::Member(inst, Some(space), user),
-                action @ (Action::Timeout10Minutes
-                | Action::Timeout1Hour
-                | Action::Timeout1Day
-                | Action::EndTimeout),
-            ) => {
-                let (seconds, done) = match action {
-                    Action::Timeout10Minutes => (10 * 60, "Timed out for 10 minutes"),
-                    Action::Timeout1Hour => (60 * 60, "Timed out for 1 hour"),
-                    Action::Timeout1Day => (24 * 60 * 60, "Timed out for 1 day"),
-                    _ => (0, "Timeout ended"),
-                };
+            (Target::Member(inst, Some(space), user), Action::Timeout) => {
+                self.open_form_timeout(inst, space, user, window, cx);
+            }
+            (Target::Member(inst, Some(space), user), Action::EndTimeout) => {
                 self.call_status(
                     &inst,
-                    done,
-                    move |r| async move { r.timeout(space, user, seconds).await },
+                    "Timeout ended",
+                    move |r| async move { r.timeout(space, user, 0, None).await },
                     cx,
                 );
             }

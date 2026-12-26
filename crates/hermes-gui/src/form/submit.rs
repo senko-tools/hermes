@@ -211,6 +211,8 @@ impl Shell {
                 parent,
             } => self.submit_edit_channel(form, inst, channel, &categories, parent, cx),
             purpose @ (Purpose::Ban { .. }
+            | Purpose::Timeout { .. }
+            | Purpose::Afk { .. }
             | Purpose::AdminDeleteUser { .. }
             | Purpose::Report { .. }) => self.submit_moderation_form(form, purpose, cx),
             purpose @ (Purpose::RestoreAccount(_)
@@ -636,6 +638,40 @@ impl Shell {
                 self.form_call(cx, async move {
                     core.rest(&inst)?.ban(space, user, &req).await?;
                     Ok("Banned".to_owned())
+                });
+            }
+            Purpose::Afk {
+                inst,
+                space,
+                channels,
+            } => {
+                let channel = (form.selected_index(0))
+                    .and_then(|at| at.checked_sub(1))
+                    .and_then(|at| channels.get(at).copied());
+                let minutes = lookup(&AFK_AFTER, form.selected(1)).unwrap_or(10);
+                let afk = channel.map(|channel_id| hermes_client_core::proto::models::AfkChannel {
+                    channel_id,
+                    minutes,
+                });
+                let req = hermes_client_core::proto::api::UpdateSpaceRequest {
+                    afk: Some(afk),
+                    ..Default::default()
+                };
+                self.form_call(cx, async move {
+                    core.rest(&inst)?.update_space(space, &req).await?;
+                    Ok("Saved".to_owned())
+                });
+            }
+            Purpose::Timeout { inst, space, user } => {
+                let reason = form.value(0, cx);
+                let reason = (!reason.is_empty()).then_some(reason);
+                let length = form.selected(1).to_owned();
+                let seconds = lookup(&TIMEOUT_LENGTH, &length).unwrap_or(TIMEOUT_LENGTH[0].1);
+                self.form_call(cx, async move {
+                    (core.rest(&inst)?)
+                        .timeout(space, user, seconds, reason)
+                        .await?;
+                    Ok(format!("Timed out for {length}"))
                 });
             }
             Purpose::AdminDeleteUser { inst, user, handle } => {

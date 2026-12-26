@@ -103,7 +103,8 @@ impl Shell {
                         .down_for(inst)
                         .is_some_and(|d| d <= crate::sidebar::BANNER_AFTER + Duration::from_secs(1))
                 });
-                if this.core.voice_channel().is_some() || just_lost {
+                let counting = this.slow_mode_drawn.take();
+                if this.core.voice_channel().is_some() || just_lost || counting {
                     cx.notify();
                 }
             },
@@ -166,6 +167,7 @@ impl Shell {
                 caller,
             } => self.incoming_call(inst, channel, caller, cx),
             CoreEvent::CallRingStopped { inst, channel } => self.call_ring_stopped(&inst, channel),
+            CoreEvent::CallDeclined { inst, user, .. } => self.call_declined(&inst, user, cx),
             CoreEvent::KeyframeRequested { low, recovery } => {
                 if let Some(capture) = &self.capture {
                     capture.request_keyframe(low, recovery);
@@ -244,9 +246,13 @@ impl Shell {
                 }
             }
             // The views read the store directly; the other events only trigger a redraw.
-            CoreEvent::InstanceStatus { .. }
-            | CoreEvent::Speaking { .. }
-            | CoreEvent::ScreenShares => {}
+            CoreEvent::InstanceStatus { .. } | CoreEvent::ScreenShares => {}
+            CoreEvent::Speaking { inst, user, .. } => {
+                let me = self.core.store().instance(&inst).and_then(|s| s.me_id());
+                if me == Some(user) {
+                    self.last_spoke = std::time::Instant::now();
+                }
+            }
         }
         self.sync_screens(window);
         self.update_badge();

@@ -109,7 +109,9 @@ impl Shell {
             content.push(paragraph(form.text.clone()).into_any_element());
         }
         for (i, field) in form.fields.iter().enumerate() {
-            content.push(render_field(self, i, field, cx));
+            if form.shows(i) {
+                content.push(render_field(self, i, field, cx));
+            }
         }
         if let Some(error) = &form.error {
             content.push(error_line(self, "form-error", error.clone(), cx).into_any_element());

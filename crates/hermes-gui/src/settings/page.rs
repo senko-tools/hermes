@@ -6,6 +6,16 @@ use super::*;
 pub const REVOKE_DIALOG: &str = "revoke-dialog";
 
 impl Shell {
+    /// The key typed into a settings field, or `None` after saying that there is no such key.
+    fn held_key(&mut self, input: &Entity<InputState>, cx: &mut Context<Self>) -> Option<String> {
+        let text = input.read(cx).value().trim().to_owned();
+        if !text.is_empty() && crate::ptt::virtual_keys(&text).is_none() {
+            self.error(format!("{text:?} is not a key Hermes knows"), cx);
+            return None;
+        }
+        Some(text)
+    }
+
     /// Moves the level meter at [`METER_FPS`] while it shows, redrawing only when the bar would
     /// visibly move: a window redraw is what costs, not the meter.
     pub fn start_meter_timer(&self, cx: &mut Context<Self>) {
@@ -128,6 +138,7 @@ impl Shell {
             cx,
         );
         let ptt_key = text_field(voice.ptt_key.clone(), "e.g. Mouse4", window, cx);
+        let mute_key = text_field(voice.push_to_mute_key.clone(), "e.g. F13", window, cx);
         let search = text_field(String::new(), "Search settings", window, cx);
         let mut events = vec![
             cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
@@ -158,14 +169,19 @@ impl Shell {
                 }
             }),
             cx.subscribe_in(&ptt_key, window, |this, input, event, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    let text = input.read(cx).value().trim().to_owned();
-                    if !text.is_empty() && crate::ptt::virtual_keys(&text).is_none() {
-                        this.error(format!("{text:?} is not a key Hermes knows"), cx);
-                    } else {
-                        this.set_config(|c| c.voice.ptt_key = text, cx);
-                        this.success("Push-to-talk key saved", cx);
-                    }
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(text) = this.held_key(input, cx)
+                {
+                    this.set_config(|c| c.voice.ptt_key = text, cx);
+                    this.success("Push-to-talk key saved", cx);
+                }
+            }),
+            cx.subscribe_in(&mute_key, window, |this, input, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(text) = this.held_key(input, cx)
+                {
+                    this.set_config(|c| c.voice.push_to_mute_key = text, cx);
+                    this.success("Push-to-mute key saved", cx);
                 }
             }),
         ];
@@ -325,6 +341,7 @@ impl Shell {
             date_format,
             search,
             ptt_key,
+            mute_key,
             sliders,
             _events: events,
         });

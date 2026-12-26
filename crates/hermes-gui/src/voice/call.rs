@@ -37,6 +37,7 @@ impl Shell {
                 this.joining = None;
                 match result {
                     Ok(()) => {
+                        this.last_spoke = std::time::Instant::now();
                         if this
                             .call
                             .as_ref()
@@ -94,6 +95,15 @@ impl Shell {
         self.update_tray_voice();
     }
 
+    /// Mutes or unmutes, whatever it was before (the keys for one of the two).
+    pub fn set_muted(&mut self, muted: bool) {
+        if !muted && self.core.self_deaf() {
+            self.core.set_self_deaf(false);
+        }
+        self.core.set_self_mute(muted);
+        self.update_tray_voice();
+    }
+
     pub fn toggle_deafen(&mut self, _cx: &mut Context<Self>) {
         self.core.set_self_deaf(!self.core.self_deaf());
         self.update_tray_voice();
@@ -116,6 +126,11 @@ impl Shell {
         if self.core.account_presence(&inst)
             == hermes_client_core::proto::models::PresenceStatus::Dnd
             || self.core.is_account_muted(&inst)
+        {
+            return;
+        }
+        if !self.config.notifications.quiet_let_calls
+            && self.core.quiet_hours(hermes_client_core::now_ms())
         {
             return;
         }
@@ -164,6 +179,47 @@ impl Shell {
         if self.call.take().is_some() {
             self.core.stop_sounds();
         }
+    }
+
+    /// Does not take the call. With `silently` nobody is told: for the caller it goes on ringing
+    /// until it ends, as if I were not there.
+    pub(super) fn decline_call(&mut self, silently: bool, cx: &mut Context<Self>) {
+        let Some(call) = self.call.take() else {
+            return;
+        };
+        self.core.stop_sounds();
+        cx.notify();
+        let known = (self.core.store().instance(&call.inst)).is_some_and(|s| {
+            s.has_feature(hermes_client_core::proto::compat::features::CALL_DECLINE)
+        });
+        if !known {
+            // An older server: it stops here only, and the caller is not told either way.
+            return;
+        }
+        let core = self.core.clone();
+        self.run(
+            cx,
+            async move {
+                core.rest(&call.inst)?
+                    .decline_call(call.channel, silently)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            |this, result, _, cx| {
+                if let Err(err) = result {
+                    this.error(format!("Could not decline the call: {err}"), cx);
+                }
+            },
+        );
+    }
+
+    /// Someone I called said no.
+    pub fn call_declined(&mut self, inst: &str, user: Id, cx: &mut Context<Self>) {
+        let name = (self.core.store().instance(inst)).map(|s| s.display_name(None, user));
+        self.info(
+            format!("{} declined your call", name.as_deref().unwrap_or("They")),
+            cx,
+        );
     }
 
     pub(super) fn answer_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -224,12 +280,18 @@ impl Shell {
                     .occlude(),
             )
             .button(
-                crate::ui::Button::new("call-dismiss", "Dismiss")
-                    .on_click(|this, _, cx| {
-                        this.stop_ringing();
-                        cx.notify();
-                    })
+                crate::ui::Button::new("call-decline", "Decline")
+                    .on_click(|this, _, cx| this.decline_call(false, cx))
                     .render(self, cx)
+                    .occlude(),
+            )
+            .button(
+                crate::ui::Button::new("call-silence", "Silence")
+                    .on_click(|this, _, cx| this.decline_call(true, cx))
+                    .render(self, cx)
+                    .tooltip(crate::ui::tip(
+                        "Stops the ringing. The caller doesn't notice.",
+                    ))
                     .occlude(),
             ),
         )
