@@ -83,6 +83,21 @@ pub(super) fn core_in(dir: &std::path::Path) -> (Core, CoreEvents) {
     Core::new(Default::default(), options)
 }
 
+/// [`core_in`] that keeps its secrets there too: made twice, it is the same app started again.
+pub(super) fn core_kept_in(dir: &std::path::Path) -> (Core, CoreEvents) {
+    let paths = hermes_client_core::config::ConfigPaths::in_dir(dir);
+    let config = hermes_client_core::config::ClientConfig::load(&paths.config()).unwrap();
+    let options = CoreOptions {
+        channel_state_max_age: CHANNEL_STATE_MAX_AGE,
+        known_hosts: hermes_client_core::known_hosts::KnownHosts::load(&paths.known_hosts())
+            .unwrap(),
+        tokens: hermes_client_core::tokens::TokenStore::File(paths.tokens()),
+        paths: Some(paths),
+        ..CoreOptions::in_memory("hermes-test")
+    };
+    Core::new(config.config, options)
+}
+
 /// Waits for `inst` to reach `want`, skipping other events.
 pub(super) async fn wait_status(events: &mut CoreEvents, inst: &str, want: ConnStatus) {
     wait_for(events, &format!("{want:?}"), |e| {

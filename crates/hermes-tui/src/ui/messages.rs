@@ -317,7 +317,12 @@ impl Layout<'_> {
             body.push(attachment_line(i, a));
         }
         let note = match &p.state {
-            PendingState::Queued => " (waiting for connection)".to_owned(),
+            PendingState::Queued | PendingState::Later(_) => {
+                let slowmode =
+                    (self.ctx.store.channel(p.channel_id)).map_or(0, |c| c.slowmode_secs);
+                let waits = p.waits(slowmode, &self.time_format, self.offset);
+                format!(" ({})", waits.unwrap_or_default())
+            }
             PendingState::Sending => " (sending…)".to_owned(),
             PendingState::Failed(reason) => format!(" ✗ {reason} — R retry, x delete"),
         };

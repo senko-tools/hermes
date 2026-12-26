@@ -885,7 +885,14 @@ impl Core {
     }
 
     fn start_saved(&self, entry: &InstanceEntry) {
-        match self.inner.tokens.get(&entry.id, &entry.username) {
+        let token = self.inner.tokens.read(&entry.id, &entry.username);
+        if let Err(err) = &token {
+            self.emit(CoreEvent::Error(format!(
+                "{}: your sign-in could not be read ({err}). Restart Hermes to try again.",
+                entry.id
+            )));
+        }
+        match token.ok().flatten() {
             Some(token) => {
                 if self.handle(&entry.id).is_some()
                     || self.config().instance(&entry.id) != Some(entry)

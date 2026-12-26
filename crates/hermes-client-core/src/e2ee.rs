@@ -1534,12 +1534,12 @@ impl Directory {
         };
         let (users, path, damaged) = match path {
             None => (None, None, false),
-            Some(path) => match std::fs::read(&path) {
-                Ok(bytes) => match decode(&bytes) {
+            Some(path) => match crate::disk::read_kept(&path) {
+                Ok(Some(bytes)) => match decode(&bytes) {
                     Some(users) => (Some(users), Some(path), false),
                     // Starting over silently would make everyone a first contact again: the file
                     // is set aside for a look, and said.
-                    None => match std::fs::rename(&path, path.with_extension("damaged")) {
+                    None => match crate::disk::set_aside(&path) {
                         Ok(()) => (None, Some(path), true),
                         Err(err) => {
                             tracing::warn!(
@@ -1552,7 +1552,7 @@ impl Directory {
                         }
                     },
                 },
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => (None, Some(path), false),
+                Ok(None) => (None, Some(path), false),
                 // Saving over a file that could not be read would lose what it pins.
                 Err(err) => {
                     tracing::warn!(

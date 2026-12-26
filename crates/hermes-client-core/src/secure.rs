@@ -65,6 +65,9 @@ pub(crate) struct AccountKeys {
     pub(crate) serve_due: AtomicBool,
     /// One round at a time.
     pub(crate) serving: tokio::sync::Mutex<()>,
+    /// What had not gone out when Hermes closed is back in the store; before that the kept list
+    /// must not be replaced.
+    pub(crate) unsent_loaded: AtomicBool,
 }
 
 impl AccountKeys {
@@ -118,17 +121,20 @@ impl Core {
             dir.join(format!("{name}-{me}.json")).exists()
                 || dir.join(format!("{name}-{me}-channels.bin")).exists()
         });
+        let unreadable = |err: &dyn std::fmt::Display| {
+            static TOLD: AtomicBool = AtomicBool::new(false);
+            if !TOLD.swap(true, Ordering::Relaxed) {
+                tracing::error!("the encryption keys cannot be read: {err}");
+                self.emit(CoreEvent::Error(format!(
+                    "Your encryption keys cannot be read right now ({err}). Unlock your \
+                     credential store and restart Hermes; nothing has been changed."
+                )));
+            }
+        };
         let keep = |slot: &str| match kept_secret(tokens, inst, slot, had_keys) {
             Ok(secret) => Some(secret),
             Err(err) => {
-                static TOLD: AtomicBool = AtomicBool::new(false);
-                if !TOLD.swap(true, Ordering::Relaxed) {
-                    tracing::error!("the credential store cannot be read: {err}");
-                    self.emit(CoreEvent::Error(format!(
-                        "Your encryption keys cannot be read right now ({err}). Unlock your \
-                         credential store and restart Hermes; nothing has been changed."
-                    )));
-                }
+                unreadable(&err);
                 None
             }
         };
@@ -197,7 +203,13 @@ impl Core {
                 .join(format!("{}-{me}-search.bin", safe_file_name(inst)))
         });
         let directory = Directory::load_sealed(path, wrap.clone());
-        let ring = crate::channel_keys::KeyRing::load(ring_path, wrap);
+        let ring = match crate::channel_keys::KeyRing::load(ring_path, wrap) {
+            Ok(ring) => ring,
+            Err(err) => {
+                unreadable(&err);
+                return None;
+            }
+        };
         if missing {
             self.emit(CoreEvent::Error(
                 "This device's encryption keys are gone from the credential store, so new ones \
@@ -209,6 +221,13 @@ impl Core {
             self.emit(CoreEvent::Error(
                 "A file holding this device's encryption records was damaged and has been set \
                  aside. Compare numbers with the people you write to."
+                    .to_owned(),
+            ));
+        }
+        if crate::tokens::take_damaged_warning() {
+            self.emit(CoreEvent::Error(
+                "The file with your sign-ins was damaged and has been set aside. Other accounts \
+                 may have to sign in again."
                     .to_owned(),
             ));
         }
@@ -229,6 +248,7 @@ impl Core {
             ))),
             serve_due: AtomicBool::new(false),
             serving: tokio::sync::Mutex::default(),
+            unsent_loaded: AtomicBool::new(false),
         });
         accounts.insert(inst.to_owned(), keys.clone());
         Some(keys)

@@ -37,6 +37,8 @@ pub enum PendingState {
     /// Waiting for the connection (sent in order on reconnect).
     Queued,
     Sending,
+    /// The server takes it only from this time on (unix ms): slow mode, too many in a row.
+    Later(i64),
     /// Shown dimmed in red with "Retry" / "Delete".
     Failed(String),
 }
@@ -53,6 +55,25 @@ pub struct PendingMessage {
     pub state: PendingState,
     /// Unix ms.
     pub created_at: i64,
+}
+
+impl PendingMessage {
+    /// What is said beside one that waits, in a channel with this slow mode.
+    pub fn waits(&self, slowmode_secs: u32, clock: &str, offset_secs: i64) -> Option<String> {
+        match self.state {
+            PendingState::Queued => Some("waiting for connection".to_owned()),
+            PendingState::Later(at) => {
+                let why = if slowmode_secs > 0 {
+                    "slow mode"
+                } else {
+                    "many messages in a row"
+                };
+                let at = crate::time::format(at, clock, offset_secs);
+                Some(format!("{why}: goes out at {at}"))
+            }
+            PendingState::Sending | PendingState::Failed(_) => None,
+        }
+    }
 }
 
 /// Where to load history from.
@@ -922,6 +943,13 @@ impl InstanceStore {
                 };
             }
         }
+    }
+
+    /// Every message that has not gone out, in the order they were written.
+    pub fn unsent(&self) -> Vec<&PendingMessage> {
+        let mut all: Vec<_> = self.windows.values().flat_map(|w| &w.pending).collect();
+        all.sort_by_key(|p| (p.created_at, p.local_id));
+        all
     }
 
     /// Adds a pending message at the bottom of its channel.

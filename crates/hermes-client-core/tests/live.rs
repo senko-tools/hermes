@@ -16,9 +16,9 @@ use hermes_client_core::store::{Changed, PendingState};
 use hermes_client_core::{CertStatus, Core, CoreError, CoreEvent, CoreEvents, Draft, InstanceId};
 
 use common::{
-    CHANNEL_STATE_MAX_AGE, TestServer, WAIT, channel_owner, channel_pair, core, core_in, draft,
-    eventually, general, join, new_device, reads, say, shown, sign_up, start, start_with, wait_for,
-    wait_for_device, wait_for_window, wait_links, wait_status,
+    CHANNEL_STATE_MAX_AGE, TestServer, WAIT, channel_owner, channel_pair, core, core_in,
+    core_kept_in, draft, eventually, general, join, new_device, reads, say, shown, sign_up, start,
+    start_with, wait_for, wait_for_device, wait_for_window, wait_links, wait_status,
 };
 
 #[tokio::test]
@@ -282,6 +282,130 @@ async fn offline_messages_queue_and_missed_events_replay_on_resume() {
         let w = s.instance(&inst).unwrap().window(channel).unwrap();
         let texts: Vec<&str> = w.messages.iter().map(|m| m.content.as_str()).collect();
         w.pending.is_empty() && texts.ends_with(&["one", "two", "three"])
+    })
+    .await;
+}
+
+/// What had not gone out when the app closed goes out once after it starts again, also when it was
+/// kept twice (closed to the tray, then connected again).
+#[tokio::test]
+async fn unsent_messages_outlast_a_restart_and_go_out_once() {
+    let server = start("unsent").await;
+    let dir = server.dir.join("alice");
+    let (alice, mut events) = core_kept_in(&dir);
+    let code = Some(server.setup_code.as_str());
+    let inst = sign_up(&server, &alice, &mut events, "alice", code).await;
+    let (_, channel) = general(&alice, &inst);
+    alice.open_channel(&inst, channel).await.unwrap();
+    let path = server.dir.join("note.txt");
+    std::fs::write(&path, "kept").unwrap();
+    let file = alice
+        .upload_to(&inst, channel, &path, Default::default())
+        .await
+        .unwrap();
+
+    alice.set_online(&inst, false).unwrap();
+    wait_status(&mut events, &inst, ConnStatus::Offline).await;
+    let draft = |content: &str, attachments| Draft {
+        content: content.into(),
+        attachments,
+        ..Draft::default()
+    };
+    alice
+        .send_message(&inst, channel, draft("one", vec![]))
+        .unwrap();
+    alice
+        .send_message(&inst, channel, draft("two", vec![file]))
+        .unwrap();
+    // Closed to the tray, and connected again: they go out now, not twice.
+    alice.save_outbox();
+    alice.set_online(&inst, true).unwrap();
+    wait_status(&mut events, &inst, ConnStatus::Connected).await;
+    let sent = |core: &Core| -> Vec<(String, usize)> {
+        let store = core.store();
+        let window = store.instance(&inst).unwrap().window(channel).unwrap();
+        (window.messages.iter())
+            .map(|m| (m.content.clone(), m.attachments.len()))
+            .filter(|(text, _)| !text.is_empty())
+            .collect()
+    };
+    let done =
+        |s: &hermes_client_core::Store| s.instance(&inst).is_some_and(|s| s.unsent().is_empty());
+    eventually(&alice, "both sent", done).await;
+    let both = vec![("one".to_owned(), 0), ("two".to_owned(), 1)];
+    assert_eq!(sent(&alice), both);
+
+    alice.set_online(&inst, false).unwrap();
+    wait_status(&mut events, &inst, ConnStatus::Offline).await;
+    alice
+        .send_message(&inst, channel, draft("three", vec![]))
+        .unwrap();
+    alice.save_outbox();
+    drop((alice, events));
+
+    let (again, mut events) = core_kept_in(&dir);
+    again.start();
+    again.set_online(&inst, true).unwrap();
+    wait_status(&mut events, &inst, ConnStatus::Connected).await;
+    again.open_channel(&inst, channel).await.unwrap();
+    let all = [both, vec![("three".to_owned(), 0)]].concat();
+    eventually(&again, "the third is there once", |s| {
+        let window = s.instance(&inst).unwrap().window(channel).unwrap();
+        done(s) && window.messages.iter().any(|m| m.content == "three")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(sent(&again), all);
+}
+
+/// A slow channel keeps its own messages waiting, and says until when; others go out.
+#[tokio::test]
+async fn slow_mode_holds_up_only_its_own_channel() {
+    let server = start("slow").await;
+    let (alice, _a_events, a, space, channel, invite) = channel_pair(&server).await;
+    let (bob, _b_events, b) = join(&server, &invite).await;
+    let other = {
+        let request = CreateChannelRequest {
+            kind: ChannelKind::Text,
+            name: "other".into(),
+            parent_id: None,
+            topic: None,
+            bitrate: None,
+            user_limit: None,
+        };
+        let rest = alice.rest(&a).unwrap();
+        rest.create_channel(space, &request).await.unwrap().id
+    };
+    let slow = hermes_client_core::proto::api::UpdateChannelRequest {
+        slowmode_secs: Some(600),
+        ..Default::default()
+    };
+    let rest = alice.rest(&a).unwrap();
+    rest.update_channel(channel, &slow).await.unwrap();
+    eventually(&bob, "bob knows both", |s| {
+        let s = s.instance(&b).unwrap();
+        s.channel(other).is_some() && s.channel(channel).is_some_and(|c| c.slowmode_secs == 600)
+    })
+    .await;
+    let say = |channel, text: &str| {
+        let draft = Draft {
+            content: text.into(),
+            ..Draft::default()
+        };
+        bob.send_message(&b, channel, draft).unwrap()
+    };
+    say(channel, "first");
+    let waits = say(channel, "second");
+    let free = say(other, "elsewhere");
+    eventually(&bob, "the other channel got its message", |s| {
+        let s = s.instance(&b).unwrap();
+        s.window(other).is_some_and(|w| w.pending(free).is_none())
+            && matches!(
+                s.window(channel)
+                    .and_then(|w| w.pending(waits))
+                    .map(|p| &p.state),
+                Some(PendingState::Later(_))
+            )
     })
     .await;
 }

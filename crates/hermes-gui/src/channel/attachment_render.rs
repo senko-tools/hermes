@@ -188,8 +188,15 @@ impl Shell {
         let (color, note) = match &pending.state {
             // The row itself is dimmed while on its way: the text keeps its colour.
             PendingState::Sending => (theme::text(), None),
-            PendingState::Queued => (theme::text(), Some("waiting for connection")),
-            PendingState::Failed(_) => (theme::danger(), Some("not sent")),
+            PendingState::Queued | PendingState::Later(_) => {
+                let slowmode = s.channel(channel).map_or(0, |c| c.slowmode_secs);
+                let clock = &self.config.buffer.timestamp_format;
+                (
+                    theme::text(),
+                    pending.waits(slowmode, clock, self.utc_offset),
+                )
+            }
+            PendingState::Failed(_) => (theme::danger(), Some("not sent".to_owned())),
         };
         let me = s.me_id();
         let name = me.map(|id| s.display_name(None, id)).unwrap_or_default();

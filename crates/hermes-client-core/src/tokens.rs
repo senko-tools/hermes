@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::config::{WriteOptions, write_atomic_with};
+use crate::disk::{WriteOptions, read_kept, set_aside, write_atomic_with};
 use crate::sync::LockAny;
 
 /// Keyring service name, one per build profile (`hermes` for the official build); the account
@@ -36,6 +36,14 @@ pub(crate) fn take_fallback_warning() -> bool {
     FALLBACK_USED.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The file with secrets made no sense and was set aside.
+static DAMAGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the user still has to be told that the file was damaged.
+pub(crate) fn take_damaged_warning() -> bool {
+    DAMAGED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 fn account(instance: &str, username: &str) -> String {
     format!("{username}@{instance}")
 }
@@ -58,16 +66,16 @@ impl TokenStore {
             TokenStore::Keyring { fallback } => {
                 match keyring::Entry::new(SERVICE, &account).and_then(|e| e.get_password()) {
                     Ok(secret) => Ok(Some(secret)),
-                    Err(err) => match (read_file(fallback).remove(&account), err) {
+                    Err(err) => match (from_file(fallback, &account)?, err) {
                         (Some(secret), _) => Ok(Some(secret)),
                         (None, keyring::Error::NoEntry) => Ok(None),
                         (None, err) => Err(err.to_string()),
                     },
                 }
             }
-            TokenStore::File(path) => Ok(read_file(path).remove(&account)),
+            TokenStore::File(path) => from_file(path, &account),
             TokenStore::Folder(path) => {
-                if let Some(secret) = read_file(path).remove(&account) {
+                if let Some(secret) = from_file(path, &account)? {
                     return Ok(Some(secret));
                 }
                 // Copied, not moved: another Hermes on this computer may use it too.
@@ -207,11 +215,26 @@ pub fn forget_all() -> std::io::Result<usize> {
     Ok(0)
 }
 
-fn read_file(path: &Path) -> BTreeMap<String, String> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| toml::from_str(&text).ok())
-        .unwrap_or_default()
+/// The secrets in the file. One that makes no sense is set aside, and there are none; one that
+/// can't be read is an error, as it may well hold some.
+fn read_file(path: &Path) -> std::io::Result<BTreeMap<String, String>> {
+    let Some(bytes) = read_kept(path)? else {
+        return Ok(BTreeMap::new());
+    };
+    let secrets = (std::str::from_utf8(&bytes).ok()).and_then(|text| toml::from_str(text).ok());
+    if let Some(secrets) = secrets {
+        return Ok(secrets);
+    }
+    tracing::error!("{} is damaged and is set aside", path.display());
+    set_aside(path)?;
+    DAMAGED.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(BTreeMap::new())
+}
+
+fn from_file(path: &Path, account: &str) -> Result<Option<String>, String> {
+    let _lock = FILE_LOCK.lock_any();
+    let mut secrets = read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(secrets.remove(account))
 }
 
 /// Every change of the file reads, changes and writes it whole: two at once (signing in to two
@@ -246,14 +269,14 @@ fn write_file(path: &Path, tokens: &BTreeMap<String, String>) -> std::io::Result
 
 fn write_to_file(path: &Path, account: &str, token: &str) -> std::io::Result<()> {
     let _lock = FILE_LOCK.lock_any();
-    let mut tokens = read_file(path);
+    let mut tokens = read_file(path)?;
     tokens.insert(account.to_owned(), token.to_owned());
     write_file(path, &tokens)
 }
 
 fn remove_from_file(path: &Path, account: &str) -> std::io::Result<()> {
     let _lock = FILE_LOCK.lock_any();
-    let mut tokens = read_file(path);
+    let mut tokens = read_file(path)?;
     if tokens.remove(account).is_some() {
         write_file(path, &tokens)?;
     }
@@ -369,11 +392,39 @@ mod tests {
         let host = format!("no-such-host-{}.invalid", std::process::id());
         assert_eq!(store.read(&host, "nobody"), Ok(None));
         store.set(&host, "alice", "hms_folder").unwrap();
-        assert!(read_file(&path).contains_key(&account(&host, "alice")));
+        assert!(
+            read_file(&path)
+                .unwrap()
+                .contains_key(&account(&host, "alice"))
+        );
         assert_eq!(store.get(&host, "alice").as_deref(), Some("hms_folder"));
         store.delete(&host, "alice").unwrap();
         assert_eq!(store.get(&host, "alice"), None);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What can't be read is not empty, and nothing is written over it.
+    #[test]
+    fn an_unreadable_or_damaged_file_is_never_overwritten() {
+        let dir = std::env::temp_dir().join(format!("hermes-cc-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A folder in its place: there, and not readable as a file.
+        let path = dir.join("tokens.toml");
+        std::fs::create_dir_all(&path).unwrap();
+        let store = TokenStore::File(path.clone());
+        assert!(store.read("a", "b").is_err());
+        assert!(store.set("a", "b", "t").is_err());
+        std::fs::remove_dir(&path).unwrap();
+        for n in ["damaged", "damaged2"] {
+            std::fs::write(&path, n).unwrap();
+            assert_eq!(store.read("a", "b"), Ok(None));
+            let kept = std::fs::read(path.with_extension(n)).unwrap();
+            assert_eq!(kept, n.as_bytes());
+        }
+        assert!(take_damaged_warning());
+        store.set("a", "b", "t").unwrap();
+        assert_eq!(store.get("a", "b").as_deref(), Some("t"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

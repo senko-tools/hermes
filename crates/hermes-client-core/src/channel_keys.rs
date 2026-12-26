@@ -81,9 +81,13 @@ struct Pins {
     /// What was being written in each conversation.
     #[serde(default)]
     drafts: BTreeMap<Id, String>,
-    /// Messages that had not gone out when Hermes closed: channel, text, what they answer.
-    #[serde(default)]
+    /// Messages that had not gone out when Hermes closed: channel, text, what they answer. The
+    /// form up to 1.5.1; only read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outbox: Vec<(Id, String, Option<Id>)>,
+    /// Messages that have not gone out yet.
+    #[serde(default)]
+    unsent: Vec<Unsent>,
     /// My own notes on people.
     #[serde(default)]
     notes: BTreeMap<Id, String>,
@@ -107,6 +111,65 @@ pub struct SavedMessage {
     pub text: String,
 }
 
+/// A message that has not gone out yet, with everything needed to send it after a restart. Its
+/// nonce stays the same, so the server knows one that did arrive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Unsent {
+    channel: Id,
+    nonce: String,
+    content: String,
+    reply_to: Option<Id>,
+    /// Uploaded already; the key of an encrypted one beside it.
+    files: Vec<(
+        hermes_proto::models::Attachment,
+        Option<hermes_proto::e2ee::SealedFile>,
+    )>,
+    poll: Option<hermes_proto::api::NewPoll>,
+    created_at: i64,
+    /// It failed for this reason, so it waits for the person.
+    failed: Option<String>,
+}
+
+impl Unsent {
+    fn of(p: &crate::store::PendingMessage) -> Unsent {
+        Unsent {
+            channel: p.channel_id,
+            nonce: p.nonce.clone(),
+            content: p.content.clone(),
+            reply_to: p.reply_to,
+            files: (p.attachments.iter())
+                .map(|a| (a.clone(), a.sealed.clone()))
+                .collect(),
+            poll: p.poll.clone(),
+            created_at: p.created_at,
+            failed: match &p.state {
+                crate::store::PendingState::Failed(why) => Some(why.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    fn pending(self, local_id: crate::store::LocalId) -> crate::store::PendingMessage {
+        use crate::store::PendingState;
+        crate::store::PendingMessage {
+            local_id,
+            nonce: self.nonce,
+            channel_id: self.channel,
+            content: self.content,
+            reply_to: self.reply_to,
+            attachments: (self.files.into_iter())
+                .map(|(mut file, sealed)| {
+                    file.sealed = sealed;
+                    file
+                })
+                .collect(),
+            poll: self.poll,
+            state: (self.failed).map_or(PendingState::Queued, PendingState::Failed),
+            created_at: self.created_at,
+        }
+    }
+}
+
 /// Saved messages kept at most.
 const MAX_SAVED: usize = 1000;
 
@@ -123,9 +186,17 @@ struct Stored<K> {
 }
 
 impl KeyRing {
-    pub(crate) fn load(path: Option<PathBuf>, wrap: Zeroizing<[u8; 32]>) -> KeyRing {
+    /// An error means that there are keys which can't be read right now: nothing may be saved
+    /// over them.
+    pub(crate) fn load(
+        mut path: Option<PathBuf>,
+        wrap: Zeroizing<[u8; 32]>,
+    ) -> std::io::Result<KeyRing> {
         let mut keys = BTreeMap::new();
-        let file = path.as_ref().and_then(|path| std::fs::read(path).ok());
+        let file = match &path {
+            Some(path) => crate::disk::read_kept(path)?,
+            None => None,
+        };
         let stored = file.as_ref().and_then(|sealed| {
             let plain = e2ee::open_local(&wrap, sealed).ok()?;
             serde_json::from_slice::<Stored<String>>(&plain)
@@ -142,8 +213,16 @@ impl KeyRing {
                 })
         });
         let damaged = file.is_some() && stored.is_none();
-        if damaged && let Some(path) = &path {
-            let _ = std::fs::rename(path, path.with_extension("damaged"));
+        if damaged
+            && let Some(file) = &path
+            && let Err(err) = crate::disk::set_aside(file)
+        {
+            tracing::warn!(
+                "the channel keys in {} are unreadable and could not be set aside ({err}); new \
+                 ones are only kept until Hermes closes",
+                file.display()
+            );
+            path = None;
         }
         let (list, pins, devices, account) =
             stored.map_or_else(Default::default, |s| (s.keys, s.pins, s.devices, s.account));
@@ -157,7 +236,7 @@ impl KeyRing {
             .map(Zeroizing::new)
             .filter_map(|secret| e2ee::Identity::from_secret(&secret))
             .collect();
-        KeyRing {
+        Ok(KeyRing {
             path,
             wrap,
             keys,
@@ -165,7 +244,7 @@ impl KeyRing {
             earlier,
             account,
             damaged,
-        }
+        })
     }
 
     pub(crate) fn account(&self) -> Option<&AccountPart> {
@@ -1537,58 +1616,60 @@ impl Core {
         }
     }
 
-    /// Keeps what has not been sent yet, sealed, for the next start. Files stay behind: they
-    /// are uploaded before a message waits.
+    /// Keeps what has not been sent yet, sealed, for the next start.
     pub fn save_outbox(&self) {
         for inst in self.instance_ids() {
-            let Some(keys) = self.account_keys(&inst) else {
-                continue;
-            };
-            let waiting: Vec<(Id, String, Option<Id>)> =
-                self.store().instance(&inst).map_or_else(Vec::new, |s| {
-                    s.windows
-                        .iter()
-                        .flat_map(|(channel, w)| {
-                            w.pending
-                                .iter()
-                                .filter(|p| p.state == crate::store::PendingState::Queued)
-                                .filter(|p| p.attachments.is_empty() && p.poll.is_none())
-                                .map(|p| (*channel, p.content.clone(), p.reply_to))
-                        })
-                        .collect()
-                });
-            let mut ring = keys.ring.lock_any();
-            if ring.pins.outbox != waiting {
-                ring.pins.outbox = waiting;
-                ring.save();
-            }
+            self.save_unsent(&inst);
         }
     }
 
-    /// Sends again what was waiting when Hermes closed.
+    /// [`Core::save_outbox`] for one account. Writes only when something changed.
+    pub(crate) fn save_unsent(&self, inst: &str) {
+        let Some(keys) = self.account_keys(inst) else {
+            return;
+        };
+        if !keys.unsent_loaded.load(Ordering::Acquire) {
+            return;
+        }
+        let unsent: Vec<Unsent> = self.store().instance(inst).map_or_else(Vec::new, |s| {
+            s.unsent().into_iter().map(Unsent::of).collect()
+        });
+        let mut ring = keys.ring.lock_any();
+        if ring.pins.unsent != unsent {
+            ring.pins.unsent = unsent;
+            ring.save();
+        }
+    }
+
+    /// Brings back what had not gone out when Hermes closed, and sends whatever waits: also what
+    /// was written before the account signed in again.
     pub(crate) fn resend_outbox(&self, inst: &str) {
         let Some(keys) = self.account_keys(inst) else {
             return;
         };
-        let waiting = {
-            let mut ring = keys.ring.lock_any();
-            let waiting = std::mem::take(&mut ring.pins.outbox);
-            if !waiting.is_empty() {
-                ring.save();
-            }
-            waiting
-        };
-        for (channel, content, reply_to) in waiting {
-            let draft = crate::core::Draft {
-                content,
-                reply_to,
-                attachments: Vec::new(),
-                poll: None,
+        if !keys.unsent_loaded.load(Ordering::Acquire) {
+            let kept = {
+                let mut ring = keys.ring.lock_any();
+                let mut kept = ring.pins.unsent.clone();
+                for (channel, content, reply_to) in std::mem::take(&mut ring.pins.outbox) {
+                    kept.push(Unsent {
+                        channel,
+                        nonce: crate::core::uuid_v4(),
+                        content,
+                        reply_to,
+                        files: Vec::new(),
+                        poll: None,
+                        created_at: crate::now_ms(),
+                        failed: None,
+                    });
+                }
+                kept
             };
-            if let Err(err) = self.send_message(inst, channel, draft) {
-                tracing::warn!("a waiting message could not be queued: {err}");
-            }
+            self.bring_back(inst, kept.into_iter().map(|u| |id| u.pending(id)));
+            keys.unsent_loaded.store(true, Ordering::Release);
+            self.save_unsent(inst);
         }
+        self.queue_unsent(inst);
     }
 
     /// My note on someone.
@@ -1676,7 +1757,7 @@ mod pin_tests {
     use super::*;
 
     fn ring() -> KeyRing {
-        KeyRing::load(None, Zeroizing::new([7; 32]))
+        KeyRing::load(None, Zeroizing::new([7; 32])).unwrap()
     }
 
     #[test]

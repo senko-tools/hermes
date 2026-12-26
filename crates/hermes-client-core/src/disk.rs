@@ -3,6 +3,37 @@
 use std::path::Path;
 use std::time::Duration;
 
+/// The bytes of a file this app keeps; `None` when there is none. An error means there is one that
+/// can't be read (another program holds it for a moment), which must not be taken for an empty one:
+/// saving would lose what it holds.
+pub(crate) fn read_kept(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if tries == 5 => return Err(err),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+        }
+    }
+}
+
+/// Moves a file whose content makes no sense out of the way, beside the ones set aside before, so
+/// that nothing is written over it.
+pub(crate) fn set_aside(path: &Path) -> std::io::Result<()> {
+    let to = (1..)
+        .map(|n| match n {
+            1 => path.with_extension("damaged"),
+            n => path.with_extension(format!("damaged{n}")),
+        })
+        .find(|to| !to.exists())
+        .expect("some name is free");
+    std::fs::rename(path, to)
+}
+
 /// How [`write_atomic_with`] writes a file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WriteOptions {

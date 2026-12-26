@@ -4,35 +4,93 @@
 
 use super::*;
 
-/// The messages waiting to be sent: `(channel, local id)`, oldest first.
+/// The messages waiting to be sent.
 #[derive(Debug, Default)]
 pub(super) struct Outbox {
-    queue: Mutex<VecDeque<(Id, LocalId)>>,
+    queue: Mutex<Queue>,
     wake: Notify,
+}
+
+#[derive(Debug, Default)]
+struct Queue {
+    /// `(channel, local id)`, oldest first.
+    waiting: VecDeque<(Id, LocalId)>,
+    /// The one being sent.
+    current: Option<LocalId>,
+    /// Channels that take nothing until then; the others go on.
+    paused: HashMap<Id, std::time::Instant>,
+}
+
+/// What the sending task does next.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    Send(Id, LocalId),
+    /// Everything left waits for its channel.
+    Wait(Duration),
+    Nothing,
+}
+
+impl Queue {
+    fn next(&mut self, now: std::time::Instant) -> Next {
+        self.current = None;
+        self.paused.retain(|_, until| *until > now);
+        let ready =
+            (self.waiting.iter()).position(|(channel, _)| !self.paused.contains_key(channel));
+        if let Some((channel, id)) = ready.and_then(|i| self.waiting.remove(i)) {
+            self.current = Some(id);
+            return Next::Send(channel, id);
+        }
+        let soonest = (self.waiting.iter())
+            .filter_map(|(channel, _)| self.paused.get(channel))
+            .min();
+        soonest.map_or(Next::Nothing, |until| Next::Wait(*until - now))
+    }
 }
 
 impl Outbox {
     fn len(&self) -> usize {
-        self.queue.lock_any().len()
+        self.queue.lock_any().waiting.len()
     }
 
     /// Adds a message at the end and wakes the sending task.
     fn push(&self, channel: Id, local_id: LocalId) {
-        self.queue.lock_any().push_back((channel, local_id));
+        let mut queue = self.queue.lock_any();
+        // Only once, also when it is brought back or tried again while it is on its way.
+        if queue.current != Some(local_id) && !queue.waiting.contains(&(channel, local_id)) {
+            queue.waiting.push_back((channel, local_id));
+        }
+        drop(queue);
         self.wake.notify_one();
+    }
+
+    /// Nothing goes to `channel` for this long.
+    fn pause(&self, channel: Id, wait: Duration) {
+        let until = std::time::Instant::now() + wait;
+        self.queue.lock_any().paused.insert(channel, until);
     }
 
     /// Puts back a message that could not be sent yet, to be the next one tried.
     fn requeue_front(&self, channel: Id, local_id: LocalId) {
-        self.queue.lock_any().push_front((channel, local_id));
+        self.queue
+            .lock_any()
+            .waiting
+            .push_front((channel, local_id));
     }
 
-    fn pop(&self) -> Option<(Id, LocalId)> {
-        self.queue.lock_any().pop_front()
+    /// The message being sent has gone out, or not.
+    fn done(&self) {
+        self.queue.lock_any().current = None;
+    }
+
+    fn next(&self) -> Next {
+        self.queue.lock_any().next(std::time::Instant::now())
     }
 
     fn remove(&self, local_id: LocalId) {
-        self.queue.lock_any().retain(|&(_, id)| id != local_id);
+        self.queue
+            .lock_any()
+            .waiting
+            .retain(|&(_, id)| id != local_id);
     }
 
     /// Wakes the sending task, for one that waits for a reconnect.
@@ -44,8 +102,10 @@ impl Outbox {
 /// What happens to a message whose send (or sealing) failed.
 #[derive(Debug, PartialEq, Eq)]
 enum AfterFailure {
-    /// Tried again soon, still first in line; `queued`: it shows as waiting meanwhile.
-    Retry { wait: Duration, queued: bool },
+    /// No connection: tried again soon, still first in line, and shown as waiting meanwhile.
+    Retry(Duration),
+    /// This channel takes no more for so long (slow mode, too many in a row).
+    Later(Duration),
     /// The channel moved to a newer key: sealed again under that one and sent at once.
     Reseal,
     /// Not sent: the person sees why and can try again.
@@ -54,6 +114,12 @@ enum AfterFailure {
 
 /// How many times in a row a message is sealed again for a channel whose key keeps changing.
 const MAX_RESEALS: u8 = 3;
+
+const SHORT_WAIT: Duration = Duration::from_millis(100);
+/// Slow mode is six hours at most.
+const LONG_WAIT: Duration = Duration::from_secs(24 * 3600);
+/// Waits from here on are shown; shorter ones look like sending.
+const SHOWN_WAIT: Duration = Duration::from_secs(5);
 
 /// What to do after `err`: `sealed` says the message was encrypted, `reseals` how many times it
 /// was sealed again already.
@@ -66,14 +132,12 @@ fn after_failure(err: &CoreError, sealed: bool, reseals: u8) -> AfterFailure {
         Some(api) if api.code == ErrorCode::Conflict && sealed && reseals < MAX_RESEALS => {
             AfterFailure::Reseal
         }
-        Some(api) if api.code == ErrorCode::RateLimited => AfterFailure::Retry {
-            wait: Duration::from_millis(api.retry_after_ms.unwrap_or(1000).clamp(100, 60_000)),
-            queued: false,
-        },
-        _ if matches!(err, CoreError::Rest(e) if e.is_network()) => AfterFailure::Retry {
-            wait: Duration::from_secs(2),
-            queued: true,
-        },
+        Some(api) if api.code == ErrorCode::RateLimited => AfterFailure::Later(
+            Duration::from_millis(api.retry_after_ms.unwrap_or(1000)).clamp(SHORT_WAIT, LONG_WAIT),
+        ),
+        _ if matches!(err, CoreError::Rest(e) if e.is_network()) => {
+            AfterFailure::Retry(Duration::from_secs(2))
+        }
         _ => AfterFailure::Failed(err.to_string()),
     }
 }
@@ -128,6 +192,40 @@ impl Core {
         Ok(())
     }
 
+    /// Puts messages from an earlier run back into the store, unless they are there.
+    pub(crate) fn bring_back(
+        &self,
+        inst: &str,
+        messages: impl Iterator<Item = impl FnOnce(LocalId) -> PendingMessage>,
+    ) {
+        for make in messages {
+            let message = make(self.inner.next_local.fetch_add(1, Ordering::Relaxed));
+            let channel = message.channel_id;
+            self.with_store(inst, |s| {
+                if !s.unsent().iter().any(|p| p.nonce == message.nonce) {
+                    s.add_pending(message);
+                }
+            });
+            self.changed(inst, [Changed::Messages(channel)]);
+        }
+    }
+
+    /// Queues everything unsent that did not fail; what is queued already stays where it is.
+    pub(crate) fn queue_unsent(&self, inst: &str) {
+        let Some(handle) = self.handle(inst) else {
+            return;
+        };
+        let unsent: Vec<(Id, LocalId)> = self.store().instance(inst).map_or_else(Vec::new, |s| {
+            (s.unsent().into_iter())
+                .filter(|p| !matches!(p.state, PendingState::Failed(_)))
+                .map(|p| (p.channel_id, p.local_id))
+                .collect()
+        });
+        for (channel, local_id) in unsent {
+            handle.outbox.push(channel, local_id);
+        }
+    }
+
     /// Deletes a pending (failed or queued) message without sending it.
     pub fn discard_message(&self, inst: &str, channel: Id, local_id: LocalId) {
         if let Some(handle) = self.handle(inst) {
@@ -135,6 +233,7 @@ impl Core {
         }
         self.with_store(inst, |s| s.remove_pending(channel, local_id));
         self.changed(inst, [Changed::Messages(channel)]);
+        self.save_unsent(inst);
     }
 
     fn set_pending_state(&self, inst: &str, channel: Id, local_id: LocalId, state: PendingState) {
@@ -144,6 +243,8 @@ impl Core {
             }
         });
         self.changed(inst, [Changed::Messages(channel)]);
+        // It may take a while: kept now, also for a crash.
+        self.save_unsent(inst);
     }
 
     /// The request for a pending message, marked as sending; `None` if it was discarded.
@@ -220,7 +321,7 @@ impl Core {
     pub(super) async fn outbox(self, inst: InstanceId, handle: Arc<InstanceHandle>) {
         let mut connected = handle.connected.subscribe();
         // Times in a row the channel had a newer key than the message was sealed with.
-        let mut reseals = 0u8;
+        let mut reseals = (0, 0u8);
         loop {
             // Stop when the instance was removed or replaced.
             if !self.handle(&inst).is_some_and(|h| Arc::ptr_eq(&h, &handle)) {
@@ -233,13 +334,24 @@ impl Core {
                 }
                 continue;
             }
-            let Some((channel, local_id)) = handle.outbox.pop() else {
-                tokio::select! {
-                    () = handle.outbox.wake.notified() => {}
-                    () = tokio::time::sleep(Duration::from_secs(30)) => {}
+            let (channel, local_id) = match handle.outbox.next() {
+                Next::Send(channel, local_id) => (channel, local_id),
+                idle => {
+                    let most = Duration::from_secs(30);
+                    let wait = match idle {
+                        Next::Wait(wait) => wait.min(most),
+                        _ => most,
+                    };
+                    tokio::select! {
+                        () = handle.outbox.wake.notified() => {}
+                        () = tokio::time::sleep(wait) => {}
+                    }
+                    continue;
                 }
-                continue;
             };
+            if reseals.0 != local_id {
+                reseals = (local_id, 0);
+            }
             let Some((mut request, attachments)) = self.take_for_sending(&inst, channel, local_id)
             else {
                 continue; // discarded meanwhile
@@ -267,9 +379,9 @@ impl Core {
                     .await
                     .map_err(CoreError::from)
             };
+            handle.outbox.done();
             let err = match sent {
                 Ok(mut message) => {
-                    reseals = 0;
                     self.open_message(&inst, &mut message).await;
                     let id = message.id;
                     self.with_store(&inst, |s| s.resolve_pending(local_id, message));
@@ -281,23 +393,31 @@ impl Core {
                     if sealed {
                         self.tell_named_bots(&inst, channel, id, &text);
                     }
+                    self.save_unsent(&inst);
                     continue;
                 }
                 Err(err) => err,
             };
-            match after_failure(&err, request.e2ee.is_some(), reseals) {
+            match after_failure(&err, request.e2ee.is_some(), reseals.1) {
                 AfterFailure::Reseal => {
-                    reseals += 1;
-                    self.key_epoch_changed(&inst, channel);
+                    reseals.1 += 1;
+                    // A thread's messages are sealed with its channel's key.
+                    self.forget_channel_state(&inst, channel);
                     handle.outbox.requeue_front(channel, local_id);
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
-                AfterFailure::Retry { wait, queued } => {
+                AfterFailure::Retry(wait) => {
                     handle.outbox.requeue_front(channel, local_id);
-                    if queued {
-                        self.set_pending_state(&inst, channel, local_id, PendingState::Queued);
-                    }
+                    self.set_pending_state(&inst, channel, local_id, PendingState::Queued);
                     tokio::time::sleep(wait).await;
+                }
+                AfterFailure::Later(wait) => {
+                    handle.outbox.pause(channel, wait);
+                    handle.outbox.requeue_front(channel, local_id);
+                    if wait >= SHOWN_WAIT {
+                        let at = now_ms() + i64::try_from(wait.as_millis()).unwrap_or(0);
+                        self.set_pending_state(&inst, channel, local_id, PendingState::Later(at));
+                    }
                 }
                 AfterFailure::Failed(why) => {
                     self.set_pending_state(&inst, channel, local_id, PendingState::Failed(why));
@@ -315,6 +435,33 @@ mod tests {
         let mut err = hermes_proto::ApiError::new(code, "no");
         err.retry_after_ms = retry_after_ms;
         CoreError::Rest(rest::Error::Api(err))
+    }
+
+    /// One channel's slow mode holds up nothing else, and its own messages stay in order.
+    #[test]
+    fn a_channel_that_waits_holds_up_no_other() {
+        let now = std::time::Instant::now();
+        let (slow, other) = (Id(1), Id(2));
+        let mut q = Queue::default();
+        q.waiting.extend([(slow, 10), (slow, 11), (other, 12)]);
+        q.paused.insert(slow, now + Duration::from_secs(600));
+        assert_eq!(q.next(now), Next::Send(other, 12));
+        assert_eq!(q.next(now), Next::Wait(Duration::from_secs(600)));
+        let later = now + Duration::from_secs(600);
+        assert_eq!(q.next(later), Next::Send(slow, 10));
+        assert_eq!(q.next(later), Next::Send(slow, 11));
+        assert_eq!(q.next(later), Next::Nothing);
+    }
+
+    #[test]
+    fn a_message_waits_only_once() {
+        let outbox = Outbox::default();
+        outbox.push(Id(1), 5);
+        outbox.push(Id(1), 5);
+        assert_eq!(outbox.next(), Next::Send(Id(1), 5));
+        // On its way, as when everything unsent is queued after signing in again.
+        outbox.push(Id(1), 5);
+        assert_eq!(outbox.next(), Next::Nothing);
     }
 
     #[test]
@@ -336,16 +483,13 @@ mod tests {
     #[test]
     fn a_rate_limit_waits_as_long_as_the_server_says_within_bounds() {
         let wait = |ms| match after_failure(&api(ErrorCode::RateLimited, ms), false, 0) {
-            AfterFailure::Retry { wait, queued } => {
-                assert!(!queued, "it is still being sent");
-                wait.as_millis()
-            }
+            AfterFailure::Later(wait) => wait.as_millis(),
             other => panic!("{other:?}"),
         };
         assert_eq!(wait(Some(2500)), 2500);
         assert_eq!(wait(None), 1000);
         assert_eq!(wait(Some(5)), 100);
-        assert_eq!(wait(Some(10_000_000)), 60_000);
+        assert_eq!(wait(Some(6 * 3600 * 1000)), 6 * 3600 * 1000);
     }
 
     #[test]
@@ -363,13 +507,12 @@ mod tests {
         outbox.push(Id(1), 10);
         outbox.push(Id(1), 11);
         outbox.push(Id(2), 12);
-        let first = outbox.pop().unwrap();
-        assert_eq!(first, (Id(1), 10));
-        outbox.requeue_front(first.0, first.1);
+        assert_eq!(outbox.next(), Next::Send(Id(1), 10));
+        outbox.requeue_front(Id(1), 10);
         outbox.remove(11);
         assert_eq!(outbox.len(), 2);
-        assert_eq!(outbox.pop(), Some((Id(1), 10)));
-        assert_eq!(outbox.pop(), Some((Id(2), 12)));
-        assert_eq!(outbox.pop(), None);
+        assert_eq!(outbox.next(), Next::Send(Id(1), 10));
+        assert_eq!(outbox.next(), Next::Send(Id(2), 12));
+        assert_eq!(outbox.next(), Next::Nothing);
     }
 }
