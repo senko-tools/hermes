@@ -333,6 +333,10 @@ pub struct Plugins {
 #[serde(default)]
 pub struct General {
     pub theme: String,
+    /// `theme_light` and `theme_dark` are used, whichever the system is in, instead of `theme`.
+    pub theme_follows_system: bool,
+    pub theme_light: String,
+    pub theme_dark: String,
     pub start_minimized: bool,
     pub close_to_tray: bool,
     pub check_for_updates: bool,
@@ -393,6 +397,24 @@ pub struct General {
 }
 
 impl General {
+    /// The theme to show, while the system is dark or not.
+    pub fn shown_theme(&self, system_dark: bool) -> &str {
+        match (self.theme_follows_system, system_dark) {
+            (false, _) => &self.theme,
+            (true, true) => &self.theme_dark,
+            (true, false) => &self.theme_light,
+        }
+    }
+
+    /// Picks a theme: following the system, for the mode it is in now.
+    pub fn pick_theme(&mut self, name: String, system_dark: bool) {
+        match (self.theme_follows_system, system_dark) {
+            (false, _) => self.theme = name,
+            (true, true) => self.theme_dark = name,
+            (true, false) => self.theme_light = name,
+        }
+    }
+
     /// Whether animated pictures move while another window has the focus. "Animate in the
     /// background" is a child of "Animate pictures" (#83): it keeps its own value while the
     /// parent is off, but takes effect only with it on. Code reads this, never the raw field.
@@ -410,6 +432,9 @@ impl Default for General {
     fn default() -> Self {
         General {
             theme: "dark".into(),
+            theme_follows_system: false,
+            theme_light: "light".into(),
+            theme_dark: "dark".into(),
             start_minimized: false,
             close_to_tray: true,
             check_for_updates: true,

@@ -344,6 +344,11 @@ pub struct InnerAttachment {
     /// Sealed in pieces of this size ([`seal_file_chunked`]); `None`: one block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunk_size: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
+    /// What it shows, in the sender's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
 }
 
 /// What a message says, inside its envelope.

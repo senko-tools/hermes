@@ -155,6 +155,11 @@ pub enum Purpose {
         space: Id,
         user: Id,
     },
+    /// What a picture in the message box shows.
+    Describe {
+        key: crate::shell::ChannelKey,
+        upload: u64,
+    },
     /// The voice channel for those who are away; the choices are none and then `channels`.
     Afk {
         inst: InstanceId,
@@ -306,6 +311,14 @@ pub struct SignIn {
 }
 
 pub enum Field {
+    /// A day, typed or picked from a calendar.
+    Date {
+        label: String,
+        hint: String,
+        input: Entity<InputState>,
+        /// The year and month the calendar shows.
+        page: (i64, u32),
+    },
     Text {
         label: String,
         hint: String,
@@ -377,7 +390,9 @@ impl Form {
     /// The value of text field `i` as typed (passwords).
     fn raw(&self, i: usize, cx: &Context<Shell>) -> String {
         match self.fields.get(i) {
-            Some(Field::Text { input, .. }) => input.read(cx).value().to_string(),
+            Some(Field::Text { input, .. } | Field::Date { input, .. }) => {
+                input.read(cx).value().to_string()
+            }
             _ => String::new(),
         }
     }

@@ -34,6 +34,7 @@ pub enum Overlay {
     SpaceInfo,
     Form,
     NewDm,
+    Forward,
     AddInstance,
     PluginQuestion,
     PluginPanel,
@@ -41,7 +42,7 @@ pub enum Overlay {
 
 impl Overlay {
     /// Every overlay, in the order Escape closes them: what sits on top first.
-    pub const ESCAPE_ORDER: [Overlay; 26] = [
+    pub const ESCAPE_ORDER: [Overlay; 27] = [
         Overlay::KeysDialog,
         Overlay::Crop,
         Overlay::MediaFull,
@@ -67,6 +68,7 @@ impl Overlay {
         Overlay::PluginPanel,
         Overlay::Form,
         Overlay::NewDm,
+        Overlay::Forward,
         Overlay::AddInstance,
     ];
 
@@ -113,6 +115,7 @@ impl Shell {
             Overlay::PluginPanel => self.plugin_panel_open() && !gone(crate::plugins::PANEL),
             Overlay::Form => self.form.is_some() && !gone("form"),
             Overlay::NewDm => self.new_dm.is_some() && !gone("new-dm"),
+            Overlay::Forward => self.forward.is_some() && !gone("forward"),
             Overlay::AddInstance => self.add_instance.is_some() && !gone(crate::setup::DIALOG),
         }
     }
@@ -169,6 +172,7 @@ impl Shell {
             Overlay::PluginPanel => self.close_plugin_panel(cx),
             Overlay::Form => self.close_later("form", |s| s.form = None, cx),
             Overlay::NewDm => self.close_later("new-dm", |s| s.new_dm = None, cx),
+            Overlay::Forward => self.close_later("forward", |s| s.forward = None, cx),
             Overlay::AddInstance => self.close_setup(cx),
         }
         cx.notify();
@@ -201,6 +205,6 @@ mod tests {
         }
         // Adding a variant without placing it here fails to compile in `overlay_open`'s
         // match, and this length keeps the two together.
-        assert_eq!(order.len(), 26);
+        assert_eq!(order.len(), 27);
     }
 }

@@ -1767,3 +1767,60 @@ async fn a_recovery_key_brings_the_keys_back_and_a_wrong_one_does_not() {
             .is_none()
     );
 }
+
+/// What is said of a file in an encrypted channel (covered, described) reaches the reader, a search
+/// by kind finds it there, who reacted can be opened, and my messages can be saved as text.
+#[tokio::test]
+async fn described_files_are_found_and_exported() {
+    use hermes_client_core::proto::api::{SearchHas, SearchQuery};
+    let server = start_with("described-files", true).await;
+    let (alice, _a_events, a, _, channel, invite) = channel_pair(&server).await;
+    let path = server.dir.join("cat.png");
+    std::fs::write(&path, b"not really a picture").unwrap();
+    let progress = std::sync::Arc::<hermes_client_core::progress::Progress>::default();
+    let upload = alice.upload_to(&a, channel, &path, Default::default());
+    let mut file = progress.clone().watch(upload).await.unwrap();
+    assert_eq!(progress.part(), Some(1.), "all of it went up");
+    let sealed = file.sealed.as_mut().unwrap();
+    sealed.spoiler = true;
+    sealed.alt = Some("a cat".into());
+    let draft = Draft {
+        content: "look".into(),
+        attachments: vec![file],
+        ..Draft::default()
+    };
+    alice.send_message(&a, channel, draft).unwrap();
+    say(&alice, &a, channel, "plain words").await;
+
+    let (bob, _b_events, b) = join(&server, &invite).await;
+    bob.open_channel(&b, channel).await.unwrap();
+    wait_for_window(&bob, &b, channel, "look").await;
+    let message = {
+        let store = bob.store();
+        let window = store.instance(&b).unwrap().window(channel).unwrap();
+        (window
+            .messages
+            .iter()
+            .find(|m| m.content == "look")
+            .cloned())
+        .unwrap()
+    };
+    let sealed = message.attachments[0].sealed.as_ref().unwrap();
+    assert!(sealed.spoiler);
+    assert_eq!(sealed.alt.as_deref(), Some("a cat"));
+
+    bob.index_history(&b).await;
+    let rest = bob.rest(&b).unwrap();
+    for (has, wanted) in [(SearchHas::Image, 1), (SearchHas::Sound, 0)] {
+        let query = SearchQuery {
+            has: Some(has),
+            ..SearchQuery::default()
+        };
+        let found = bob.search_with(&rest, &b, &query).await.unwrap();
+        assert_eq!(found.messages.len(), wanted, "{has:?}");
+    }
+
+    let text = alice.readable_export(&a, 0).await.unwrap();
+    assert!(text.contains("look [file: cat.png]"), "{text}");
+    assert!(text.contains("plain words"), "{text}");
+}

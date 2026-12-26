@@ -23,7 +23,7 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(n, (name, loaded))| {
-                let chosen = *name == config.general.theme;
+                let chosen = name == self.shown_theme();
                 let value = name.clone();
                 let key = format!("theme-card-{n}");
                 theme_card(n, name, loaded, chosen, self.is_hovered(&key))
@@ -69,6 +69,35 @@ impl Shell {
                 .into_any_element(),
             // The cards and their note are one part of the card: no line between them.
             vec![
+                setting_fit(
+                    "Follow the system",
+                    match (config.general.theme_follows_system, self.system_dark) {
+                        (false, _) => {
+                            "One theme while the system is light, another while it is dark."
+                        }
+                        (true, true) => "The system is dark now: the theme you pick is for dark.",
+                        (true, false) => {
+                            "The system is light now: the theme you pick is for light."
+                        }
+                    },
+                    crate::ui::switch(
+                        self,
+                        "theme-follows-system",
+                        config.general.theme_follows_system,
+                        true,
+                        |this, _, cx| {
+                            this.set_config(
+                                |c| {
+                                    c.general.theme_follows_system =
+                                        !c.general.theme_follows_system;
+                                },
+                                cx,
+                            );
+                            this.reload_theme(cx);
+                        },
+                        cx,
+                    ),
+                ),
                 div()
                     .flex()
                     .flex_col()

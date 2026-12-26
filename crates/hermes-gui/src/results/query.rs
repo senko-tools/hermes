@@ -37,19 +37,57 @@ impl Filters {
 /// Whether an opened message passes the filters the server may not know (an older one ignores
 /// `after` and `has`, and encrypted messages are only known once opened).
 pub(super) fn passes(m: &ChatMessage, f: &Filters) -> bool {
-    let has = match f.has {
-        None => true,
-        Some(SearchHas::File) => !m.attachments.is_empty(),
-        Some(SearchHas::Image) => m
-            .attachments
-            .iter()
-            .any(|a| a.content_type.starts_with("image/")),
-        Some(SearchHas::Link) => m.content.contains("http://") || m.content.contains("https://"),
-    };
-    has && f.after.is_none_or(|after| m.id > after) && f.before.is_none_or(|before| m.id < before)
+    f.has.is_none_or(|has| has.matches(m))
+        && f.after.is_none_or(|after| m.id > after)
+        && f.before.is_none_or(|before| m.id < before)
 }
 
-/// Takes `from:name`, `in:channel`, `has:file|image|link` and `before:`, `after:` or
+/// The words of a search. A filter's value may be quoted when it has spaces: `from:"Bob Smith"`
+/// is one word, also while the closing quote is not typed yet.
+pub(super) fn split_words(query: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut rest = query.trim_start();
+    while !rest.is_empty() {
+        let space = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let end = match rest[..space].find(":\"") {
+            Some(quote) => {
+                let value = quote + 2;
+                (rest[value..].find('"')).map_or(rest.len(), |close| value + close + 1)
+            }
+            None => space,
+        };
+        words.push(&rest[..end]);
+        rest = rest[end..].trim_start();
+    }
+    words
+}
+
+/// A filter's value, without its quotes.
+fn unquoted(value: &str) -> &str {
+    value.trim_matches('"')
+}
+
+/// How a name is written after a filter.
+fn quoted(name: &str) -> String {
+    if name.contains(char::is_whitespace) {
+        format!("\"{}\"", name.replace('"', ""))
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Whether someone shows as `name` (lower case) in `space`, or anywhere without one.
+fn shows_as(
+    s: &hermes_client_core::store::InstanceStore,
+    space: Option<Id>,
+    user: &hermes_client_core::proto::models::User,
+    name: &str,
+) -> bool {
+    let same = |shown: &str| shown.replace('"', "").to_lowercase() == name;
+    same(&s.display_name(space, user.id)) || user.display_name.as_deref().is_some_and(same)
+}
+
+/// Takes `from:name`, `in:channel`, `has:file|image|link|...` and `before:`, `after:` or
 /// `during:YYYY-MM-DD` out of a search. What matches nothing stays in the words.
 pub(super) fn filters(
     s: &hermes_client_core::store::InstanceStore,
@@ -61,7 +99,7 @@ pub(super) fn filters(
     let (mut author, mut channel) = (None, None);
     let mut rest = Vec::new();
     let id_at = |ms: i64| Id::min_at_unix_ms(u64::try_from(ms).unwrap_or(0));
-    for word in query.split_whitespace() {
+    for word in split_words(query) {
         if let Some(kind) = word.strip_prefix("has:")
             && let Some(has) = SearchHas::from_name(kind)
         {
@@ -89,20 +127,32 @@ pub(super) fn filters(
             }
         }
         if let Some(name) = word.strip_prefix("from:") {
-            let name = name.trim_start_matches('@').to_lowercase();
-            let found = s
+            let name = unquoted(name).trim_start_matches('@').to_lowercase();
+            let by_username = s
                 .users
                 .values()
                 .find(|u| u.username.to_lowercase() == name || u.handle().to_lowercase() == name);
-            if let Some(user) = found {
+            if let Some(user) = by_username {
                 author = Some(user.id);
+                continue;
+            }
+            let mut shown = s.users.values().filter(|u| shows_as(s, space, u, &name));
+            if let Some(user) = shown.next() {
+                if shown.next().is_none() {
+                    author = Some(user.id);
+                    continue;
+                }
+                f.unresolved.push(format!(
+                    "Several people are called \u{201c}{name}\u{201d}: use the username."
+                ));
+                rest.push(word);
                 continue;
             }
             f.unresolved.push(format!(
                 "Nobody called \u{201c}{name}\u{201d} is known here."
             ));
         } else if let Some(name) = word.strip_prefix("in:") {
-            let name = name.trim_start_matches('#').to_lowercase();
+            let name = unquoted(name).trim_start_matches('#').to_lowercase();
             let found = space.and_then(|id| s.spaces.get(&id)).and_then(|state| {
                 state
                     .channels
@@ -138,8 +188,8 @@ pub(super) fn is_filter_word(word: &str) -> bool {
 
 /// The words a search looks for (filters left out), lower case and without punctuation.
 pub(super) fn search_words(query: &str) -> Vec<String> {
-    query
-        .split_whitespace()
+    split_words(query)
+        .into_iter()
         .filter(|w| !is_filter_word(w))
         .map(|w| {
             w.trim_matches(|c: char| !c.is_alphanumeric())
@@ -164,20 +214,45 @@ pub(super) fn filter_suggestions(
         }
         return all.into_iter().map(str::to_owned).collect();
     }
-    if typed.ends_with(char::is_whitespace) {
+    // Within an open quote a space is part of the name.
+    let open_quote = split_words(typed)
+        .last()
+        .is_some_and(|w| w.contains(":\"") && w.matches('"').count() == 1);
+    if typed.ends_with(char::is_whitespace) && !open_quote {
         return Vec::new();
     }
-    let last = typed.split_whitespace().last().unwrap_or_default();
+    let last = split_words(typed).last().copied().unwrap_or_default();
     let lower = last.to_lowercase();
     if let Some(start) = lower.strip_prefix("from:") {
-        let start = start.trim_start_matches('@');
-        let mut names: Vec<String> = s
-            .users
-            .values()
-            .map(|u| u.username.clone())
-            .filter(|n| n.to_lowercase().starts_with(start) && n.to_lowercase() != start)
+        let closed = start.len() > 1 && start.ends_with('"');
+        let start = unquoted(start).trim_start_matches('@');
+        if closed {
+            return Vec::new();
+        }
+        let begins = |n: &str| {
+            let n = n.to_lowercase();
+            n.starts_with(start) && n != start
+        };
+        let mut names: Vec<String> = (s.users.values())
+            .filter_map(|u| {
+                let shown = s.display_name(space, u.id);
+                if begins(&u.username) {
+                    return Some(u.username.clone());
+                }
+                let name = shown.to_lowercase();
+                let alone = || {
+                    (s.users.values())
+                        .filter(|u| shows_as(s, space, u, &name))
+                        .count()
+                };
+                begins(&shown).then(|| match alone() {
+                    1 => quoted(&shown),
+                    _ => u.username.clone(),
+                })
+            })
             .collect();
         names.sort();
+        names.dedup();
         names.truncate(MAX);
         return names.into_iter().map(|n| format!("from:{n}")).collect();
     }
@@ -304,9 +379,12 @@ impl Shell {
             return;
         };
         let text = input.read(cx).value().to_string();
-        let kept = text
-            .rsplit_once(char::is_whitespace)
-            .map_or("", |(before, _)| before);
+        // Everything before the word being typed.
+        let last = split_words(&text).last().copied().unwrap_or_default();
+        let kept = match text.ends_with(char::is_whitespace) && !last.contains(":\"") {
+            true => text.as_str(),
+            false => (text.trim_end().strip_suffix(last.trim_end())).unwrap_or(""),
+        };
         let value = if kept.trim().is_empty() {
             format!("{filter} ")
         } else {

@@ -411,6 +411,7 @@ impl Shell {
             .when(!mine, |d| d.hover_fill(self, theme::hover(), cx))
             .child(self.emoji_face(d.inst, &r.emoji, 18.))
             .child(reaction_count(&format!("{id}-{}", r.emoji), r.count))
+            .tooltip(self.reactors_tip(d.inst, channel, id, &r.emoji, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.react(inst.clone(), channel, id, emoji.clone(), !mine, cx);

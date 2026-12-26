@@ -130,7 +130,7 @@ impl Shell {
     }
 
     /// Rebuilds a channel's rows and tells the list only what differs, which keeps its position.
-    pub(super) fn sync_rows(&mut self, key: &ChannelKey) {
+    pub(crate) fn sync_rows(&mut self, key: &ChannelKey) {
         let store = self.core.store();
         let Some(view) = self.chats.get_mut(key) else {
             return;

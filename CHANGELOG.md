@@ -48,6 +48,16 @@ How to write it:
 - A call can be declined, which the caller sees, or silenced: then it stops ringing on all your devices, and for the caller it goes on as if you weren't there
 - People can be added to a group message, and *New message* has a list to pick from
 - An AFK channel for servers: people in voice who are away from their computer are taken there (server settings, *Overview*)
+- Files you add show a small picture and how far they are. Press Enter while they upload and the message goes out by itself once they are there
+- Downloads show how far they are, then offer *Open* and *Show in folder*
+- *Forward* takes the files along, to several chats at once and with a comment. In encrypted chats they are encrypted again for each one
+- In encrypted chats, pictures and videos can be covered as a spoiler and described for people who can't see them: the eye and the pencil on the file you are adding
+- *Copy picture* in a picture's menu, to paste it into another program
+- Rest the pointer on a reaction to see who reacted
+- Search with `has:video`, `has:sound`, `has:poll` and `has:pinned`, and with `from:` and the name someone shows, like `from:"Bob Smith"`
+- *Jump to date* has a calendar
+- The theme can follow the system: one for light, one for dark (Settings, *Appearance*)
+- *Your messages as text* in Settings, *Account*: everything you wrote, opened on your device. The file is not encrypted
 - More keys that work in every app: deafen, mute, unmute, and a push-to-mute key you hold to be silent
 - Moderators see in the channel list when reports are waiting
 - New guides: a server at home, email, moving a server, and troubleshooting, which *About* opens too

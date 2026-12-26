@@ -2322,6 +2322,28 @@ impl Core {
         Ok(self.rest(inst)?.unreact(channel, message, &emoji).await?)
     }
 
+    /// Who reacted to a message, by emoji. What this client can't read is left out.
+    pub async fn reactors(
+        &self,
+        inst: &str,
+        channel: Id,
+        message: Id,
+    ) -> Result<Vec<hermes_proto::models::ReactedWith>> {
+        let mut found = self.rest(inst)?.reactors(channel, message).await?;
+        let store = self.store();
+        let key = store
+            .instance(inst)
+            .and_then(|s| s.window(channel)?.get(message)?.message_key.clone());
+        found.retain_mut(|r| {
+            if !r.emoji.starts_with(crate::e2ee::REACTION_PREFIX) {
+                return true;
+            }
+            let opened = (key.as_deref()).and_then(|k| crate::e2ee::open_reaction(k, &r.emoji));
+            opened.map(|emoji| r.emoji = emoji).is_some()
+        });
+        Ok(found)
+    }
+
     /// An emoji as the server gets it on this message: sealed if the message is.
     fn reaction_form(&self, inst: &str, channel: Id, message: Id, emoji: &str) -> String {
         let store = self.store();

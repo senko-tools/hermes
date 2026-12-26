@@ -4,6 +4,60 @@ use super::*;
 use crate::ui::HoverFill as _;
 
 impl Shell {
+    /// On the chip of an encrypted picture: cover it, and say what it shows. Without encryption
+    /// there is no place in the message for either.
+    fn picture_buttons(
+        &self,
+        key: &ChannelKey,
+        upload: &Upload,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let UploadState::Ready(a) = &upload.state else {
+            return Vec::new();
+        };
+        let Some(sealed) = a.sealed.as_ref().filter(|_| is_image(a) || has_poster(a)) else {
+            return Vec::new();
+        };
+        let local = upload.local;
+        let (cover, describe) = (key.clone(), key.clone());
+        let on = |on: bool| {
+            if on {
+                theme::accent()
+            } else {
+                theme::text_secondary()
+            }
+        };
+        let button = |id: &'static str, glyph, tip: &'static str, lit: bool| {
+            div()
+                .id((id, local as usize))
+                .cursor_pointer()
+                .tooltip(crate::ui::tip(tip))
+                .child(icon(glyph, 14., on(lit)))
+        };
+        let tip = if sealed.spoiler {
+            "Covered until it is clicked"
+        } else {
+            "Cover it as a spoiler"
+        };
+        vec![
+            button("upload-spoiler", assets::EYE, tip, sealed.spoiler)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_spoiler(&cover, local, cx);
+                }))
+                .into_any_element(),
+            button(
+                "upload-describe",
+                assets::PENCIL,
+                "Describe it for those who can't see it",
+                sealed.alt.is_some(),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_form_describe(describe.clone(), local, window, cx);
+            }))
+            .into_any_element(),
+        ]
+    }
+
     pub(super) fn render_composer(
         &self,
         key: &ChannelKey,
@@ -113,9 +167,16 @@ impl Shell {
                 })
         });
         let upload_key = key.clone();
-        let chips = view.uploads.iter().map(|upload| {
+        let mut chips: Vec<AnyElement> = Vec::new();
+        for upload in &view.uploads {
             let (state, color) = match &upload.state {
-                UploadState::Uploading => ("uploading…".to_owned(), theme::text_tertiary()),
+                UploadState::Uploading => (
+                    match upload.progress.part() {
+                        Some(part) => format!("{:.0} %", part * 100.),
+                        None => "preparing…".to_owned(),
+                    },
+                    theme::text_tertiary(),
+                ),
                 UploadState::Ready(_) => (view::human_size(upload.size), theme::text_tertiary()),
                 UploadState::Failed(e) => (format!("failed: {e}"), theme::danger()),
             };
@@ -138,7 +199,7 @@ impl Shell {
             } else {
                 state.into_any_element()
             };
-            div()
+            let chip = div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -153,9 +214,17 @@ impl Shell {
                     theme::alpha(theme::border(), 0.)
                 })
                 .text_size(theme::caption_size())
-                .child(icon(assets::FILE, 14., theme::text_secondary()))
+                .child(match &upload.preview {
+                    Some(picture) => gpui_kit::img(picture.clone())
+                        .size(px(36.))
+                        .rounded(theme::radius_small())
+                        .object_fit(gpui_kit::ObjectFit::Cover)
+                        .into_any_element(),
+                    None => icon(assets::FILE, 14., theme::text_secondary()).into_any_element(),
+                })
                 .child(div().max_w(px(240.)).truncate().child(upload.name.clone()))
                 .child(state)
+                .children(self.picture_buttons(&upload_key, upload, cx))
                 .when(failed && upload.can_retry, |d| {
                     let key = upload_key.clone();
                     d.child(
@@ -183,6 +252,30 @@ impl Shell {
                         }
                         cx.notify();
                     })),
+                );
+            chips.push(chip.into_any_element());
+        }
+        let waits_key = key.clone();
+        let waits = view.send_when_ready.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(theme::caption_size())
+                .text_color(theme::text_secondary())
+                .child("Sends when the files are up")
+                .child(
+                    div()
+                        .id("send-not-yet")
+                        .cursor_pointer()
+                        .text_color(theme::accent())
+                        .child("Don't")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(view) = this.chats.get_mut(&waits_key) {
+                                view.send_when_ready = false;
+                            }
+                            cx.notify();
+                        })),
                 )
         });
         let uploads = (!view.uploads.is_empty()).then(|| {
@@ -192,6 +285,7 @@ impl Shell {
                 .gap(px(6.))
                 .pb(px(6.))
                 .children(chips)
+                .children(waits)
         });
         let pick_key = key.clone();
         let emoji_key = key.clone();

@@ -72,6 +72,7 @@ impl Shell {
                 .then(|| format!("A message may carry at most {max_files} files on this server"))
         });
         let refused = refusal.is_some();
+        let progress = std::sync::Arc::<hermes_client_core::progress::Progress>::default();
         // During an edit it waits with the draft: an edit adds no files.
         waiting.push(Upload {
             local,
@@ -80,6 +81,8 @@ impl Shell {
             state: refusal.map_or(UploadState::Uploading, UploadState::Failed),
             file,
             can_retry: !refused,
+            progress: progress.clone(),
+            preview: None,
         });
         if refused {
             cx.notify();
@@ -89,53 +92,117 @@ impl Shell {
         let inst = key.0.clone();
         let channel = key.1;
         let key = key.clone();
+        self.preview_upload(&key, local, path.clone(), cx);
+        let work = async move {
+            // A picture's size, a sound's waveform and a video's length go with it.
+            let file = path.clone();
+            let info = tokio::task::spawn_blocking(move || {
+                if let Some(known) = known {
+                    return known;
+                }
+                let measured = crate::media::measure_file(&file);
+                hermes_client_core::secure::FileInfo {
+                    size: image::image_dimensions(&file).ok().or(measured.size),
+                    poster: measured.poster,
+                    waveform: measured.waveform,
+                    duration_ms: measured.duration_ms,
+                }
+            })
+            .await
+            .unwrap_or_default();
+            let sent = core
+                .upload_to(&inst, channel, &path, info)
+                .await
+                .map_err(|e| e.to_string());
+            // Something said into an encrypted chat should not stay readable on the disk.
+            if temporary && sent.is_ok() {
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+            sent
+        };
+        self.run(cx, progress.watch(work), move |this, result, window, cx| {
+            if let (Ok(attachment), After::Send { reply_to }) = (&result, after) {
+                this.send_uploaded(&key, local, attachment.clone(), reply_to, cx);
+                return;
+            }
+            if let Some(upload) = this
+                .chats
+                .get_mut(&key)
+                .and_then(|v| v.waiting_files().iter_mut().find(|u| u.local == local))
+            {
+                upload.state = match result {
+                    Ok(attachment) => UploadState::Ready(attachment),
+                    Err(err) => UploadState::Failed(err),
+                };
+            }
+            this.send_if_ready(&key, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// The message Enter was pressed for goes out once its files are up. Not when one failed:
+    /// that is for the sender to see.
+    fn send_if_ready(&mut self, key: &ChannelKey, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.chats.get_mut(key).filter(|v| v.send_when_ready) else {
+            return;
+        };
+        let failed =
+            (view.waiting_files().iter()).any(|u| matches!(u.state, UploadState::Failed(_)));
+        if failed {
+            view.send_when_ready = false;
+        } else if view.editing.is_none() && view.ready_attachments().is_some() {
+            view.send_when_ready = false;
+            self.submit(key.clone(), window, cx);
+        }
+    }
+
+    /// Makes the small picture its chip shows.
+    fn preview_upload(
+        &self,
+        key: &ChannelKey,
+        local: u64,
+        path: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let name = path.to_string_lossy();
+        if !hermes_client_core::content_type(&name).starts_with("image/") {
+            return;
+        }
+        let key = key.clone();
         self.run(
             cx,
             async move {
-                // A picture's size, a sound's waveform and a video's length go with it.
-                let file = path.clone();
-                let info = tokio::task::spawn_blocking(move || {
-                    if let Some(known) = known {
-                        return known;
-                    }
-                    let measured = crate::media::measure_file(&file);
-                    hermes_client_core::secure::FileInfo {
-                        size: image::image_dimensions(&file).ok().or(measured.size),
-                        poster: measured.poster,
-                        waveform: measured.waveform,
-                        duration_ms: measured.duration_ms,
-                    }
-                })
-                .await
-                .unwrap_or_default();
-                let sent = core
-                    .upload_to(&inst, channel, &path, info)
-                    .await
-                    .map_err(|e| e.to_string());
-                // Something said into an encrypted chat should not stay readable on the disk.
-                if temporary && sent.is_ok() {
-                    let _ = tokio::fs::remove_file(&path).await;
-                }
-                sent
+                tokio::task::spawn_blocking(move || crate::images::small_picture(&path)).await
             },
-            move |this, result, _, cx| {
-                if let (Ok(attachment), After::Send { reply_to }) = (&result, after) {
-                    this.send_uploaded(&key, local, attachment.clone(), reply_to, cx);
-                    return;
-                }
-                if let Some(upload) = this
-                    .chats
-                    .get_mut(&key)
-                    .and_then(|v| v.waiting_files().iter_mut().find(|u| u.local == local))
-                {
-                    upload.state = match result {
-                        Ok(attachment) => UploadState::Ready(attachment),
-                        Err(err) => UploadState::Failed(err),
-                    };
+            move |this, made, _, _| {
+                let upload = (this.chats.get_mut(&key))
+                    .and_then(|v| v.waiting_files().iter_mut().find(|u| u.local == local));
+                if let (Some(upload), Ok(Some(picture))) = (upload, made) {
+                    upload.preview = Some(picture);
                 }
             },
         );
+    }
+
+    /// Covers a picture in the message box, or uncovers it.
+    pub(super) fn toggle_spoiler(&mut self, key: &ChannelKey, local: u64, cx: &mut Context<Self>) {
+        let upload =
+            (self.chats.get_mut(key)).and_then(|v| v.uploads.iter_mut().find(|u| u.local == local));
+        if let Some(sealed) = upload.and_then(Upload::sealed_picture) {
+            sealed.spoiler = !sealed.spoiler;
+        }
         cx.notify();
+    }
+
+    pub(crate) fn describe_upload(&mut self, key: &ChannelKey, local: u64, text: &str) {
+        let upload =
+            (self.chats.get_mut(key)).and_then(|v| v.uploads.iter_mut().find(|u| u.local == local));
+        if let Some(sealed) = upload.and_then(Upload::sealed_picture) {
+            let text: String = (text.trim().chars())
+                .take(hermes_client_core::secure::ALT_MAX_CHARS)
+                .collect();
+            sealed.alt = (!text.is_empty()).then_some(text);
+        }
     }
 
     /// Sends a file that goes out by itself, unless it was taken out of the message box meanwhile.
@@ -232,48 +299,6 @@ impl Shell {
             },
         );
         true
-    }
-
-    /// Downloads an attachment into the Downloads folder (never overwriting a file).
-    pub fn download(&self, inst: InstanceId, attachment: Attachment, cx: &mut Context<Self>) {
-        let core = self.core.clone();
-        let (folder, ask) = (
-            self.config.general.download_dir.clone(),
-            self.config.general.ask_where_to_save,
-        );
-        self.run_status(cx, async move {
-            let result: Result<String, String> = async {
-                let chosen = if ask {
-                    let name = crate::open::safe_filename(&attachment.filename);
-                    let Some(file) = rfd::AsyncFileDialog::new()
-                        .set_file_name(name)
-                        .save_file()
-                        .await
-                    else {
-                        return Ok("Download cancelled".to_owned());
-                    };
-                    Some(file.path().to_path_buf())
-                } else {
-                    None
-                };
-                let bytes = core.download(&inst, &attachment).await?;
-                let dir = if folder.is_empty() {
-                    crate::open::downloads_dir()
-                } else {
-                    std::path::PathBuf::from(folder)
-                };
-                let path = tokio::task::spawn_blocking(move || match chosen {
-                    Some(path) => std::fs::write(&path, &bytes).map(|()| path),
-                    None => crate::open::save_new(&dir, &attachment.filename, &bytes),
-                })
-                .await
-                .map_err(|e| e.to_string())?
-                .map_err(|e| e.to_string())?;
-                Ok(format!("Saved to {}", path.display()))
-            }
-            .await;
-            result.map_err(|e| format!("download failed: {e}"))
-        });
     }
 
     /// Takes one file off a message; the message goes too when nothing is left of it.

@@ -647,7 +647,7 @@ impl Shell {
         inst: &InstanceId,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let current = &self.config.general.theme;
+        let current = self.shown_theme();
         let themes =
             div()
                 .flex()
@@ -655,10 +655,14 @@ impl Shell {
                 .gap(px(6.))
                 .children(self.themes.iter().enumerate().map(|(n, name)| {
                     let value = name.clone();
-                    crate::ui::chip(self, ("setup-theme", n), name.clone(), name == current, cx)
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.set_theme(value.clone(), cx)),
-                        )
+                    crate::ui::chip(
+                        self,
+                        ("setup-theme", n),
+                        name.clone(),
+                        name.as_str() == current,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_theme(value.clone(), cx)))
                 }));
         let notify = self.config.notifications.enabled;
         let mic = state.mic_test;

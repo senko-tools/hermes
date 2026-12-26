@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hermes_proto::api::{HistoryQuery, SearchQuery, SearchResponse, SearchSort};
+use hermes_proto::api::{HistoryQuery, SearchHas, SearchQuery, SearchResponse, SearchSort};
 use hermes_proto::e2ee::MessageLock;
 use hermes_proto::id::Id;
 use hermes_proto::models::Message;
@@ -60,6 +60,10 @@ struct Data {
     /// Each message's channel and author.
     messages: HashMap<Id, (Id, Id)>,
     progress: HashMap<Id, Progress>,
+    /// What messages have is noted too ([`marker`]). An index from before that reads the history
+    /// once more.
+    #[serde(default)]
+    kinds: bool,
     /// The words of each message, so that removing one does not look through the whole index.
     #[serde(skip)]
     by_message: HashMap<Id, Vec<String>>,
@@ -155,6 +159,20 @@ fn words_of(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The word that notes what a message has: no text holds such a one. Pins come and go, so they are
+/// not noted.
+fn marker(has: SearchHas) -> Option<&'static str> {
+    Some(match has {
+        SearchHas::File => "\u{1}f",
+        SearchHas::Image => "\u{1}i",
+        SearchHas::Link => "\u{1}l",
+        SearchHas::Video => "\u{1}v",
+        SearchHas::Sound => "\u{1}s",
+        SearchHas::Poll => "\u{1}p",
+        SearchHas::Pinned => return None,
+    })
+}
+
 enum Pending {
     Add {
         id: Id,
@@ -199,6 +217,11 @@ impl SearchIndex {
     fn load(&mut self) -> &mut Data {
         if self.data.is_none() {
             let mut data = self.read_file().unwrap_or_default();
+            if !data.kinds {
+                data.kinds = true;
+                data.progress.clear();
+                self.dirty = true;
+            }
             for op in self.pending.drain(..) {
                 match op {
                     Pending::Add {
@@ -300,7 +323,13 @@ impl Core {
             text.push(' ');
             text.push_str(&attachment.filename);
         }
-        let words = words_of(&text);
+        let mut words = words_of(&text);
+        words.extend(
+            (SearchHas::ALL.into_iter())
+                .filter(|has| has.matches(message))
+                .filter_map(marker)
+                .map(str::to_owned),
+        );
         keys.index.lock_any().apply(Pending::Add {
             id: message.id,
             channel: message.channel_id,
@@ -345,7 +374,13 @@ impl Core {
                 total: 0,
             }
         } else {
-            rest.search(query).await?
+            let mut asked = query.clone();
+            let kinds = (self.store().instance(inst))
+                .is_some_and(|s| s.has_feature(hermes_proto::compat::features::SEARCH_KINDS));
+            if !kinds {
+                asked.has = asked.has.and_then(SearchHas::for_older_servers);
+            }
+            rest.search(&asked).await?
         };
         let Some(keys) = self.account_keys(inst) else {
             return Ok(merged);
@@ -358,9 +393,9 @@ impl Core {
         }
         let hits = self.local_hits(inst, &keys, query).await;
         merged.total += hits.len() as u64;
-        // What a message has is only known once it is opened: look at more, the caller sorts
-        // out the rest.
-        let local_limit = if query.has.is_some() {
+        // Whether a message is pinned is only known once it is here: look at more, the caller
+        // sorts out the rest.
+        let local_limit = if query.has.is_some_and(|has| marker(has).is_none()) {
             limit * 4
         } else {
             limit
@@ -419,7 +454,11 @@ impl Core {
                 .extend(found.into_iter().filter(|m| !seen.contains(&m.id)));
             return Ok(merged);
         }
-        merged.messages.extend(found);
+        // Without words the server names encrypted messages too: the ones found here again.
+        let seen: BTreeSet<Id> = merged.messages.iter().map(|m| m.id).collect();
+        merged
+            .messages
+            .extend(found.into_iter().filter(|m| !seen.contains(&m.id)));
         merged.messages.sort_by_key(|m| std::cmp::Reverse(m.id));
         merged.messages.truncate(limit);
         Ok(merged)
@@ -448,8 +487,10 @@ impl Core {
                 } else {
                     data.find(&q.q)
                 };
+                let kind = q.has.and_then(marker).map(|m| data.with_prefix(m));
                 let hits: Vec<(Id, Id, Id)> = ids
                     .into_iter()
+                    .filter(|id| kind.as_ref().is_none_or(|with| with.contains(id)))
                     .filter(|id| q.before.is_none_or(|before| *id < before))
                     .filter(|id| q.after.is_none_or(|after| *id > after))
                     .filter_map(|id| data.messages.get(&id).map(|(c, a)| (id, *c, *a)))

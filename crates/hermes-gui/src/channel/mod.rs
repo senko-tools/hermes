@@ -51,12 +51,14 @@ mod message_parts;
 mod message_render;
 mod open;
 mod poll;
+mod reactors;
 mod scramble;
 pub mod thread;
 mod viewer;
 mod voice_message;
 
 pub use code_block::CodeBlocks;
+pub use reactors::Reactors;
 pub use scramble::TICK as SCRAMBLE_TICK;
 pub use voice_message::{After, VoiceMessage};
 
@@ -81,7 +83,13 @@ const COMPACT_AVATAR: f32 = 18.;
 
 /// A forwarded message's text: who wrote it where, then their words quoted, then a link to the
 /// original when it had files.
-fn forwarded_text(content: &str, author: &str, place: &str, files: usize, link: &str) -> String {
+pub(crate) fn forwarded_text(
+    content: &str,
+    author: &str,
+    place: &str,
+    files: usize,
+    link: &str,
+) -> String {
     let mut out = format!("*Forwarded from {author} in {place}*");
     for line in content.lines() {
         out.push_str("\n> ");
@@ -193,7 +201,7 @@ fn compact_line(head: Vec<AnyElement>, texts: Vec<AnyElement>) -> AnyElement {
 }
 
 /// A file being attached.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Upload {
     pub local: u64,
     pub name: String,
@@ -203,6 +211,19 @@ pub struct Upload {
     pub file: NewUpload,
     /// Whether trying again can help: not for a file the server's rules refuse.
     pub can_retry: bool,
+    pub progress: std::sync::Arc<hermes_client_core::progress::Progress>,
+    /// A picture's small preview, once it was made.
+    pub preview: Option<std::sync::Arc<gpui_kit::RenderImage>>,
+}
+
+impl Upload {
+    /// The part of an encrypted picture or video only its sender decides: covered, described.
+    fn sealed_picture(&mut self) -> Option<&mut hermes_client_core::proto::e2ee::SealedFile> {
+        match &mut self.state {
+            UploadState::Ready(a) if is_image(a) || has_poster(a) => a.sealed.as_mut(),
+            _ => None,
+        }
+    }
 }
 
 /// A file to upload.
@@ -361,6 +382,8 @@ pub struct ChatView {
     /// What was being written before the edit: back in the box when it ends.
     aside: Option<Aside>,
     pub uploads: Vec<Upload>,
+    /// Enter was pressed while files were on their way: it goes out when they are there.
+    pub send_when_ready: bool,
     /// The draft changed and is about to be kept (`Shell::keep_draft_soon`).
     draft_due: bool,
     pub suggestions: Vec<Suggestion>,
@@ -450,20 +473,21 @@ impl ChatView {
     fn clear_mode(&mut self) {
         self.reply_to = None;
         self.uploads.clear();
+        self.send_when_ready = false;
         self.suggestions.clear();
     }
 
-    /// Attachments that finished uploading; `Err` while some are still uploading.
-    fn ready_attachments(&self) -> Result<Vec<Attachment>, &'static str> {
+    /// Attachments that finished uploading; `None` while some are still uploading.
+    fn ready_attachments(&self) -> Option<Vec<Attachment>> {
         let mut out = Vec::new();
         for u in &self.uploads {
             match &u.state {
                 UploadState::Ready(a) => out.push(a.clone()),
-                UploadState::Uploading => return Err("Wait until the files are uploaded."),
+                UploadState::Uploading => return None,
                 UploadState::Failed(_) => {}
             }
         }
-        Ok(out)
+        Some(out)
     }
 }
 

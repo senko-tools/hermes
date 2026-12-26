@@ -757,6 +757,8 @@ impl Core {
                 compression,
                 thumb,
                 chunk_size,
+                spoiler: false,
+                alt: None,
             }),
         })
     }
@@ -969,6 +971,9 @@ pub(crate) fn keys_of(keys: &AccountKeys, users: &[Id]) -> ConversationKeys {
     }
 }
 
+/// The longest description of a picture.
+pub const ALT_MAX_CHARS: usize = 1000;
+
 /// What the uploader knows of a file beyond its bytes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileInfo {
@@ -997,6 +1002,8 @@ fn inner_attachment(attachment: &Attachment) -> Option<InnerAttachment> {
         compression: sealed.compression,
         thumb: sealed.thumb.clone(),
         chunk_size: sealed.chunk_size,
+        spoiler: sealed.spoiler,
+        alt: sealed.alt.clone(),
     })
 }
 
@@ -1053,6 +1060,9 @@ fn apply_inner(message: &mut Message, inner: Inner) {
                 compression: attachment.compression,
                 thumb: attachment.thumb,
                 chunk_size: attachment.chunk_size,
+                spoiler: attachment.spoiler,
+                // Anyone can write it, so it is as long as it may be.
+                alt: (attachment.alt).map(|alt| alt.chars().take(ALT_MAX_CHARS).collect()),
             }),
         });
     }

@@ -79,8 +79,6 @@ pub struct Entry {
 /// What the bar was opened to pick a chat for.
 #[derive(Debug, Clone)]
 enum Picking {
-    /// Forwarding this message.
-    Forward(InstanceId, Id, Id),
     /// A chat a plugin may work in.
     Plugin(String),
 }
@@ -167,6 +165,15 @@ fn grouped(entries: &[Entry], scored: Vec<(i32, usize)>, fixed: bool) -> Vec<usi
     shown.into_iter().map(|(.., i)| i).collect()
 }
 
+/// The entries that `query` finds, best first; all of them for an empty one.
+pub fn matching<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> {
+    let mut found: Vec<(i32, &Entry)> = (entries.iter())
+        .filter_map(|e| score(query, &e.label).map(|s| (s, e)))
+        .collect();
+    found.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+    found.into_iter().map(|(_, e)| e).collect()
+}
+
 /// Where a message of `inst` can be forwarded: its text channels and DMs I may write in.
 pub fn forward_entries(store: &Store, inst: &InstanceId) -> Vec<Entry> {
     let Some(s) = store.instance(inst) else {
@@ -238,25 +245,6 @@ impl Shell {
             entries,
             "Jump to a channel, a person or an action…",
             None,
-            window,
-            cx,
-        );
-    }
-
-    /// The command bar listing where message `message` of `channel` can be forwarded to.
-    pub fn open_forward(
-        &mut self,
-        inst: InstanceId,
-        channel: Id,
-        message: Id,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let entries = forward_entries(&self.core.store(), &inst);
-        self.show_command_bar(
-            entries,
-            "Forward to a channel or a DM…",
-            Some(Picking::Forward(inst, channel, message)),
             window,
             cx,
         );
@@ -338,9 +326,6 @@ impl Shell {
         self.close_later("command-bar", |s| s.command_bar = None, cx);
         if let (Some(picking), Some(Command::Open(at, to))) = (picking, &command) {
             match picking {
-                Picking::Forward(inst, from, message) => {
-                    self.forward_message(inst, from, message, *to, cx);
-                }
                 Picking::Plugin(plugin) => self.plugin_picked(&plugin, at, *to, cx),
             }
             cx.notify();
@@ -351,8 +336,7 @@ impl Shell {
             Some(Command::MessageUser(inst, user)) => self.message_user(inst, user, window, cx),
             Some(Command::KeyAction(action)) => self.key_action(action, window, cx),
             Some(Command::Theme(name)) => {
-                self.set_config(|c| c.general.theme = name, cx);
-                self.reload_theme(cx);
+                self.set_theme(name, cx);
             }
             Some(Command::AddInstance) => self.open_add_instance(String::new(), window, cx),
             Some(Command::JoinVoice(inst, channel)) => self.join_voice(inst, channel, cx),

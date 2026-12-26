@@ -327,12 +327,12 @@ impl Shell {
             );
             return;
         }
-        let attachments = match view.ready_attachments() {
-            Ok(a) => a,
-            Err(err) => {
-                self.info(err, cx);
-                return;
+        let Some(attachments) = view.ready_attachments() else {
+            if let Some(view) = self.chats.get_mut(&key) {
+                view.send_when_ready = true;
             }
+            cx.notify();
+            return;
         };
         if text.trim().is_empty() && attachments.is_empty() {
             return;

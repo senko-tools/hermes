@@ -333,6 +333,31 @@ impl Shell {
         self.finish(fields);
     }
 
+    pub fn open_form_describe(
+        &mut self,
+        key: crate::shell::ChannelKey,
+        upload: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = (self.chats.get(&key))
+            .and_then(|v| v.uploads.iter().find(|u| u.local == upload))
+            .and_then(|u| match &u.state {
+                crate::channel::UploadState::Ready(a) => a.sealed.as_ref()?.alt.clone(),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let form = Form::new(
+            Purpose::Describe { key, upload },
+            "Describe the picture",
+            "Save",
+        )
+        .text("For people who can't see it, or when it doesn't load. It is encrypted, too.");
+        let fields =
+            Self::fields(form, window, cx).text("What it shows", "e.g. A cat on a keyboard", now);
+        self.finish(fields);
+    }
+
     pub fn open_form_afk(
         &mut self,
         inst: InstanceId,
@@ -570,23 +595,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let today = hermes_client_core::time::format(
-            hermes_client_core::now_ms(),
-            "%Y-%m-%d",
-            self.utc_offset,
-        );
+        let (now, offset) = (hermes_client_core::now_ms(), self.utc_offset);
+        let today = hermes_client_core::time::format(now, "%Y-%m-%d", offset);
+        let page = hermes_client_core::time::month_of(now, offset);
         let form = Form::new(
             Purpose::JumpToDate { inst, channel },
             "Jump to a date",
             "Go",
         )
         .text("The channel shows its messages from the start of that day.");
-        let fields = Self::fields(form, window, cx).text_hint(
-            "Date",
-            "Year-month-day.",
-            "2026-11-19",
-            today,
-        );
+        let fields = Self::fields(form, window, cx).date("Date", today, page);
         self.finish(fields);
     }
 

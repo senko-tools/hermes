@@ -426,9 +426,10 @@ impl Shell {
             }
         }
         // The filters understood, as they were typed.
-        let understood: Vec<String> = typed
-            .split_whitespace()
-            .filter(|w| is_filter_word(w) && !f.words.split_whitespace().any(|kept| kept == *w))
+        let kept = split_words(&f.words);
+        let understood: Vec<String> = split_words(&typed)
+            .into_iter()
+            .filter(|w| is_filter_word(w) && !kept.contains(w))
             .map(str::to_owned)
             .collect();
         if !understood.is_empty() && !row.is_empty() {

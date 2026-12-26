@@ -55,6 +55,37 @@ pub fn path(dir: &Path) -> std::io::Result<()> {
     launch(dir.as_os_str())
 }
 
+/// Shows a file in the system's file manager, chosen where that can be done.
+pub fn reveal(file: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    if file.is_file() {
+        use std::os::windows::process::CommandExt;
+        // Explorer reads its own command line: the quotes belong around the path only. A path
+        // has no quotes in it on Windows.
+        return std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", file.display()))
+            .spawn()
+            .map(|_| ());
+    }
+    path(file.parent().unwrap_or(file))
+}
+
+/// Whether a file is only looked at or listened to, so that opening it from a click can't run
+/// something. For any other the folder is shown instead.
+pub fn opens_harmlessly(name: &str) -> bool {
+    const KNOWN: [&str; 30] = [
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "tif", "tiff", "mp4", "m4v", "mov",
+        "mkv", "webm", "avi", "mp3", "ogg", "opus", "oga", "flac", "wav", "m4a", "aac", "pdf",
+        "txt", "md", "log", "json", "srt", "epub",
+    ];
+    // Windows ignores dots and spaces at the end of a name.
+    let name = name.trim_end_matches(['.', ' ']);
+    let end = name
+        .rsplit_once('.')
+        .map(|(_, end)| end.to_ascii_lowercase());
+    end.is_some_and(|end| KNOWN.contains(&end.as_str()))
+}
+
 /// `ShellExecuteW(open)`: the default browser for a URL, the file manager for a folder.
 ///
 /// It runs on a thread of its own. Called on the UI thread from a click, ShellExecute pumps
@@ -149,6 +180,23 @@ fn launch(target: &OsStr) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_known_files_are_opened_by_a_click() {
+        assert!(opens_harmlessly("Holiday.JPG") && opens_harmlessly("a.tar.pdf"));
+        for bad in [
+            "x.exe",
+            "x.pdf.exe",
+            "x.lnk",
+            "x.html",
+            "x.svg",
+            "x",
+            "x.exe. ",
+            "x.docm",
+        ] {
+            assert!(!opens_harmlessly(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn only_web_links_open() {

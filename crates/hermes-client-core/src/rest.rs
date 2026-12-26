@@ -65,13 +65,37 @@ async fn read_capped(mut res: reqwest::Response, max: usize) -> Result<Vec<u8>> 
         return Err(too_large());
     }
     let mut out = Vec::with_capacity(declared as usize);
+    let watched = crate::progress::Progress::watched();
+    if let Some(watched) = &watched {
+        watched.expect(declared);
+    }
     while let Some(chunk) = res.chunk().await.map_err(network)? {
+        if let Some(watched) = &watched {
+            watched.add(chunk.len());
+        }
         if out.len() + chunk.len() > max {
             return Err(too_large());
         }
         out.extend_from_slice(&chunk);
     }
     Ok(out)
+}
+
+/// `bytes` as a body that says to `watched` how much of it was taken.
+fn counted(bytes: Vec<u8>, watched: std::sync::Arc<crate::progress::Progress>) -> reqwest::Body {
+    const PIECE: usize = 64 * 1024;
+    let bytes = tokio_tungstenite::tungstenite::Bytes::from(bytes);
+    let pieces = futures_util::stream::unfold(0, move |at| {
+        let (bytes, watched) = (bytes.clone(), watched.clone());
+        async move {
+            let end = (at + PIECE).min(bytes.len());
+            (at < end).then(|| {
+                watched.add(end - at);
+                (Ok::<_, std::io::Error>(bytes.slice(at..end)), end)
+            })
+        }
+    });
+    reqwest::Body::wrap_stream(pieces)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1290,6 +1314,16 @@ impl Rest {
         self.empty::<()>(Method::PUT, &path, None).await
     }
 
+    /// Who reacted to a message, by emoji as the server has it.
+    pub async fn reactors(
+        &self,
+        channel: Id,
+        message: Id,
+    ) -> Result<Vec<hermes_proto::models::ReactedWith>> {
+        self.get(&format!("/channels/{channel}/messages/{message}/reactions"))
+            .await
+    }
+
     /// The thread of a message, started if there is none yet.
     pub async fn open_thread(&self, channel: Id, message: Id) -> Result<Thread> {
         let path = format!("/channels/{channel}/messages/{message}/thread");
@@ -1559,7 +1593,17 @@ impl Rest {
                 .header("x-width", width.to_string())
                 .header("x-height", height.to_string());
         }
-        self.json(req.body(bytes)).await
+        self.json(match crate::progress::Progress::watched() {
+            Some(watched) => {
+                // The server is told the size, as it is for a body in one piece.
+                let length = bytes.len();
+                watched.expect(length as u64);
+                req.header(reqwest::header::CONTENT_LENGTH, length)
+                    .body(counted(bytes, watched))
+            }
+            None => req.body(bytes),
+        })
+        .await
     }
 
     /// Sends a video's poster (a picture of it), as its uploader.

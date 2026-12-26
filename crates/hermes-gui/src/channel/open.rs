@@ -109,6 +109,7 @@ impl Shell {
                 editing: None,
                 aside: None,
                 uploads: Vec::new(),
+                send_when_ready: false,
                 draft_due: false,
                 suggestions: Vec::new(),
                 suggestion: 0,

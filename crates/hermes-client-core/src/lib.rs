@@ -62,8 +62,11 @@ mod picture_cache;
 pub mod plugin_net;
 #[cfg(feature = "app")]
 pub mod profile;
+pub mod progress;
 #[cfg(feature = "app")]
 pub mod read_marks;
+#[cfg(feature = "app")]
+pub mod readable_export;
 #[cfg(feature = "app")]
 pub mod remote_file;
 pub mod rest;

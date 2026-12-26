@@ -79,7 +79,7 @@ go into the search text:
 |---|---|
 | `from:` | `from:alice` |
 | `in:` | `in:general` (when searching one server) |
-| `has:` | `has:image`, `has:file`, `has:link` |
+| `has:` | `has:image`, `has:video`, `has:sound`, `has:file`, `has:link`, `has:poll`, `has:pinned` |
 | `before:` `after:` `during:` | `after:2026-11-01` |
 
 The *Mentions* page (in the command bar) lists every message that mentions you.
@@ -159,7 +159,7 @@ Server settings, *Bots*, adds one (needs *Manage Server*); Settings, *Bots*, mak
   signed out, a click opens sign-in. The profile card is edited in place: avatar, banner, display
   name and bio.
 - *Settings → Account* has your password, two-factor authentication, the devices you are
-  signed in on, and *Your data* (export, delete account). *Privacy & safety* has who may DM you
+  signed in on, and *Your data* (export, your messages as text, delete account). *Privacy & safety* has who may DM you
   and blocked people.
 
 ## Encryption
@@ -202,7 +202,7 @@ Windows keeps them still too).
 
 - **Settings search:** type in the box at the top of Settings. It also finds settings in folded
   *More …* parts and opens them.
-- **Appearance:** themes, UI scale, text size, sidebar side and avatar shape. `Ctrl+=`, `Ctrl+-`
+- **Appearance:** themes (one, or one for a light and one for a dark system), UI scale, text size, sidebar side and avatar shape. `Ctrl+=`, `Ctrl+-`
   and `Ctrl+0` zoom.
 - **Chat:** time and date formats (the *Codes* link lists every code), motion, animated pictures,
   picture size and downloads.

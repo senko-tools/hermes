@@ -140,6 +140,19 @@ pub(super) fn decode_still(bytes: &[u8], max: Option<u32>) -> Result<Picture, St
     })
 }
 
+/// The picture in a file, small enough for a chip in the message box.
+pub fn small_picture(path: &std::path::Path) -> Option<Arc<RenderImage>> {
+    const SIDE: u32 = 96;
+    let source = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .inspect_err(|err| tracing::debug!("no preview of an upload: {err}"))
+        .ok()?;
+    Some(first_frame_pixels(&source.into_rgba8(), SIDE).still)
+}
+
 /// Only a picture's first frame, at most `max` pixels on a side, decoded and shrunk quickly: what
 /// is shown right after picking a file. See [`decode_animation`] for the rest of it.
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Drawing a message's files and the uploads waiting to go.
 
 use super::*;
+use crate::ui::HoverFill as _;
 
 impl Shell {
     pub(super) fn render_attachment(
@@ -10,6 +11,10 @@ impl Shell {
         a: &Attachment,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let alt = a.sealed.as_ref().and_then(|s| s.alt.clone());
+        if a.sealed.as_ref().is_some_and(|s| s.spoiler) && !self.uncovered(inst, place) {
+            return self.covered_picture(inst, place, a, alt, cx);
+        }
         if is_image(a) && self.config.buffer.image_previews {
             let (w, h) = display_size(a);
             let picture = self.images.thumbs.get(&(inst.clone(), a.id));
@@ -70,7 +75,8 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_image(open_inst.clone(), attachment.clone(), cx);
-                    }));
+                    }))
+                    .when_some(alt, |d, alt| d.tooltip(crate::ui::tip(alt)));
                 return self
                     .with_file_menu(picture, inst, place, a.id, cx)
                     .into_any_element();
@@ -171,6 +177,53 @@ impl Shell {
             )
             .child(self.download_button(inst, a, cx));
         self.with_file_menu(card, inst, place, a.id, cx)
+            .into_any_element()
+    }
+
+    /// Whether the spoilers of the message this file is on were clicked.
+    fn uncovered(&self, inst: &InstanceId, place: FilePlace) -> bool {
+        (self.chats.get(&(inst.clone(), place.channel)))
+            .is_some_and(|v| v.revealed.contains(&place.message))
+    }
+
+    /// In place of a picture its sender covered: nothing of it is loaded or shown until a click.
+    fn covered_picture(
+        &self,
+        inst: &InstanceId,
+        place: FilePlace,
+        a: &Attachment,
+        alt: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (w, h) = display_size(a);
+        let key = (inst.clone(), place.channel);
+        div()
+            .id(SharedString::from(format!("covered-{}", a.id)))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .w(px(w))
+            .h(px(h))
+            .p(px(8.))
+            .overflow_hidden()
+            .rounded(theme::row_radius())
+            .bg(theme::code_background())
+            .hover_fill(self, theme::hover(), cx)
+            .cursor_pointer()
+            .text_size(theme::caption_size())
+            .text_color(theme::text_secondary())
+            .child(icon(assets::EYE, 20., theme::text_secondary()))
+            .child("Spoiler: click to show")
+            .children(alt.map(|alt| div().text_color(theme::text_tertiary()).child(alt)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if let Some(view) = this.chats.get_mut(&key) {
+                    view.revealed.insert(place.message);
+                }
+                cx.notify();
+            }))
             .into_any_element()
     }
 

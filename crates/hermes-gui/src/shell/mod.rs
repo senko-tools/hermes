@@ -356,6 +356,14 @@ pub struct Shell {
     /// A crash report from last time, offered until dismissed (`crash_notice`).
     pub crash_report: Option<std::path::PathBuf>,
     pub new_dm: Option<NewDm>,
+    /// The system is in dark mode.
+    pub system_dark: bool,
+    /// Picking where a message is forwarded to.
+    pub forward: Option<crate::forward::Forward>,
+    /// Files on their way to the disk, or just arrived.
+    pub downloads: Vec<crate::downloads::Download>,
+    /// Who reacted, for the messages whose reactions were pointed at.
+    pub reactors: HashMap<(InstanceId, Id), crate::channel::Reactors>,
     /// The full-size image viewer.
     pub viewer: Option<Viewer>,
     /// The safety number of a conversation.

@@ -24,6 +24,20 @@ impl Fields<'_, '_> {
         self.input(label, hint, placeholder, value.into(), false)
     }
 
+    /// A day with a calendar under it, which opens at the month of `value`.
+    pub(super) fn date(self, label: &str, value: impl Into<String>, page: (i64, u32)) -> Self {
+        let mut this = self.input(label, "", "2026-11-19", value.into(), false);
+        if let Some(Field::Text { label, hint, input }) = this.form.fields.pop() {
+            this.form.fields.push(Field::Date {
+                label,
+                hint,
+                input,
+                page,
+            });
+        }
+        this
+    }
+
     pub(super) fn password(self, label: &str) -> Self {
         self.input(label, "", "", String::new(), true)
     }

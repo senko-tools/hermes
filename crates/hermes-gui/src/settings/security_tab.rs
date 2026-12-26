@@ -150,6 +150,7 @@ impl Shell {
     /// Taking your data with you, or deleting the account.
     pub(super) fn data_group(&self, inst: &InstanceId, cx: &mut Context<Self>) -> AnyElement {
         let (export_inst, delete_inst) = (inst.clone(), inst.clone());
+        let text_inst = inst.clone();
         let delete_hint = match self.deletion_grace_days(inst) {
             0 => "This cannot be undone.".to_owned(),
             1 => "You can restore it by signing in within a day.".to_owned(),
@@ -168,6 +169,19 @@ impl Shell {
                         ButtonKind::Secondary,
                         true,
                         move |this, _, cx| this.export_account(export_inst.clone(), cx),
+                        cx,
+                    ),
+                ),
+                setting_fit(
+                    "Your messages as text",
+                    "Opened on this device. The file is not encrypted: anyone who has it can read it.",
+                    crate::ui::button(
+                        self,
+                        "export-readable",
+                        "Save as text…",
+                        ButtonKind::Secondary,
+                        true,
+                        move |this, _, cx| this.export_readable(text_inst.clone(), cx),
                         cx,
                     ),
                 ),

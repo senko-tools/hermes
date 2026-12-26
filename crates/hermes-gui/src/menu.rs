@@ -346,6 +346,12 @@ impl Shell {
             lines.push(run_line("Open", move |this, _, cx| {
                 this.open_image(open_inst.clone(), open.clone(), cx);
             }));
+            if !crate::images::is_svg(&a.content_type, &a.filename) {
+                let (copy_inst, copy) = (inst.clone(), a.clone());
+                lines.push(run_line("Copy picture", move |this, _, cx| {
+                    this.copy_picture(copy_inst.clone(), copy.clone(), cx);
+                }));
+            }
         } else if crate::media::is_video(&a.content_type, &a.filename)
             || crate::media::is_sound(&a.content_type, &a.filename)
         {

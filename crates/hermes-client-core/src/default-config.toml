@@ -13,6 +13,10 @@
 [general]
 # Which theme to use: "dark", "light", "high-contrast", "neko", or a file from the themes folder.
 theme = "dark"
+# Use the two themes below instead, whichever the system is in: light or dark.
+theme_follows_system = false
+theme_light = "light"
+theme_dark = "dark"
 # Start in the tray, without a window.
 start_minimized = false
 # Closing the window keeps Hermes running in the tray (not on Linux).

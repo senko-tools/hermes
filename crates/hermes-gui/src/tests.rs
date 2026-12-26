@@ -493,6 +493,8 @@ fn the_wheel_and_menus_over_a_chat_do_not_crash(cx: &mut gpui_kit::TestAppContex
                     temporary: false,
                 },
                 can_retry: false,
+                progress: Default::default(),
+                preview: None,
             });
             this.start_edit(&key, edited, window, cx);
             assert_eq!(text(this, cx), "hello there, friend");

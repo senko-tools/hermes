@@ -163,6 +163,7 @@ impl Shell {
             notices.extend(self.connection_notice(inst, cx));
         }
         notices.extend(self.status_notice(cx));
+        notices.extend(self.download_notices(cx));
         notices.extend(self.crash_notice(cx));
         notices.extend(
             self.update_notice(cx)

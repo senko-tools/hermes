@@ -45,6 +45,9 @@ impl Shell {
             cx.observe_window_activation(window, |this, window, cx| {
                 this.window_activation(window.is_window_active(), cx);
             }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                this.system_appearance(window.appearance(), cx);
+            }),
             cx.intercept_keystrokes(move |event, window, cx| {
                 let _ = shell.update(cx, |this, cx| this.on_key(event, window, cx));
             }),
@@ -148,6 +151,10 @@ impl Shell {
             crash_report: None,
             updater: None,
             new_dm: None,
+            system_dark: crate::settings::is_dark(window.appearance()),
+            forward: None,
+            downloads: Vec::new(),
+            reactors: Default::default(),
             viewer: None,
             keys_dialog: None,
             unencrypted_popup: None,

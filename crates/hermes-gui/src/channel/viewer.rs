@@ -276,54 +276,5 @@ impl Shell {
         )
     }
 
-    /// Sends message `message` of `from` again in `to`, quoted under a "Forwarded from" line.
-    /// Files stay where they are (an upload belongs to one message); a link leads to them.
-    pub fn forward_message(
-        &mut self,
-        inst: InstanceId,
-        from: Id,
-        message: Id,
-        to: Id,
-        cx: &mut Context<Self>,
-    ) {
-        let content = {
-            let store = self.core.store();
-            let Some(s) = store.instance(&inst) else {
-                return;
-            };
-            let Some(m) = s.window(from).and_then(|w| w.get(message)) else {
-                return;
-            };
-            let place = s
-                .channel(from)
-                .map(|c| view::channel_title(s, c))
-                .unwrap_or_default();
-            let author = s.author_name(s.space_of(from), m);
-            forwarded_text(
-                &m.content,
-                &author,
-                &place,
-                m.attachments.len(),
-                &format!(
-                    "hermes://{}/channels/{from}/{message}",
-                    self.core.server_address(&inst)
-                ),
-            )
-        };
-        let draft = Draft {
-            content,
-            reply_to: None,
-            attachments: Vec::new(),
-            poll: None,
-        };
-        match self.core.send_message(&inst, to, draft) {
-            Ok(_) => self.success("Forwarded", cx),
-            Err(err) => self.error(format!("could not forward: {err}"), cx),
-        }
-        if self.chats.contains_key(&(inst.clone(), to)) {
-            self.sync_rows(&(inst, to));
-        }
-    }
-
     // ---- message actions (from the menu) ------------------------------------------------------
 }

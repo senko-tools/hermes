@@ -5,6 +5,11 @@ use super::*;
 /// The id of the dialog that asks before signing devices out.
 pub const REVOKE_DIALOG: &str = "revoke-dialog";
 
+pub(crate) fn is_dark(appearance: gpui_kit::WindowAppearance) -> bool {
+    use gpui_kit::WindowAppearance::{Dark, VibrantDark};
+    matches!(appearance, Dark | VibrantDark)
+}
+
 impl Shell {
     /// The key typed into a settings field, or `None` after saying that there is no such key.
     fn held_key(&mut self, input: &Entity<InputState>, cx: &mut Context<Self>) -> Option<String> {
@@ -759,7 +764,7 @@ impl Shell {
     pub fn reload_theme(&mut self, cx: &mut Context<Self>) {
         let dir = self.core.paths().map(|p| p.dir.join(theme::THEMES_DIR));
         let more = self.plugin_theme_dirs();
-        let loaded = Theme::load_with(&self.config.general.theme, dir.as_deref(), &more);
+        let loaded = Theme::load_with(self.shown_theme(), dir.as_deref(), &more);
         self.themes = theme::available_with(dir.as_deref(), &more);
         // Every theme is read only for the settings' cards, not on each start.
         if self.settings.is_some() {
@@ -798,7 +803,7 @@ impl Shell {
             .paths()
             .map(|p| p.dir.join(theme::THEMES_DIR))
             .ok_or("no config directory")?;
-        let name = self.config.general.theme.clone();
+        let name = self.shown_theme().to_owned();
         let text = match std::fs::read_to_string(dir.join(format!("{name}.toml"))) {
             Ok(text) => text,
             Err(_) => theme::BUILTIN
@@ -828,8 +833,28 @@ impl Shell {
     }
 
     pub(crate) fn set_theme(&mut self, name: String, cx: &mut Context<Self>) {
-        self.set_config(|c| c.general.theme = name, cx);
+        let dark = self.system_dark;
+        self.set_config(|c| c.general.pick_theme(name, dark), cx);
         self.reload_theme(cx);
+    }
+
+    /// The name of the theme that shows now.
+    pub(crate) fn shown_theme(&self) -> &str {
+        self.config.general.shown_theme(self.system_dark)
+    }
+
+    /// The system went from light to dark, or back.
+    pub(crate) fn system_appearance(
+        &mut self,
+        appearance: gpui_kit::WindowAppearance,
+        cx: &mut Context<Self>,
+    ) {
+        let dark = is_dark(appearance);
+        if std::mem::replace(&mut self.system_dark, dark) != dark
+            && self.config.general.theme_follows_system
+        {
+            self.reload_theme(cx);
+        }
     }
 
     /// Theme files changed on disk, or the config: redo the look.
@@ -889,7 +914,9 @@ impl Shell {
         out.push_str(&format!("voice: {:?}\n", self.core.voice_status()));
         out.push_str(&format!(
             "theme {}, font size {}, ui scale {}\n",
-            self.config.general.theme, self.config.font.size, self.config.font.ui_scale
+            self.shown_theme(),
+            self.config.font.size,
+            self.config.font.ui_scale
         ));
         if let Some(paths) = self.core.paths() {
             out.push_str(&format!("config dir: {}\n", paths.dir.display()));

@@ -213,6 +213,7 @@ impl Shell {
             purpose @ (Purpose::Ban { .. }
             | Purpose::Timeout { .. }
             | Purpose::Afk { .. }
+            | Purpose::Describe { .. }
             | Purpose::AdminDeleteUser { .. }
             | Purpose::Report { .. }) => self.submit_moderation_form(form, purpose, cx),
             purpose @ (Purpose::RestoreAccount(_)
@@ -639,6 +640,12 @@ impl Shell {
                     core.rest(&inst)?.ban(space, user, &req).await?;
                     Ok("Banned".to_owned())
                 });
+            }
+            Purpose::Describe { key, upload } => {
+                let text = form.value(0, cx);
+                self.describe_upload(&key, upload, &text);
+                self.close_later("form", |s| s.form = None, cx);
+                cx.notify();
             }
             Purpose::Afk {
                 inst,

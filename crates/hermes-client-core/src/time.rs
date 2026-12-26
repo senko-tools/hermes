@@ -100,6 +100,31 @@ pub fn parse_day(text: &str, offset_secs: i64) -> Option<(i64, i64)> {
     Some((start, start + 86_400_000))
 }
 
+/// The calendar page of a month: its name and year, how many days of the week come before its
+/// first one (from Monday), and how many days it has.
+pub fn month_page(year: i64, month: u32) -> (String, u32, u32) {
+    let month = month.clamp(1, 12);
+    let first = days_from_civil(year, month, 1);
+    let (next_year, next) = shift_month(year, month, 1);
+    let days = days_from_civil(next_year, next, 1) - first;
+    // 1970-01-01 was a Thursday.
+    let before = (first + 3).rem_euclid(7);
+    let title = format!("{} {year}", MONTHS[month as usize - 1]);
+    (title, before as u32, days as u32)
+}
+
+/// The month `by` months later, or earlier.
+pub fn shift_month(year: i64, month: u32, by: i64) -> (i64, u32) {
+    let months = year * 12 + i64::from(month) - 1 + by;
+    (months.div_euclid(12), months.rem_euclid(12) as u32 + 1)
+}
+
+/// The year and month of a moment.
+pub fn month_of(unix_ms: i64, offset_secs: i64) -> (i64, u32) {
+    let (year, month, _) = civil(day(unix_ms, offset_secs));
+    (year, month)
+}
+
 pub fn day(unix_ms: i64, offset_secs: i64) -> i64 {
     (unix_ms.div_euclid(1000) + offset_secs).div_euclid(86_400)
 }
@@ -358,5 +383,15 @@ mod tests {
         assert_eq!(parse_offset("-0530"), Some(-19800));
         assert_eq!(parse_offset("0200"), None);
         assert_eq!(parse_offset("+2"), None);
+    }
+
+    #[test]
+    fn a_calendar_page_starts_on_the_right_day() {
+        assert_eq!(month_page(2026, 12), ("December 2026".into(), 1, 31));
+        assert_eq!(month_page(2024, 2), ("February 2024".into(), 3, 29));
+        assert_eq!(month_page(1970, 1), ("January 1970".into(), 3, 31));
+        assert_eq!(shift_month(2026, 12, 1), (2027, 1));
+        assert_eq!(shift_month(2026, 1, -1), (2025, 12));
+        assert_eq!(month_of(0, -3600), (1969, 12));
     }
 }

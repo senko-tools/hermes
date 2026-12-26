@@ -210,6 +210,7 @@ mod hint;
 mod notifications_tab;
 mod page;
 pub use page::REVOKE_DIALOG;
+pub(crate) use page::is_dark;
 /// The `close_later` id of a settings page (user or server) going back to the chat.
 pub const LEAVING: &str = "settings-leaving";
 mod privacy_tab;

@@ -147,6 +147,7 @@ mod tests {
         assert!(filter_suggestions(&s, None, "").contains(&"from:".to_owned()));
         assert!(!filter_suggestions(&s, None, "").contains(&"in:".to_owned()));
         assert_eq!(filter_suggestions(&s, None, "cats has:i"), ["has:image"]);
+        assert_eq!(filter_suggestions(&s, None, "has:pi"), ["has:pinned"]);
         assert!(filter_suggestions(&s, None, "cats has:image ").is_empty());
         let f = filters(&s, "from:nobody soup", None, 0);
         assert_eq!(f.unresolved.len(), 1);
@@ -177,6 +178,35 @@ mod tests {
             ..Filters::default()
         };
         assert!(!passes(&m, &file));
+    }
+
+    #[test]
+    fn people_are_found_by_the_name_they_show() {
+        let mut s = hermes_client_core::store::InstanceStore::default();
+        for (id, username, shown) in [
+            (1, "bobby92", "Bob Smith"),
+            (2, "al", "Twin"),
+            (3, "bert", "Twin"),
+        ] {
+            let mut user = msg(id).author;
+            user.id = Id(id);
+            user.username = username.into();
+            user.display_name = Some(shown.into());
+            s.users.insert(user.id, user);
+        }
+        assert_eq!(
+            split_words("soup from:\"Bob Smith\" x"),
+            ["soup", "from:\"Bob Smith\"", "x"]
+        );
+        let f = filters(&s, "from:\"bob smith\" soup", None, 0);
+        assert_eq!((f.author, f.words.as_str()), (Some(Id(1)), "soup"));
+        assert_eq!(filters(&s, "from:bobby92", None, 0).author, Some(Id(1)));
+        let f = filters(&s, "from:twin", None, 0);
+        assert_eq!((f.author, f.unresolved.len()), (None, 1), "two of them");
+        let suggested = |typed: &str| filter_suggestions(&s, None, typed);
+        assert_eq!(suggested("soup from:\"Bob S"), ["from:\"Bob Smith\""]);
+        assert_eq!(suggested("from:twi"), ["from:al", "from:bert"]);
+        assert!(suggested("from:\"Bob Smith\"").is_empty());
     }
 
     fn msg(id: u64) -> ChatMessage {
