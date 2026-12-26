@@ -269,8 +269,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// A new `ready`: the open chat's window was dropped, so it loads again.
-    pub(super) fn everything_changed(
+    /// A new `ready`: the messages of the open chats were dropped, so they load again.
+    pub(crate) fn everything_changed(
         &mut self,
         inst: &str,
         window: &mut Window,
@@ -282,11 +282,13 @@ impl Shell {
             return;
         }
         self.check_page_exists(window, cx);
-        if let Page::Chat(i, channel) = &self.page
-            && i == inst
-        {
-            let (i, channel) = (i.clone(), *channel);
-            self.open_chat(i, channel, window, cx);
+        // The main chat, the thread beside it and chats in windows of their own. Who writes
+        // somewhere goes on writing there.
+        for key in self.shown_chats() {
+            if key.0 == inst {
+                self.chat_view(&key, window, cx);
+                self.load_chat(key, cx);
+            }
         }
     }
 

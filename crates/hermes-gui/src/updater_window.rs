@@ -348,6 +348,29 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Text comes back after the restart, files waiting in a message box do not.
+        if self.updater.is_none()
+            && let Some((key, _)) = self.chats.iter().find(|(_, view)| view.has_files())
+        {
+            let title = {
+                let store = self.core.store();
+                (store.instance(&key.0)).and_then(|s| {
+                    Some(hermes_client_core::view::channel_title(
+                        s,
+                        s.channel(key.1)?,
+                    ))
+                })
+            };
+            let title = title.unwrap_or_else(|| "a chat".to_owned());
+            self.info(
+                format!(
+                    "Files are waiting in the message box of {title}. Send or remove them, then \
+                     update."
+                ),
+                cx,
+            );
+            return;
+        }
         let main_was_visible = match self.updater.take() {
             Some(old) => {
                 old.cancel.store(true, Ordering::Relaxed);
@@ -469,6 +492,11 @@ impl Shell {
                     });
                 }
                 if restarting {
+                    let _ = this.update(cx, |s, cx| {
+                        s.save_layout(cx);
+                        s.core
+                            .flush_read_marks_blocking(crate::desktop_shell::QUIT_FLUSH);
+                    });
                     match updater::restart(&restart_args()) {
                         Ok(()) => {
                             cx.update(|cx| cx.quit());

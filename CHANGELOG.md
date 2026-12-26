@@ -71,6 +71,17 @@ How to write it:
 - Settings, Privacy says when your account has a recovery key made on another device, and when a backup has not worked
 
 ### Fixed
+- Someone who restarted Hermes and joined a call again could stay silent to the others for minutes
+- A call keeps trying for 5 minutes after losing the connection, instead of giving up after 15 seconds
+- Screen shares go on after a lost connection, for the one who shares and for those who watch. A share that ends by itself (its window was closed, its screen unplugged, you were moved to another channel) now says so
+- Admin prompts and the lock screen no longer make a screen share slow for good, and an unplugged screen no longer shares a still picture
+- 60 fps shares no longer stutter when some people watch them large and others small
+- Messages still waiting to be sent could be sent twice after closing Hermes to the tray, and were lost when it quit, updated or signed in again. All are kept now, also ones with files and ones that failed
+- A message waiting for slow mode no longer holds up your messages in other channels, and it says when it goes out
+- Editing a message no longer throws away what you were writing, its files and what it answers. If the edit can't be saved, its text comes back
+- Drafts are kept within a few seconds, so a crash loses little
+- After the computer slept for long, the cursor no longer jumps from a thread to the main chat, and open threads and chat windows load again
+- A file with your keys or sign-ins that can't be read for a moment is no longer replaced by an empty one, and a damaged one is set aside
 - One mistyped line in `config.toml` no longer keeps Hermes from starting without a word: a window shows the line, and Hermes can start without it. Your accounts and other settings stay
 - Servers behind nginx or Caddy: voice works when set up as the guide says. The app was sent to the web server's port, which can't carry voice
 - Link previews are never fetched from your home network, also not when a public name points there

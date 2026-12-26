@@ -4,7 +4,7 @@ use super::*;
 
 impl Shell {
     /// The state of a channel's chat, created the first time it opens.
-    pub(super) fn chat_view(
+    pub(crate) fn chat_view(
         &mut self,
         key: &ChannelKey,
         window: &mut Window,
@@ -107,7 +107,9 @@ impl Shell {
                 input,
                 reply_to: None,
                 editing: None,
+                aside: None,
                 uploads: Vec::new(),
+                draft_due: false,
                 suggestions: Vec::new(),
                 suggestion: 0,
                 gone: HashMap::new(),
@@ -186,7 +188,7 @@ impl Shell {
     }
 
     /// Loads the messages of a chat that shows now.
-    pub(super) fn load_chat(&mut self, key: ChannelKey, cx: &mut Context<Self>) {
+    pub(crate) fn load_chat(&mut self, key: ChannelKey, cx: &mut Context<Self>) {
         self.update_visible_channels();
         self.sync_rows(&key);
         let core = self.core.clone();
@@ -284,8 +286,36 @@ impl Shell {
     /// Keeps what is written in the composer of `key` for when Hermes comes back.
     pub fn remember_draft(&self, key: &ChannelKey, cx: &Context<Self>) {
         if let Some(view) = self.chats.get(key) {
-            let text = view.input.read(cx).value().to_string();
-            self.core.set_draft(&key.0, key.1, &text);
+            // An edit is no draft: the one put aside is.
+            match &view.aside {
+                Some(aside) => self.core.set_draft(&key.0, key.1, &aside.text),
+                None => {
+                    let text = view.input.read(cx).value().to_string();
+                    self.core.set_draft(&key.0, key.1, &text);
+                }
+            }
         }
+    }
+
+    /// Keeps the draft of `key` within a few seconds, so a crash or a power cut loses little.
+    pub(super) fn keep_draft_soon(&mut self, key: &ChannelKey, cx: &mut Context<Self>) {
+        const SOON: std::time::Duration = std::time::Duration::from_secs(3);
+        let Some(view) = self.chats.get_mut(key) else {
+            return;
+        };
+        if std::mem::replace(&mut view.draft_due, true) {
+            return;
+        }
+        let key = key.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SOON).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(view) = this.chats.get_mut(&key) {
+                    view.draft_due = false;
+                }
+                this.remember_draft(&key, cx);
+            });
+        })
+        .detach();
     }
 }

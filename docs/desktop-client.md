@@ -184,7 +184,8 @@ Testing on the developer's PC needs a scratch server and its own config dir; see
 - **Soft sounds (2026-11-09):** every sound stays at or under 660 Hz with a slow attack; a test holds them to it. Toasts
   are silent and the app plays its own ping.
 - **Sizes:** `assets::icon` and the shell go through `theme::px`, so icons follow the UI scale.
-- **Local data:** drafts, queued messages, notes and names given to people live sealed in the key ring file.
+- **Local data:** drafts, unsent messages (with their nonces, so one that did arrive is not sent twice),
+  notes and names given to people live sealed in the key ring file.
 - **Several accounts as one (#100, 2026-12-05):** nothing of this shows with one account.
   - Ids: an account keeps `host[:port]` as its `InstanceId`; a further account on the same server gets
     `username@host[:port]` (`ClientConfig::account_id_for`), so nothing was migrated. Networking uses

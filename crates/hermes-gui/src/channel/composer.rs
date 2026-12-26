@@ -12,6 +12,7 @@ impl Shell {
             self.core.typing(&key.0, key.1);
         }
         self.refresh_suggestions(key, cx);
+        self.keep_draft_soon(key, cx);
     }
 
     /// Autocomplete for the token at the cursor.
@@ -149,6 +150,7 @@ impl Shell {
                 let position = input.text().offset_to_position(end);
                 input.set_cursor_position(position, window, cx);
             });
+            self.keep_draft_soon(key, cx);
         }
     }
 
@@ -187,13 +189,39 @@ impl Shell {
             })
         };
         let Some(content) = content else { return };
+        self.edit_with(key, message, &content, window, cx);
+    }
+
+    /// Edits `message` with `content` in the box.
+    fn edit_with(
+        &mut self,
+        key: &ChannelKey,
+        message: Id,
+        content: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(view) = self.chats.get_mut(key) {
-            view.reply_to = None;
-            view.suggestions.clear();
-            view.editing = Some(message);
+            let typed = view.input.read(cx).value().to_string();
+            view.begin_edit(message, typed);
         }
-        self.set_composer_text(key, &content, window, cx);
+        self.set_composer_text(key, content, window, cx);
         cx.notify();
+    }
+
+    /// Leaves an edit, if there is one: the draft from before is in the box again.
+    pub(super) fn leave_edit(
+        &mut self,
+        key: &ChannelKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = self.chats.get_mut(key)
+            && view.editing.is_some()
+        {
+            let draft = view.end_edit();
+            self.set_composer_text(key, &draft, window, cx);
+        }
     }
 
     /// Up in an empty box: edit my last message.
@@ -228,8 +256,7 @@ impl Shell {
         if !view.suggestions.is_empty() {
             view.suggestions.clear();
         } else if view.editing.is_some() {
-            view.editing = None;
-            self.set_composer_text(key, "", window, cx);
+            self.leave_edit(key, window, cx);
         } else if view.reply_to.is_some() {
             view.reply_to = None;
         } else if self.thread_pane().as_ref() == Some(key) {
@@ -265,6 +292,7 @@ impl Shell {
             store.instance(&inst).and_then(|s| s.message_refusal(text))
         };
         if let Some(message) = view.editing {
+            let typed = text.clone();
             let text = resolve(self, text);
             // The text may go while files are left: they then are the message.
             let has_files = || {
@@ -282,17 +310,18 @@ impl Shell {
                 self.info(refusal, cx);
                 return;
             }
-            if let Some(view) = self.chats.get_mut(&key) {
-                view.clear_mode();
-            }
-            self.set_composer_text(&key, "", window, cx);
+            self.leave_edit(&key, window, cx);
             let core = self.core.clone();
             self.run(
                 cx,
                 async move { core.edit_message(&inst, channel, message, &text).await },
-                |this, result, _, cx| {
+                move |this, result, window, cx| {
                     if let Err(err) = result {
                         this.error(format!("could not edit: {err}"), cx);
+                        // What was typed is not lost, unless another edit has the box by now.
+                        if this.chats.get(&key).is_some_and(|v| v.editing.is_none()) {
+                            this.edit_with(&key, message, &typed, window, cx);
+                        }
                     }
                 },
             );
@@ -339,7 +368,10 @@ impl Shell {
             return;
         }
         let reply_to = view.reply_to;
-        if let Some(view) = self.chats.get_mut(&key) {
+        // Files and what it answers stay for the message a command was typed before.
+        if command.message_text().is_some()
+            && let Some(view) = self.chats.get_mut(&key)
+        {
             view.clear_mode();
         }
         self.set_composer_text(&key, "", window, cx);

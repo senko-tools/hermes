@@ -13,7 +13,7 @@ use crate::ptt;
 use crate::shell::Shell;
 
 /// How long quitting waits for the last read marks to reach the server.
-const QUIT_FLUSH: std::time::Duration = std::time::Duration::from_millis(1500);
+pub(crate) const QUIT_FLUSH: std::time::Duration = std::time::Duration::from_millis(1500);
 /// A message sound plays at most this often.
 const SOUND_GAP: std::time::Duration = std::time::Duration::from_secs(2);
 

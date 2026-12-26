@@ -458,6 +458,10 @@ fn the_wheel_and_menus_over_a_chat_do_not_crash(cx: &mut gpui_kit::TestAppContex
             assert_eq!(this.active_chat(), Some(thread.clone()));
             assert_eq!(this.open_channel(), Some(key.clone()));
             assert!(this.shown_chats().contains(&thread));
+            // Connected again after a long sleep: both load again, and who writes in the thread
+            // still does, instead of posting to the main chat.
+            this.everything_changed(&inst, window, cx);
+            assert_eq!(this.active_chat(), Some(thread.clone()));
             this.close_thread(cx);
             assert_eq!(this.active_chat(), Some(key.clone()));
         });
@@ -465,6 +469,49 @@ fn the_wheel_and_menus_over_a_chat_do_not_crash(cx: &mut gpui_kit::TestAppContex
     visual.executor().advance_clock(Duration::from_secs(1));
     visual.run_until_parked();
     assert!(shell.read_with(&visual, |this, _| this.thread_pane().is_none()));
+
+    // An edit puts the draft, its files and what it answers aside, and gives them back.
+    visual.update(|window, cx| {
+        shell.update(cx, |this, cx| {
+            let edited = root;
+            let text = |this: &crate::shell::Shell, cx: &gpui_kit::App| {
+                this.chats[&key].input.read(cx).value().to_string()
+            };
+            this.set_composer_text(&key, "half a thought", window, cx);
+            let view = this.chats.get_mut(&key).unwrap();
+            view.reply_to = Some(edited);
+            view.uploads.push(crate::channel::Upload {
+                local: 900,
+                name: "a.txt".into(),
+                size: 1,
+                state: crate::channel::UploadState::Failed("no".into()),
+                file: crate::channel::NewUpload {
+                    path: "a.txt".into(),
+                    name: None,
+                    info: None,
+                    after: crate::channel::After::Attach,
+                    temporary: false,
+                },
+                can_retry: false,
+            });
+            this.start_edit(&key, edited, window, cx);
+            assert_eq!(text(this, cx), "hello there, friend");
+            assert!(this.chats[&key].uploads.is_empty());
+            // What is kept for a restart is the draft, not the edit.
+            this.remember_draft(&key, cx);
+            let kept = this.core.draft(&key.0, key.1);
+            assert_eq!(kept.as_deref(), Some("half a thought"));
+            this.composer_cancel(&key, window, cx);
+            assert_eq!(text(this, cx), "half a thought");
+            let view = this.chats.get_mut(&key).unwrap();
+            assert_eq!(view.editing, None);
+            assert_eq!(view.reply_to, Some(edited));
+            assert_eq!(view.uploads.len(), 1);
+            view.reply_to = None;
+            view.uploads.clear();
+            this.set_composer_text(&key, "", window, cx);
+        });
+    });
 
     // Read marking only looks at the list while the window has the focus.
     visual.update(|window, cx| {

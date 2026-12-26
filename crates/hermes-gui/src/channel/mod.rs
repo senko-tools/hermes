@@ -358,7 +358,11 @@ pub struct ChatView {
     pub reply_to: Option<Id>,
     /// Editing this message instead of sending a new one.
     pub editing: Option<Id>,
+    /// What was being written before the edit: back in the box when it ends.
+    aside: Option<Aside>,
     pub uploads: Vec<Upload>,
+    /// The draft changed and is about to be kept (`Shell::keep_draft_soon`).
+    draft_due: bool,
     pub suggestions: Vec<Suggestion>,
     pub suggestion: usize,
     /// Messages just deleted: the height their row had, and when its gap started to close.
@@ -366,7 +370,51 @@ pub struct ChatView {
     _input_events: Subscription,
 }
 
+/// A draft put aside while a message is edited.
+struct Aside {
+    text: String,
+    reply_to: Option<Id>,
+    uploads: Vec<Upload>,
+}
+
 impl ChatView {
+    /// Starts to edit `message`, with `typed` (what is in the box) put aside. Going from one edit
+    /// to the next keeps the draft from before the first.
+    fn begin_edit(&mut self, message: Id, typed: String) {
+        self.suggestions.clear();
+        if self.editing.replace(message).is_none() {
+            self.aside = Some(Aside {
+                text: typed,
+                reply_to: self.reply_to.take(),
+                uploads: std::mem::take(&mut self.uploads),
+            });
+        }
+    }
+
+    /// Ends the edit; what the box holds again.
+    fn end_edit(&mut self) -> String {
+        self.editing = None;
+        self.suggestions.clear();
+        let Some(aside) = self.aside.take() else {
+            return String::new();
+        };
+        self.reply_to = aside.reply_to;
+        self.uploads = aside.uploads;
+        aside.text
+    }
+
+    /// The files waiting in the box, also during an edit.
+    fn waiting_files(&mut self) -> &mut Vec<Upload> {
+        match &mut self.aside {
+            Some(aside) => &mut aside.uploads,
+            None => &mut self.uploads,
+        }
+    }
+
+    pub fn has_files(&self) -> bool {
+        !self.uploads.is_empty() || self.aside.as_ref().is_some_and(|a| !a.uploads.is_empty())
+    }
+
     /// A click on message `id` (one of `selectable`, the loaded messages I may delete, oldest
     /// first): Ctrl, or any click while selecting, toggles it; Shift selects the range from the
     /// last clicked one. Without either, nothing is selected and nothing happens.
@@ -398,10 +446,9 @@ impl ChatView {
         self.anchor = None;
     }
 
-    /// Clears the draft, its reply or edit state, and its uploads.
+    /// Clears what goes with a sent message: what it answers and its files.
     fn clear_mode(&mut self) {
         self.reply_to = None;
-        self.editing = None;
         self.uploads.clear();
         self.suggestions.clear();
     }

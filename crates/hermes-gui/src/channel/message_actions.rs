@@ -155,8 +155,8 @@ impl Shell {
             (Target::Message(inst, channel, message), Action::Reply) => {
                 let key = (inst.clone(), channel);
                 self.select_if_hidden(&key, window, cx);
+                self.leave_edit(&key, window, cx);
                 if let Some(view) = self.chats.get_mut(&key) {
-                    view.editing = None;
                     view.reply_to = Some(message);
                 }
                 self.thread_has_box = self.thread_pane().as_ref() == Some(&key);

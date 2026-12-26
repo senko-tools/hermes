@@ -62,8 +62,8 @@ impl Shell {
         let Some(view) = self.chats.get_mut(key) else {
             return;
         };
-        let attached = view
-            .uploads
+        let waiting = view.waiting_files();
+        let attached = waiting
             .iter()
             .filter(|u| !matches!(u.state, UploadState::Failed(_)))
             .count();
@@ -72,7 +72,8 @@ impl Shell {
                 .then(|| format!("A message may carry at most {max_files} files on this server"))
         });
         let refused = refusal.is_some();
-        view.uploads.push(Upload {
+        // During an edit it waits with the draft: an edit adds no files.
+        waiting.push(Upload {
             local,
             name,
             size,
@@ -125,7 +126,7 @@ impl Shell {
                 if let Some(upload) = this
                     .chats
                     .get_mut(&key)
-                    .and_then(|v| v.uploads.iter_mut().find(|u| u.local == local))
+                    .and_then(|v| v.waiting_files().iter_mut().find(|u| u.local == local))
                 {
                     upload.state = match result {
                         Ok(attachment) => UploadState::Ready(attachment),
@@ -149,9 +150,10 @@ impl Shell {
         let Some(view) = self.chats.get_mut(key) else {
             return;
         };
-        let before = view.uploads.len();
-        view.uploads.retain(|u| u.local != local);
-        if view.uploads.len() == before {
+        let waiting = view.waiting_files();
+        let before = waiting.len();
+        waiting.retain(|u| u.local != local);
+        if waiting.len() == before {
             return;
         }
         let draft = Draft {
