@@ -1260,7 +1260,12 @@ mod tests {
             }],
         };
         let json = serde_json::to_vec(&manifest).unwrap();
-        std::fs::write(built.join(MANIFEST), &json).unwrap();
+        let name = if cfg!(target_os = "linux") {
+            MANIFEST_LINUX
+        } else {
+            MANIFEST
+        };
+        std::fs::write(built.join(name), &json).unwrap();
         std::fs::write(install.join("hermes.exe"), &old).unwrap();
 
         let release = |key: &SigningKey| {
