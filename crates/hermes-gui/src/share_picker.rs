@@ -215,7 +215,8 @@ impl Shell {
         let text = if remembered {
             "Share shows what you chose last time again, without asking."
         } else {
-            "Share opens your desktop's dialog, where you choose a screen or a window."
+            "Share opens your desktop's dialog, where you choose a screen or a window. Its sound \
+             is everything your computer plays: the desktop doesn't say whose window it is."
         };
         div()
             .flex()
@@ -561,6 +562,8 @@ impl Shell {
         };
         // The server says whether it passes a share's sound on; known once in a room.
         let no_sound = self.core.voice_channel().is_some() && !self.core.share_audio_supported();
+        let window = crate::screen::sound::knows_programs()
+            && (picker.selected).starts_with(crate::screen::capture::WINDOW_PREFIX);
         // A switch like Settings' own, as tall as the chips beside it.
         let sound = option(
             "SHARE SOUND",
@@ -577,6 +580,28 @@ impl Shell {
                             this.set_config(|c| c.voice.share_sound = *on, cx);
                         })),
                 )
+                .when(window && voice.share_sound, |d| {
+                    let chips = [(true, "This program"), (false, "Everything")];
+                    d.children(chips.into_iter().enumerate().map(|(n, (only, name))| {
+                        crate::ui::chip(
+                            self,
+                            ("share-sound-of", n),
+                            name,
+                            voice.share_only_window_sound == only,
+                            cx,
+                        )
+                        .tooltip(crate::ui::tip(if only {
+                            "Only what the window's program plays. A browser is one program: all \
+                             its tabs are heard."
+                        } else {
+                            "Everything your computer plays, except this call."
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.set_config(|c| c.voice.share_only_window_sound = only, cx);
+                        }))
+                    }))
+                })
                 .when(no_sound, |d| {
                     d.child(caption("This server does not pass sound on"))
                 })

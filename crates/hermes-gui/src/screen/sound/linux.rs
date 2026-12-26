@@ -3,7 +3,7 @@
 //! PipeWire (also behind PulseAudio's API on today's desktops) shows every app's playback as a
 //! node of its own. Hermes makes a capture stream that the session manager leaves alone, and
 //! links every app's playback node to it, except its own (the call would go back to the people
-//! in it). Apps that start playing later are linked when they appear. This is the same as
+//! in it), or only those of one program. Apps that start playing later are linked when they appear. This is the same as
 //! Windows' process loopback that leaves Hermes out.
 
 use std::cell::RefCell;
@@ -20,7 +20,7 @@ use hermes_client_core::audio::dsp;
 use pipewire as pw;
 use pw::spa;
 
-use super::{Framer, Send};
+use super::{Framer, Of, Send};
 
 /// Captures until dropped.
 pub struct ShareSound {
@@ -30,14 +30,14 @@ pub struct ShareSound {
 
 impl ShareSound {
     /// Starts capturing; `Err` without PipeWire.
-    pub fn start(send: Send) -> Result<ShareSound, String> {
+    pub fn start(of: Of, send: Send) -> Result<ShareSound, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = mpsc::channel();
         let stopping = stop.clone();
         let thread = std::thread::Builder::new()
             .name("share-sound".into())
             .spawn(move || {
-                if let Err(err) = run(send, &stopping, &ready_tx) {
+                if let Err(err) = run(of, send, &stopping, &ready_tx) {
                     let _ = ready_tx.send(Err(err));
                 }
             })
@@ -84,6 +84,8 @@ struct Graph {
     inputs: Vec<(u32, u32, String)>,
     /// PipeWire clients of this process.
     own_clients: HashSet<u32>,
+    /// The process of each PipeWire client that says it.
+    client_pids: HashMap<u32, u32>,
     /// Playback nodes of other apps.
     apps: HashSet<u32>,
     /// Output ports: (port, node, channel).
@@ -138,6 +140,7 @@ impl Graph {
     fn removed(&mut self, id: u32) {
         self.apps.remove(&id);
         self.own_clients.remove(&id);
+        self.client_pids.remove(&id);
         self.outputs
             .retain(|(port, node, _)| *port != id && *node != id);
         self.inputs
@@ -155,7 +158,30 @@ struct Audio {
     samples: Vec<f32>,
 }
 
+/// Whether process `pid` is `program` or was started by it, directly or not.
+fn belongs_to(pid: u32, program: u32) -> bool {
+    let mut at = pid;
+    // Deeper than any real chain; a process that ended has no parent to read.
+    for _ in 0..64 {
+        if at == program {
+            return true;
+        }
+        let Ok(status) = std::fs::read_to_string(format!("/proc/{at}/status")) else {
+            return false;
+        };
+        let parent = (status.lines())
+            .find_map(|line| line.strip_prefix("PPid:"))
+            .and_then(|pid| pid.trim().parse::<u32>().ok());
+        match parent {
+            Some(parent) if parent > 1 => at = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn run(
+    of: Of,
     send: Send,
     stop: &Arc<AtomicBool>,
     ready: &mpsc::Sender<Result<(), String>>,
@@ -257,6 +283,9 @@ fn run(
         .register()
         .map_err(|e| e.to_string())?;
 
+    fn process(props: &spa::utils::dict::DictRef) -> Option<u32> {
+        props.get("application.process.id")?.parse().ok()
+    }
     let _registry_listener = registry
         .add_listener_local()
         .global({
@@ -275,6 +304,9 @@ fn run(
                         if props.get("application.process.id") == Some(me.as_str()) {
                             graph.own_clients.insert(global.id);
                         }
+                        if let Some(pid) = process(props) {
+                            graph.client_pids.insert(global.id, pid);
+                        }
                         return;
                     }
                     pw::types::ObjectType::Node => {
@@ -287,7 +319,13 @@ fn run(
                             || client.is_some_and(|c| graph.own_clients.contains(&c))
                             || props.get("node.name") == Some(pulse_name.as_str())
                             || props.get("application.name") == Some(pulse_name.as_str());
-                        if playback && !ours {
+                        let wanted = match of {
+                            Of::Everything => true,
+                            Of::Program(program) => process(props)
+                                .or_else(|| client.and_then(|c| graph.client_pids.get(&c).copied()))
+                                .is_some_and(|pid| belongs_to(pid, program)),
+                        };
+                        if playback && !ours && wanted {
                             graph.apps.insert(global.id);
                         }
                     }
@@ -370,7 +408,21 @@ fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::sides;
+    use super::{belongs_to, sides};
+
+    #[test]
+    fn a_program_includes_what_it_started() {
+        let me = std::process::id();
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        assert!(belongs_to(me, me));
+        assert!(belongs_to(child.id(), me));
+        assert!(!belongs_to(me, child.id()));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 
     #[test]
     fn channels_go_to_their_side() {

@@ -644,6 +644,8 @@ pub struct Voice {
     pub share_limit_automatic: bool,
     /// A share sends what the computer plays too (not Hermes itself; Windows 10 2004+).
     pub share_sound: bool,
+    /// Sharing a window: only the sound of its program, not everything the computer plays.
+    pub share_only_window_sound: bool,
     /// Screen share tiles show their numbers (frame rate, delay, bitrate, encoder) on top.
     pub share_stats: bool,
     /// The voice overlay (the people in the call, on top of other apps in a corner of a
@@ -697,6 +699,7 @@ impl Default for Voice {
             share_max_mbps: 0,
             share_limit_automatic: true,
             share_sound: true,
+            share_only_window_sound: true,
             share_stats: false,
             overlay: false,
             overlay_opacity: 0.85,

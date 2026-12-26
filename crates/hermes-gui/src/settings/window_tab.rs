@@ -232,6 +232,17 @@ impl Shell {
                         )
                     },
                 ),
+                self.child_flag(
+                    v.share_sound,
+                    "Share sound",
+                    "Only the window's sound",
+                    "When you share a window, others hear only its program. A browser is one \
+                     program, with all its tabs.",
+                    v.share_only_window_sound,
+                    "share-only-window-sound",
+                    |c, on| c.voice.share_only_window_sound = on,
+                    cx,
+                ),
                 setting_fit(
                     "Share stats",
                     "Screen share tiles show their frame rate, delay, bitrate and encoder, to see \

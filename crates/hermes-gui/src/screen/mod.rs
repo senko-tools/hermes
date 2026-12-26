@@ -786,7 +786,15 @@ impl Shell {
         }
         let core = self.core.clone();
         let send: sound::Send = Box::new(move |opus, level| core.send_share_sound(opus, level));
-        match sound::ShareSound::start(send) {
+        let v = &self.config.voice;
+        // On Wayland nobody says what was picked: `share_screen` is from another session then.
+        let source = match sound::knows_programs() {
+            true => v.share_screen.as_str(),
+            false => "",
+        };
+        let started = sound::of(source, v.share_only_window_sound)
+            .and_then(|of| sound::ShareSound::start(of, send));
+        match started {
             Ok(sound) => self.share_sound = Some(sound),
             Err(err) => self.info(format!("Sharing without sound: {err}"), cx),
         }

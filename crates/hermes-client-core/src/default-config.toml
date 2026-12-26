@@ -200,6 +200,9 @@ share_preference = "smoothness"
 share_max_mbps = 0
 # Send what the computer plays too, but not Hermes itself.
 share_sound = true
+# When you share a window, others hear only its program (a browser with all its tabs); false:
+# everything your computer plays.
+share_only_window_sound = true
 # Show numbers on shares (frame rate, delay, bitrate).
 share_stats = false
 # The voice overlay: who is in the call, on top of other apps.

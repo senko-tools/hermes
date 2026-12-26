@@ -1,5 +1,5 @@
 //! A screen share's sound: everything the computer plays except Hermes itself, so the call is
-//! not sent back to the people in it. On Windows this is the system's process loopback
+//! not sent back to the people in it, or only what the shared window's program plays. On Windows this is the system's process loopback
 //! (Windows 10 version 2004 and later), on Linux PipeWire (`linux`); elsewhere there is no share
 //! sound yet.
 
@@ -7,6 +7,81 @@ use hermes_client_core::audio::mixer::STEREO_FRAME;
 
 /// What a share sound frame is given to: the Opus packet and its level (RMS, full scale 1).
 pub type Send = Box<dyn FnMut(&[u8], f32) + std::marker::Send + 'static>;
+
+/// Whose sound is shared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Of {
+    /// Everything the computer plays, except Hermes.
+    Everything,
+    /// This program and the ones it started, by process id.
+    Program(u32),
+}
+
+/// The sound that goes with sharing `source` (a `voice.share_screen` value). `Err` when only the
+/// window's sound is wanted and nobody can say which program it belongs to: then nothing is sent
+/// rather than what the person did not mean to share.
+pub fn of(source: &str, only_window: bool) -> Result<Of, String> {
+    let window = source
+        .strip_prefix(super::capture::WINDOW_PREFIX)
+        .and_then(|id| id.parse::<u32>().ok());
+    match window {
+        Some(window) if only_window => program_of(window)
+            .map(Of::Program)
+            .ok_or_else(|| "the window's program could not be found".to_owned()),
+        _ => Ok(Of::Everything),
+    }
+}
+
+/// Whether this system can tell which program a window belongs to (Wayland does not say).
+pub fn knows_programs() -> bool {
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(target_os = "linux")]
+    {
+        !crate::desktop::wayland()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        false
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn program_of(window: u32) -> Option<u32> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
+    use windows::core::w;
+    let window = HWND(window as usize as *mut std::ffi::c_void);
+    let owner = |window: HWND| {
+        let mut pid = 0;
+        // SAFETY: a handle that is no longer a window gives 0; `pid` outlives the call.
+        unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+        (pid != 0).then_some(pid)
+    };
+    // Store apps sit in a frame that belongs to Windows; the app is the window inside it.
+    // SAFETY: only looks among the children of `window`.
+    let inside =
+        unsafe { FindWindowExW(Some(window), None, w!("Windows.UI.Core.CoreWindow"), None) };
+    inside
+        .ok()
+        .and_then(owner)
+        .or_else(|| owner(window))
+        .filter(|pid| *pid != std::process::id())
+}
+
+#[cfg(target_os = "linux")]
+fn program_of(window: u32) -> Option<u32> {
+    let windows = super::x11::windows().ok()?;
+    windows.into_iter().find(|w| w.id == window)?.pid
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn program_of(_window: u32) -> Option<u32> {
+    None
+}
 
 /// Cuts interleaved stereo samples into 20 ms frames.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
@@ -41,7 +116,7 @@ pub struct ShareSound;
 
 #[cfg(not(any(windows, target_os = "linux")))]
 impl ShareSound {
-    pub fn start(_send: Send) -> Result<ShareSound, String> {
+    pub fn start(_of: Of, _send: Send) -> Result<ShareSound, String> {
         Err("Sharing sound needs Windows or Linux".into())
     }
 }
@@ -66,7 +141,8 @@ mod imp {
         AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
         ActivateAudioInterfaceAsync, IActivateAudioInterfaceCompletionHandler,
         IActivateAudioInterfaceCompletionHandler_Vtbl, IAudioCaptureClient, IAudioClient,
-        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+        PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
         WAVEFORMATEX,
     };
     use windows::Win32::System::Com::StructuredStorage::{
@@ -84,7 +160,7 @@ mod imp {
     /// `IAgileObject`: the handler may be called from any thread.
     const IID_IAGILE_OBJECT: GUID = GUID::from_u128(0x94ea2b94_e9cc_49e0_c0ff_ee64ca8f5b90);
 
-    use super::{Framer, Send};
+    use super::{Framer, Of, Send};
 
     /// Captures until dropped.
     pub struct ShareSound {
@@ -94,13 +170,13 @@ mod imp {
 
     impl ShareSound {
         /// Starts capturing; `Err` when this Windows has no process loopback.
-        pub fn start(send: Send) -> Result<ShareSound, String> {
+        pub fn start(of: Of, send: Send) -> Result<ShareSound, String> {
             let stop = Arc::new(AtomicBool::new(false));
             let (ready_tx, ready_rx) = mpsc::channel();
             let stopping = stop.clone();
             let thread = std::thread::Builder::new()
                 .name("share-sound".into())
-                .spawn(move || run(send, &stopping, &ready_tx))
+                .spawn(move || run(of, send, &stopping, &ready_tx))
                 .map_err(|e| e.to_string())?;
             match ready_rx.recv_timeout(Duration::from_secs(5)) {
                 Ok(Ok(())) => Ok(ShareSound {
@@ -223,14 +299,22 @@ mod imp {
         }
     }
 
-    /// An audio client for everything but this process and its children.
-    unsafe fn loopback_client() -> windows::core::Result<IAudioClient> {
+    /// An audio client for everything but this process and its children, or for one program and
+    /// its children.
+    unsafe fn loopback_client(of: Of) -> windows::core::Result<IAudioClient> {
+        let (process, mode) = match of {
+            Of::Everything => (
+                unsafe { GetCurrentProcessId() },
+                PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+            ),
+            Of::Program(process) => (process, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE),
+        };
         let params = AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
             Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
                 ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                    TargetProcessId: unsafe { GetCurrentProcessId() },
-                    ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                    TargetProcessId: process,
+                    ProcessLoopbackMode: mode,
                 },
             },
         };
@@ -274,13 +358,13 @@ mod imp {
             .cast()
     }
 
-    fn run(mut send: Send, stop: &AtomicBool, ready: &mpsc::Sender<Result<(), String>>) {
+    fn run(of: Of, mut send: Send, stop: &AtomicBool, ready: &mpsc::Sender<Result<(), String>>) {
         // SAFETY: COM on this thread only, undone at the end; every pointer below comes from
         // Windows for the call it is used in.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let started = (|| -> windows::core::Result<(IAudioClient, IAudioCaptureClient)> {
-                let client = loopback_client()?;
+                let client = loopback_client(of)?;
                 let format = format();
                 client.Initialize(
                     AUDCLNT_SHAREMODE_SHARED,
@@ -357,17 +441,27 @@ mod tests {
     #[ignore = "needs Windows audio"]
     #[cfg(windows)]
     fn loopback_starts_and_gives_frames() {
-        let frames = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let counted = frames.clone();
-        let sound = ShareSound::start(Box::new(move |opus, _| {
-            assert!(!opus.is_empty());
-            counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }))
-        .expect("process loopback starts");
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        drop(sound);
-        // Even silence is captured as frames.
-        assert!(frames.load(std::sync::atomic::Ordering::Relaxed) >= 10);
+        for of in [Of::Everything, Of::Program(std::process::id())] {
+            let frames = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let counted = frames.clone();
+            let send: Send = Box::new(move |opus, _| {
+                assert!(!opus.is_empty());
+                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            });
+            let sound = ShareSound::start(of, send).expect("process loopback starts");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            drop(sound);
+            // Even silence is captured as frames.
+            assert!(frames.load(std::sync::atomic::Ordering::Relaxed) >= 10);
+        }
+    }
+
+    /// Never everything instead: what was not meant to be shared would be heard.
+    #[test]
+    fn a_window_nobody_knows_is_shared_without_sound() {
+        assert_eq!(of("", true), Ok(Of::Everything), "a screen");
+        assert_eq!(of("window:1", false), Ok(Of::Everything), "as chosen");
+        assert!(of("window:1", true).is_err());
     }
 
     #[test]
