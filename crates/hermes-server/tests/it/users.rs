@@ -452,6 +452,24 @@ async fn search_filters_without_words() {
         .await
         .ok();
     assert_eq!(total(found), 2, "newer than the first message");
+    for (kind, wanted) in [("video", 0), ("sound", 0), ("poll", 0), ("pinned", 0)] {
+        let found = server
+            .get(&format!("/search?has={kind}"), Some(&owner))
+            .await
+            .ok();
+        assert_eq!(total(found), wanted, "{kind}");
+    }
+    let pin = format!("/channels/{general}/messages/{after}/pin");
+    server.put(&pin, Some(&owner), json!(null)).await.ok();
+    let poll = json!({ "content": "tea?", "nonce": common::nonce(),
+        "poll": { "options": ["yes", "no"], "count": 2 } });
+    let path = format!("/channels/{general}/messages");
+    server.post(&path, Some(&owner), poll).await.ok();
+    let found = server.get("/search?has=pinned", Some(&owner)).await.ok();
+    assert_eq!(found["messages"][0]["id"].as_str(), Some(after));
+    assert_eq!(total(found), 1);
+    let found = server.get("/search?has=poll", Some(&owner)).await.ok();
+    assert_eq!(found["messages"][0]["content"], "tea?");
     server
         .get("/search?has=smells", Some(&owner))
         .await

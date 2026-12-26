@@ -457,6 +457,12 @@ pub struct SealedFile {
     /// without the rest (media starts while it downloads). `None`: sealed as one block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunk_size: Option<u32>,
+    /// Covered until it is clicked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
+    /// What the sender says it shows, for those who can't see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
 }
 
 /// Where a picture's encrypted preview is, and its key.

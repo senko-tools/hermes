@@ -885,6 +885,24 @@ pub async fn pins(
 
 /// Joining an existing reaction needs `VIEW_CHANNEL`; a new emoji also needs `ADD_REACTIONS`,
 /// and a message can have at most `limits.max_reactions_per_message` different ones.
+/// Who reacted to a message, by emoji, those who did first in front.
+pub async fn reactors(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path((channel_id, message_id)): Path<(Id, Id)>,
+) -> ApiResult<Json<Vec<hermes_proto::models::ReactedWith>>> {
+    target(
+        &state.cache(),
+        channel_id,
+        auth.user_id,
+        Permissions::VIEW_CHANNEL | Permissions::READ_HISTORY,
+    )?;
+    live_message(&state.db.read, channel_id, message_id).await?;
+    Ok(Json(
+        db::messages::reactors(&state.db.read, message_id).await?,
+    ))
+}
+
 pub async fn add_reaction(
     State(state): State<Arc<AppState>>,
     auth: Auth,

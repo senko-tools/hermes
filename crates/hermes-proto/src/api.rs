@@ -631,16 +631,63 @@ pub enum SearchHas {
     Image,
     /// A web link in its text.
     Link,
+    /// An attached video (this and the ones below: `search_kinds`).
+    Video,
+    /// An attached sound: music or a voice message.
+    Sound,
+    /// A poll.
+    Poll,
+    /// Pinned in its channel.
+    Pinned,
 }
 
 impl SearchHas {
-    pub const ALL: [SearchHas; 3] = [SearchHas::File, SearchHas::Image, SearchHas::Link];
+    pub const ALL: [SearchHas; 7] = [
+        SearchHas::File,
+        SearchHas::Image,
+        SearchHas::Link,
+        SearchHas::Video,
+        SearchHas::Sound,
+        SearchHas::Poll,
+        SearchHas::Pinned,
+    ];
+
+    /// What to ask a server from before `search_kinds` for: at least what is meant.
+    pub const fn for_older_servers(self) -> Option<Self> {
+        match self {
+            SearchHas::Video | SearchHas::Sound => Some(SearchHas::File),
+            SearchHas::Poll | SearchHas::Pinned => None,
+            known => Some(known),
+        }
+    }
+
+    /// Whether an opened message has it.
+    pub fn matches(self, m: &Message) -> bool {
+        let attached = |kind: &str| {
+            m.attachments
+                .iter()
+                .any(|a| a.content_type.starts_with(kind))
+        };
+        match self {
+            SearchHas::File => !m.attachments.is_empty(),
+            SearchHas::Image => attached("image/"),
+            SearchHas::Video => attached("video/"),
+            SearchHas::Sound => attached("audio/"),
+            SearchHas::Link => m.content.contains("http://") || m.content.contains("https://"),
+            SearchHas::Poll => m.poll.is_some(),
+            SearchHas::Pinned => m.pinned,
+        }
+    }
 
     pub const fn as_str(self) -> &'static str {
         match self {
             SearchHas::File => "file",
             SearchHas::Image => "image",
             SearchHas::Link => "link",
+            SearchHas::Video => "video",
+            SearchHas::Sound => "sound",
+            SearchHas::Poll => "poll",
+            SearchHas::Pinned => "pinned",
         }
     }
 

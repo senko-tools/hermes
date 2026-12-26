@@ -764,6 +764,35 @@ pub async fn reaction_emoji(
 }
 
 /// `false` if the user had already reacted with that emoji.
+pub async fn reactors(
+    e: impl SqliteExecutor<'_>,
+    message_id: Id,
+) -> Result<Vec<hermes_proto::models::ReactedWith>, sqlx::Error> {
+    use hermes_proto::models::ReactedWith;
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT emoji, user_id FROM (
+           SELECT emoji, user_id, created_at,
+                  ROW_NUMBER() OVER (PARTITION BY emoji ORDER BY created_at, user_id) AS n
+           FROM reactions WHERE message_id = ?)
+         WHERE n <= ? ORDER BY emoji, n",
+    )
+    .bind(message_id.to_i64())
+    .bind(ReactedWith::MAX as i64)
+    .fetch_all(e)
+    .await?;
+    let mut out: Vec<ReactedWith> = Vec::new();
+    for (emoji, user) in rows {
+        match out.last_mut().filter(|r| r.emoji == emoji) {
+            Some(r) => r.user_ids.push(Id::from_i64(user)),
+            None => out.push(ReactedWith {
+                emoji,
+                user_ids: vec![Id::from_i64(user)],
+            }),
+        }
+    }
+    Ok(out)
+}
+
 pub async fn add_reaction(
     e: impl SqliteExecutor<'_>,
     message_id: Id,
@@ -917,8 +946,11 @@ pub async fn search(
                  AND (?3 IS NULL OR m.author_id = ?3) AND m.id < ?4 AND m.id > ?5
                  AND (?6 IS NULL
                       OR (?6 = 'file' AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id))
-                      OR (?6 = 'image' AND EXISTS (SELECT 1 FROM attachments a
-                                                   WHERE a.message_id = m.id AND a.content_type LIKE 'image/%'))
+                      OR (?6 IN ('image', 'video', 'sound') AND EXISTS (SELECT 1 FROM attachments a
+                                                   WHERE a.message_id = m.id
+                                                     AND a.content_type LIKE CASE ?6 WHEN 'sound' THEN 'audio' ELSE ?6 END || '/%'))
+                      OR (?6 = 'poll' AND EXISTS (SELECT 1 FROM polls p WHERE p.message_id = m.id))
+                      OR (?6 = 'pinned' AND m.pinned = 1)
                       OR (?6 = 'link' AND (m.content LIKE '%http://%' OR m.content LIKE '%https://%')))
                ORDER BY CASE WHEN ?8 THEN f.score ELSE 0 END, m.id DESC LIMIT ?7 OFFSET ?9"#,
                 query,
@@ -946,8 +978,11 @@ pub async fn search(
                  AND (?3 IS NULL OR m.author_id = ?3) AND m.id < ?4 AND m.id > ?5
                  AND (?6 IS NULL
                       OR (?6 = 'file' AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id))
-                      OR (?6 = 'image' AND EXISTS (SELECT 1 FROM attachments a
-                                                   WHERE a.message_id = m.id AND a.content_type LIKE 'image/%'))
+                      OR (?6 IN ('image', 'video', 'sound') AND EXISTS (SELECT 1 FROM attachments a
+                                                   WHERE a.message_id = m.id
+                                                     AND a.content_type LIKE CASE ?6 WHEN 'sound' THEN 'audio' ELSE ?6 END || '/%'))
+                      OR (?6 = 'poll' AND EXISTS (SELECT 1 FROM polls p WHERE p.message_id = m.id))
+                      OR (?6 = 'pinned' AND m.pinned = 1)
                       OR (?6 = 'link' AND (m.content LIKE '%http://%' OR m.content LIKE '%https://%')))
                ORDER BY CASE WHEN ?8 THEN f.score ELSE 0 END, m.id DESC LIMIT ?7 OFFSET ?9"#,
                 query,
@@ -974,8 +1009,11 @@ pub async fn search(
                  AND (?3 IS NULL OR m.author_id = ?3) AND m.id < ?4 AND m.id > ?5
                  AND (?6 IS NULL
                       OR (?6 = 'file' AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id))
-                      OR (?6 = 'image' AND EXISTS (SELECT 1 FROM attachments a
-                                                   WHERE a.message_id = m.id AND a.content_type LIKE 'image/%'))
+                      OR (?6 IN ('image', 'video', 'sound') AND EXISTS (SELECT 1 FROM attachments a
+                                                   WHERE a.message_id = m.id
+                                                     AND a.content_type LIKE CASE ?6 WHEN 'sound' THEN 'audio' ELSE ?6 END || '/%'))
+                      OR (?6 = 'poll' AND EXISTS (SELECT 1 FROM polls p WHERE p.message_id = m.id))
+                      OR (?6 = 'pinned' AND m.pinned = 1)
                       OR (?6 = 'link' AND (m.content LIKE '%http://%' OR m.content LIKE '%https://%')))
                ORDER BY m.id DESC LIMIT ?7 OFFSET ?8"#,
                 Option::<String>::None,
@@ -1013,8 +1051,11 @@ pub async fn search_count(
              AND (?3 IS NULL OR m.author_id = ?3) AND m.id < ?4 AND m.id > ?5
                  AND (?6 IS NULL
                       OR (?6 = 'file' AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id))
-                      OR (?6 = 'image' AND EXISTS (SELECT 1 FROM attachments a
-                                                   WHERE a.message_id = m.id AND a.content_type LIKE 'image/%'))
+                      OR (?6 IN ('image', 'video', 'sound') AND EXISTS (SELECT 1 FROM attachments a
+                                                   WHERE a.message_id = m.id
+                                                     AND a.content_type LIKE CASE ?6 WHEN 'sound' THEN 'audio' ELSE ?6 END || '/%'))
+                      OR (?6 = 'poll' AND EXISTS (SELECT 1 FROM polls p WHERE p.message_id = m.id))
+                      OR (?6 = 'pinned' AND m.pinned = 1)
                       OR (?6 = 'link' AND (m.content LIKE '%http://%' OR m.content LIKE '%https://%')))"#,
                 query,
                 channels,
@@ -1035,8 +1076,11 @@ pub async fn search_count(
              AND (?3 IS NULL OR m.author_id = ?3) AND m.id < ?4 AND m.id > ?5
                  AND (?6 IS NULL
                       OR (?6 = 'file' AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id))
-                      OR (?6 = 'image' AND EXISTS (SELECT 1 FROM attachments a
-                                                   WHERE a.message_id = m.id AND a.content_type LIKE 'image/%'))
+                      OR (?6 IN ('image', 'video', 'sound') AND EXISTS (SELECT 1 FROM attachments a
+                                                   WHERE a.message_id = m.id
+                                                     AND a.content_type LIKE CASE ?6 WHEN 'sound' THEN 'audio' ELSE ?6 END || '/%'))
+                      OR (?6 = 'poll' AND EXISTS (SELECT 1 FROM polls p WHERE p.message_id = m.id))
+                      OR (?6 = 'pinned' AND m.pinned = 1)
                       OR (?6 = 'link' AND (m.content LIKE '%http://%' OR m.content LIKE '%https://%')))"#,
                 query,
                 channels,
@@ -1057,8 +1101,11 @@ pub async fn search_count(
              AND (?3 IS NULL OR m.author_id = ?3) AND m.id < ?4 AND m.id > ?5
                  AND (?6 IS NULL
                       OR (?6 = 'file' AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id))
-                      OR (?6 = 'image' AND EXISTS (SELECT 1 FROM attachments a
-                                                   WHERE a.message_id = m.id AND a.content_type LIKE 'image/%'))
+                      OR (?6 IN ('image', 'video', 'sound') AND EXISTS (SELECT 1 FROM attachments a
+                                                   WHERE a.message_id = m.id
+                                                     AND a.content_type LIKE CASE ?6 WHEN 'sound' THEN 'audio' ELSE ?6 END || '/%'))
+                      OR (?6 = 'poll' AND EXISTS (SELECT 1 FROM polls p WHERE p.message_id = m.id))
+                      OR (?6 = 'pinned' AND m.pinned = 1)
                       OR (?6 = 'link' AND (m.content LIKE '%http://%' OR m.content LIKE '%https://%')))"#,
                 Option::<String>::None,
                 channels,

@@ -323,6 +323,18 @@ pub struct ReactionSummary {
     pub me: bool,
 }
 
+/// Who reacted with one emoji: the first [`ReactedWith::MAX`] of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactedWith {
+    /// As the server has it: sealed on an encrypted message.
+    pub emoji: String,
+    pub user_ids: Vec<Id>,
+}
+
+impl ReactedWith {
+    pub const MAX: usize = 20;
+}
+
 /// The poll of a message.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Poll {

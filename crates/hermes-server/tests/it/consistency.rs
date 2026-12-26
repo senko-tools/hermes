@@ -281,3 +281,44 @@ async fn rename_to_a_handle_only_the_database_has_is_a_conflict() {
     }
     panic!("the refresh raced every attempt");
 }
+
+/// Who reacted with what, for those who can read the channel.
+#[tokio::test]
+async fn reactors_are_listed_for_those_who_can_read() {
+    let server = start("reactors", RegistrationMode::Open).await;
+    let (owner, owner_id, space_id) = server.owner().await;
+    let (alice, alice_id) = server.member(&owner, &space_id, "alice").await;
+    let general = server.channel_id(&space_id, "general");
+    let path = format!("/channels/{general}/messages");
+    let m = server
+        .post(
+            &path,
+            Some(&owner),
+            json!({ "content": "hi", "nonce": common::nonce() }),
+        )
+        .await
+        .ok();
+    let reactions = format!("{path}/{}/reactions", m["id"].as_str().unwrap());
+    for (who, emoji) in [(&owner, "🎃"), (&alice, "🎃"), (&alice, "🍵")] {
+        let one = format!("{reactions}/{emoji}");
+        server.put(&one, Some(who), json!(null)).await.ok();
+    }
+    let found = server.get(&reactions, Some(&alice)).await.ok();
+    let of = |emoji: &str| -> Vec<String> {
+        let found = found.as_array().unwrap().iter();
+        let mut ids: Vec<String> = (found.filter(|r| r["emoji"] == emoji))
+            .flat_map(|r| r["user_ids"].as_array().unwrap().clone())
+            .map(|id| id.as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut both = vec![owner_id.clone(), alice_id.clone()];
+    both.sort();
+    assert_eq!(of("🎃"), both);
+    assert_eq!(of("🍵"), [alice_id]);
+
+    let (stranger, _) = server.register("stranger", None).await;
+    let refused = server.get(&reactions, Some(&stranger)).await;
+    assert!(!refused.status.is_success(), "not a member");
+}

@@ -77,11 +77,18 @@ pub mod features {
     /// A server can have a voice channel for those who are away ([`crate::models::AfkChannel`]).
     pub const AFK_CHANNEL: &str = "afk_channel";
 
+    /// Who reacted to a message can be asked for (`GET /channels/{id}/messages/{mid}/reactions`).
+    pub const REACTORS: &str = "reactors";
+
+    /// Searching for videos, sound, polls and pinned messages (`SearchHas`).
+    pub const SEARCH_KINDS: &str = "search_kinds";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
         BIO,
         SEARCH_RANK,
+        SEARCH_KINDS,
         ACCOUNT_RESTORE,
         INSTANCE_OWNER,
         KEY_RECOVERY,
@@ -97,6 +104,7 @@ pub mod features {
         LIVE_SETTINGS,
         CALL_DECLINE,
         AFK_CHANNEL,
+        REACTORS,
     ];
 }
 

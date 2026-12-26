@@ -295,6 +295,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             put(messages::add_reaction).delete(messages::remove_own_reaction),
         )
         .route(
+            "/channels/{id}/messages/{mid}/reactions",
+            get(messages::reactors),
+        )
+        .route(
             "/channels/{id}/messages/{mid}/reactions/{emoji}/{uid}",
             delete(messages::remove_reaction),
         )

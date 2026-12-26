@@ -75,6 +75,7 @@ const AUTHENTICATED: &[(&str, &str)] = &[
     ("DELETE", "/channels/1000/messages/1000/pin"),
     ("GET", "/channels/1000/pins"),
     ("PUT", "/channels/1000/messages/1000/reactions/%F0%9F%98%80"),
+    ("GET", "/channels/1000/messages/1000/reactions"),
     (
         "DELETE",
         "/channels/1000/messages/1000/reactions/%F0%9F%98%80",
