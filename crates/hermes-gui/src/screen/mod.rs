@@ -6,6 +6,7 @@
 //! decoder's thread (scaled down when the tile is small), and the shell frees the image it
 //! replaces. See docs/DECISIONS.md for the numbers.
 
+pub mod camera;
 pub mod capture;
 pub mod codec;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -40,7 +41,7 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::{AppContext as _, Context, RenderImage, Window};
 use hermes_client_core::proto::id::Id;
-use hermes_client_core::proto::voice::{VideoCodec, VideoLayer};
+use hermes_client_core::proto::voice::{VideoCodec, VideoLayer, VideoSource};
 use hermes_client_core::voice::RemoteFrame;
 use hermes_client_core::{Core, InstanceId};
 use image::Frame;
@@ -207,18 +208,24 @@ impl LiveWindow {
     }
 }
 
+/// Whose picture it is, and of what.
+type PictureKey = ((InstanceId, Id), VideoSource);
+
 /// The newest decoded picture of each share, waiting for the window. The decoder overwrites a
 /// picture the window has not taken yet, so a busy window gets the newest one at its own pace
 /// instead of a queue of old ones (one update of the window per batch, not per picture).
 #[derive(Default)]
 pub struct Latest {
-    pictures: Mutex<HashMap<(InstanceId, Id), Arc<RenderImage>>>,
+    pictures: Mutex<HashMap<PictureKey, Arc<RenderImage>>>,
     ready: tokio::sync::Notify,
     /// The window's side ended: the decoder stops too.
     closed: AtomicBool,
     /// The largest width and height a share shows at now, in device pixels.
     show_width: AtomicU32,
     show_height: AtomicU32,
+    /// The same for cameras.
+    camera_width: AtomicU32,
+    camera_height: AtomicU32,
     /// Shares whose full layer could not be decoded here (no decoder for its codec): they are
     /// watched on their low layer.
     undecodable: Mutex<std::collections::HashSet<(InstanceId, Id)>>,
@@ -226,7 +233,7 @@ pub struct Latest {
 
 impl Latest {
     /// Puts a picture in; `false` if it replaced one the window never took.
-    fn put(&self, key: (InstanceId, Id), image: Arc<RenderImage>) -> bool {
+    fn put(&self, key: PictureKey, image: Arc<RenderImage>) -> bool {
         let replaced = self
             .pictures
             .lock()
@@ -237,7 +244,7 @@ impl Latest {
         !replaced
     }
 
-    fn take(&self) -> Vec<((InstanceId, Id), Arc<RenderImage>)> {
+    fn take(&self) -> Vec<(PictureKey, Arc<RenderImage>)> {
         self.pictures
             .lock()
             .expect("latest pictures")
@@ -260,6 +267,19 @@ impl Latest {
             self.show_width.load(Ordering::Relaxed),
             self.show_height.load(Ordering::Relaxed),
         )
+    }
+
+    fn camera_size(&self) -> (u32, u32) {
+        (
+            self.camera_width.load(Ordering::Relaxed),
+            self.camera_height.load(Ordering::Relaxed),
+        )
+    }
+
+    /// How large cameras show, as [`Latest::set_shown_size`].
+    pub fn set_camera_size(&self, width: u32, height: u32) {
+        self.camera_width.store(width, Ordering::Relaxed);
+        self.camera_height.store(height, Ordering::Relaxed);
     }
 
     /// Tells the decoder how large shares show, so it does not convert pixels nobody sees.
@@ -572,11 +592,22 @@ impl Shell {
     /// New pictures: draws them, and frees the images they replace from the GPU.
     fn take_pictures(
         &mut self,
-        batch: Vec<((InstanceId, Id), Arc<RenderImage>)>,
+        batch: Vec<(PictureKey, Arc<RenderImage>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for (key, image) in batch {
+        for ((key, source), image) in batch {
+            if source == VideoSource::Camera {
+                let mine = self.camera.is_some() && self.my_picture_key().as_ref() == Some(&key);
+                let old = match mine || self.watched_cameras.contains(&key) {
+                    true => self.cameras.insert(key, Share { image }).map(|c| c.image),
+                    false => Some(image),
+                };
+                if let Some(old) = old {
+                    let _ = window.drop_image(old);
+                }
+                continue;
+            }
             // One decoded just before I stopped watching.
             if !self.watching_shares.contains(&key) {
                 let _ = window.drop_image(image);
@@ -604,18 +635,19 @@ impl Shell {
             self.popped_out = None;
         }
         let popped = self.popped_out.as_ref().map(|(key, _)| key.clone());
-        let mut watched: Vec<Id> = match self.core.voice_channel() {
-            Some((inst, channel))
-                if self.call_in_window(&(inst.clone(), channel))
-                    || (self.window_visible
-                        && self.page == crate::shell::Page::Voice(inst.clone(), channel)) =>
-            {
-                sharers
-                    .iter()
-                    .filter(|share| share.0 == inst && self.watching_shares.contains(share))
-                    .map(|(_, user)| *user)
-                    .collect()
-            }
+        let call = self.core.voice_channel();
+        let room_shows = call.as_ref().is_some_and(|(inst, channel)| {
+            self.call_in_window(&(inst.clone(), *channel))
+                || (self.window_visible
+                    && self.page == crate::shell::Page::Voice(inst.clone(), *channel))
+        });
+        self.sync_cameras(room_shows, window);
+        let mut watched: Vec<Id> = match call {
+            Some((inst, _)) if room_shows => sharers
+                .iter()
+                .filter(|share| share.0 == inst && self.watching_shares.contains(share))
+                .map(|(_, user)| *user)
+                .collect(),
             _ => Vec::new(),
         };
         if let (Some((inst, user)), Some((call, _))) = (&popped, self.core.voice_channel())
@@ -671,13 +703,72 @@ impl Shell {
         if self
             .enlarged_share
             .as_ref()
-            .is_some_and(|(_, user)| !watched.contains(user))
+            .is_some_and(|key| !watched.contains(&key.1) && !self.cameras.contains_key(key))
         {
             self.enlarged_share = None;
         }
         if self.capture.is_some() && !self.core.sharing_screen() {
             self.capture = None;
             self.share_sound = None;
+        }
+    }
+
+    /// Whose pictures my own camera's are: me, in the call I am in.
+    pub fn my_picture_key(&self) -> Option<(InstanceId, Id)> {
+        let (inst, _) = self.core.voice_channel()?;
+        let me = self.core.store().instance(&inst)?.me_id()?;
+        Some((inst, me))
+    }
+
+    /// Watches everybody's camera while the call shows, and nobody's otherwise; turns mine off when
+    /// it is neither on for the room nor being tried out.
+    fn sync_cameras(&mut self, room_shows: bool, window: &mut Window) {
+        let me = self.my_picture_key();
+        let trying =
+            self.camera_dialog.is_some() && !crate::modal::closing(crate::camera_dialog::DIALOG);
+        if me.is_none() {
+            self.camera_dialog = None;
+        }
+        if me.is_none() || !(trying || self.core.camera_on()) {
+            self.camera = None;
+        }
+        if let Some(camera) = &self.camera {
+            camera.show_preview(trying || room_shows);
+        }
+        let filming = match room_shows {
+            true => self.core.cameras(),
+            false => Vec::new(),
+        };
+        if let Some(latest) = &self.screen_latest {
+            let (_, height) = latest.camera_size();
+            if height > 0 && height <= SMALL_SHARE_HEIGHT {
+                self.cameras_small = true;
+            } else if height >= LARGE_SHARE_HEIGHT {
+                self.cameras_small = false;
+            }
+        }
+        let layers: Vec<(Id, VideoLayer)> = (filming.iter())
+            .map(|key| {
+                // Beside a share it is only a small inset.
+                let inset = self.screens.contains_key(key);
+                let layer = match self.cameras_small || inset {
+                    true => VideoLayer::Low,
+                    false => VideoLayer::High,
+                };
+                (key.1, layer)
+            })
+            .collect();
+        self.core.watch_cameras(&layers);
+        self.watched_cameras = filming.into_iter().collect();
+        let mine = me.filter(|_| self.camera.is_some());
+        let gone: Vec<(InstanceId, Id)> = (self.cameras.keys())
+            .filter(|key| !self.watched_cameras.contains(key) && mine.as_ref() != Some(key))
+            .cloned()
+            .collect();
+        for key in gone {
+            if let Some(old) = self.cameras.remove(&key) {
+                let _ = window.drop_image(old.image);
+            }
         }
     }
 
@@ -809,11 +900,63 @@ impl Shell {
     }
 }
 
+/// Decodes cameras: on the CPU, as they are small and there can be many of them.
+#[derive(Default)]
+struct CameraDecoders {
+    decoders: HashMap<(InstanceId, Id), (codec::Decoder, std::time::Instant, ())>,
+    asked: HashMap<Id, std::time::Instant>,
+}
+
+impl CameraDecoders {
+    /// `busy`: more frames wait, so this one is only decoded, not shown.
+    fn frame(&mut self, core: &Core, frame: RemoteFrame, latest: &Latest, busy: bool) {
+        let key = (frame.inst, frame.user);
+        // Cameras are only sent as H.264.
+        if !frame.header.codec.is_h264() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if frame.header.keyframe && !self.decoders.contains_key(&key) {
+            match codec::Decoder::software() {
+                Ok(decoder) => {
+                    self.decoders.insert(key.clone(), (decoder, now, ()));
+                }
+                Err(err) => tracing::warn!("camera decoder: {err}"),
+            }
+        }
+        let decoded = match self.decoders.get_mut(&key) {
+            Some((decoder, last, ())) => {
+                *last = now;
+                decoder.decode(&frame.data)
+            }
+            None => Err("no whole picture yet".into()),
+        };
+        match decoded {
+            Ok(Some(picture)) if !busy => {
+                if let Some(image) = to_image(picture, latest.camera_size()) {
+                    latest.put((key, VideoSource::Camera), image);
+                }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::debug!("camera of {}: {err}", frame.user);
+                self.decoders.remove(&key);
+                let asked = self.asked.get(&frame.user);
+                if asked.is_none_or(|t| t.elapsed() >= KEYFRAME_REQUEST_GAP) {
+                    self.asked.insert(frame.user, now);
+                    core.request_keyframe(frame.user, VideoSource::Camera);
+                }
+            }
+        }
+    }
+}
+
 /// Decodes frames per sharer until the sink closes. A broken picture resets that sharer's
 /// decoder and asks them for a keyframe; pictures the window has no time for are dropped.
 fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>, latest: &Latest) {
     let mut decoders: HashMap<(InstanceId, Id), (codec::Decoder, std::time::Instant, VideoCodec)> =
         HashMap::new();
+    let mut cameras = CameraDecoders::default();
     let mut stats: HashMap<Id, DecodeStats> = HashMap::new();
     let mut requested: HashMap<Id, std::time::Instant> = HashMap::new();
     let mut want_keyframe = |user: Id| {
@@ -822,7 +965,7 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
             .is_none_or(|t| t.elapsed() >= KEYFRAME_REQUEST_GAP);
         if due {
             requested.insert(user, std::time::Instant::now());
-            core.request_keyframe(user);
+            core.request_keyframe(user, VideoSource::Screen);
         }
     };
     let mut stats_since = std::time::Instant::now();
@@ -859,6 +1002,11 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
             }
             stats_since = std::time::Instant::now();
             drop_idle(&mut decoders, stats_since);
+            drop_idle(&mut cameras.decoders, stats_since);
+        }
+        if frame.header.source == VideoSource::Camera {
+            cameras.frame(core, frame, latest, frames.len() >= 2);
+            continue;
         }
         let begin = std::time::Instant::now();
         let s = stats.entry(frame.user).or_default();
@@ -939,7 +1087,7 @@ fn decode_loop(core: &Core, mut frames: tokio::sync::mpsc::Receiver<RemoteFrame>
                 let convert = std::time::Instant::now();
                 if let Some(image) = to_image(picture, shown) {
                     s.convert_us += micros(convert.elapsed());
-                    if latest.put(key, image) {
+                    if latest.put((key, VideoSource::Screen), image) {
                         window.shown += 1;
                     } else {
                         s.unshown += 1;

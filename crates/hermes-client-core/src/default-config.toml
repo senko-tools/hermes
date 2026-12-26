@@ -188,6 +188,8 @@ sounds_volume = 0.6
 # Volume of sound and video files in chats.
 media_volume = 1.0
 media_muted = false
+# The camera to use; empty = the first one. It never turns on by itself.
+camera = ""
 # The screen to share; empty = the main one.
 share_screen = ""
 # The largest size a share is sent at: "720p", "1080p", "1440p", "2160p" or "native".

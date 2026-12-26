@@ -36,6 +36,7 @@ mod media;
 mod members;
 mod menu;
 use hermes_client_core::menus as menu_entries;
+mod camera_dialog;
 mod crash_notice;
 mod downloads;
 mod forward;

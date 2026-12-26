@@ -29,6 +29,7 @@ use hermes_proto::gateway::{ServerEvent, VoiceStateUpdate};
 use hermes_proto::id::Id;
 use hermes_proto::models::VoiceState;
 use hermes_proto::permissions::Permissions;
+use hermes_proto::voice::VideoSource;
 use hermes_proto::voice::{self, AudioHeader, AudioKind, KickReason, Participant, ServerControl};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
@@ -131,9 +132,10 @@ struct Member {
     state: VoiceState,
     can_speak: bool,
     checked: Instant,
-    share: Option<Share>,
-    /// Participants whose screen share this member receives, and how.
-    watching: HashMap<u16, share::Watching>,
+    /// Their screen share and camera, by [`VideoSource`].
+    videos: [Option<Share>; 2],
+    /// Whose screen share or camera this member receives, and how.
+    watching: HashMap<(u16, VideoSource), share::Watching>,
 }
 
 impl Member {
@@ -300,7 +302,7 @@ impl Voice {
                 reg.conns.len(),
                 reg.rooms.len(),
                 members.clone().count(),
-                members.filter(|m| m.share.is_some()).count(),
+                members.flat_map(|m| m.videos.iter().flatten()).count(),
             )
         };
         VoiceHealth {
@@ -434,12 +436,14 @@ impl Voice {
                 user_id: m.state.user_id,
             })
             .collect();
-        let sharing = room
-            .members
-            .iter()
-            .filter(|(_, m)| m.share.is_some())
-            .map(|(&participant_id, _)| participant_id)
-            .collect();
+        let sending = |source| -> Vec<u16> {
+            (room.members.iter())
+                .filter(|(_, m)| m.video(source).is_some())
+                .map(|(&participant_id, _)| participant_id)
+                .collect()
+        };
+        let sharing = sending(VideoSource::Screen);
+        let filming = sending(VideoSource::Camera);
         for member in room.members.values() {
             if let Some(conn) = conns.get(&member.conn_id) {
                 conn.link
@@ -472,7 +476,7 @@ impl Voice {
                 state: state_now,
                 can_speak: true,
                 checked: Instant::now() - SPEAK_RECHECK,
-                share: None,
+                videos: [None, None],
                 watching: HashMap::new(),
             },
         );
@@ -494,6 +498,8 @@ impl Voice {
             participants,
             sharing,
             share_audio: true,
+            cameras: true,
+            filming,
         });
         if server_mute || server_deaf {
             conn.link.tell(ServerControl::ServerState {
@@ -925,7 +931,7 @@ impl Registry {
         // Participant IDs are reused: nobody may keep watching this one.
         room.members.remove(&participant_id);
         for member in room.members.values_mut() {
-            member.watching.remove(&participant_id);
+            member.watching.retain(|(id, _), _| *id != participant_id);
         }
         room.count_all_watchers(&self.conns);
         for member in room.members.values() {

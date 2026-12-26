@@ -852,6 +852,67 @@ async fn screen_shares_reach_only_watchers_in_the_room() {
     assert_eq!(stopped["d"]["participant_id"], alice_pid);
 }
 
+/// A camera and a screen share of the same person are watched, and end, each on their own.
+#[tokio::test]
+async fn cameras_go_beside_screen_shares() {
+    use hermes_proto::voice::{VideoHeader, VideoSource};
+    let server = start("voice-camera", RegistrationMode::Open).await;
+    let (owner, _, space_id) = server.owner().await;
+    let (alice, _) = server.member(&owner, &space_id, "alice").await;
+    let (bob, _) = server.member(&owner, &space_id, "bob").await;
+    let general = server.channel_id(&space_id, "General");
+    let (mut a, a_ready) = server.voice_join(&alice, &general).await;
+    let (mut b, _) = server.voice_join(&bob, &general).await;
+    assert_eq!(a_ready["cameras"], true);
+    let alice_pid = a_ready["participant_id"].as_u64().unwrap();
+    let camera = VideoHeader {
+        source: VideoSource::Camera,
+        keyframe: true,
+        ..VideoHeader::default()
+    };
+
+    a.send(json!({ "op": "share_start", "d": {} })).await;
+    b.recv_op("share_started").await;
+    let watch =
+        |op: &str| json!({ "op": op, "d": { "participant_id": alice_pid, "watching": true } });
+    b.send(watch("watch")).await;
+    a.recv_op("keyframe_requested").await;
+    // A share is no permission to film: the camera is off.
+    a.send_frame(camera, b"early").await;
+    assert!(b.recv_video(300).await.is_none());
+
+    a.send(json!({ "op": "camera_start", "d": {} })).await;
+    let started = b.recv_op("camera_started").await;
+    assert_eq!(started["d"]["participant_id"], alice_pid);
+    a.send_frame(camera, b"unwatched").await;
+    assert!(
+        b.recv_video(300).await.is_none(),
+        "only the screen is watched"
+    );
+    b.send(watch("watch_camera")).await;
+    a.recv_op("camera_keyframe_requested").await;
+    a.send_frame(camera, b"face").await;
+    let (header, payload) = b.recv_video(2000).await.expect("bob watches");
+    assert_eq!(
+        (header.source, &payload[..]),
+        (VideoSource::Camera, &b"face"[..])
+    );
+    assert_eq!(u64::from(header.sender_id), alice_pid);
+
+    let (carol, _) = server.member(&owner, &space_id, "carol").await;
+    let (_c, c_ready) = server.voice_join(&carol, &general).await;
+    assert_eq!(c_ready["filming"], json!([alice_pid]));
+
+    a.send(json!({ "op": "share_stop", "d": {} })).await;
+    b.recv_op("share_stopped").await;
+    a.send_frame(camera, b"still here").await;
+    assert_eq!(b.recv_video(2000).await.expect("goes on").1, b"still here");
+    a.send(json!({ "op": "camera_stop", "d": {} })).await;
+    b.recv_op("camera_stopped").await;
+    a.send_frame(camera, b"late").await;
+    assert!(b.recv_video(300).await.is_none());
+}
+
 #[tokio::test]
 async fn share_audio_reaches_only_watchers() {
     use hermes_proto::voice::AudioKind;

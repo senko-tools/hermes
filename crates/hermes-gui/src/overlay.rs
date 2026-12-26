@@ -19,6 +19,7 @@ pub enum Overlay {
     EmojiPicker,
     VolumeMenu,
     SharePicker,
+    Camera,
     Network,
     Unencrypted,
     SignOut,
@@ -42,7 +43,7 @@ pub enum Overlay {
 
 impl Overlay {
     /// Every overlay, in the order Escape closes them: what sits on top first.
-    pub const ESCAPE_ORDER: [Overlay; 27] = [
+    pub const ESCAPE_ORDER: [Overlay; 28] = [
         Overlay::KeysDialog,
         Overlay::Crop,
         Overlay::MediaFull,
@@ -51,6 +52,7 @@ impl Overlay {
         Overlay::EmojiPicker,
         Overlay::VolumeMenu,
         Overlay::SharePicker,
+        Overlay::Camera,
         Overlay::Network,
         Overlay::Unencrypted,
         Overlay::SignOut,
@@ -92,6 +94,7 @@ impl Shell {
             Overlay::EmojiPicker => self.emoji_picker.is_some() && !gone("emoji-picker-in"),
             Overlay::VolumeMenu => self.volume_menu.is_some() && !gone("volume-menu-in"),
             Overlay::SharePicker => self.share_menu.is_some() && !gone(crate::share_picker::ID),
+            Overlay::Camera => self.camera_dialog.is_some() && !gone(crate::camera_dialog::DIALOG),
             Overlay::Network => self.network_open.is_some() && !gone("network-in"),
             Overlay::Unencrypted => {
                 self.unencrypted_popup.is_some() && !gone(crate::unencrypted::POPUP)
@@ -143,6 +146,7 @@ impl Shell {
                 self.close_later("volume-menu-in", |s| s.volume_menu = None, cx);
             }
             Overlay::SharePicker => self.close_share_picker(cx),
+            Overlay::Camera => self.close_camera_dialog(cx),
             Overlay::Network => self.close_later("network-in", |s| s.network_open = None, cx),
             Overlay::Unencrypted => self.close_unencrypted_popup(cx),
             Overlay::SignOut => {
@@ -205,6 +209,6 @@ mod tests {
         }
         // Adding a variant without placing it here fails to compile in `overlay_open`'s
         // match, and this length keeps the two together.
-        assert_eq!(order.len(), 27);
+        assert_eq!(order.len(), 28);
     }
 }

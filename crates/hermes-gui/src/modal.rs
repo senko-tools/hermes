@@ -411,6 +411,7 @@ impl Shell {
         out.extend(self.render_volume_menu(cx));
         out.extend(self.render_profile(cx));
         out.extend(self.render_share_menu(cx));
+        out.extend(self.render_camera_dialog(cx));
         out.extend(self.render_command_bar(cx));
         out.extend(self.render_emoji_picker(cx));
         out.extend(self.render_crop(cx));

@@ -4,7 +4,6 @@
 //! for that call says so instead of drawing the call twice (share pictures are drawn in one
 //! window only). It closes when the call ends.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::{App, RenderImage, TitlebarOptions, WeakEntity, WindowOptions};
@@ -18,7 +17,7 @@ pub struct CallWindow {
     shell: WeakEntity<Shell>,
     key: ChannelKey,
     /// The share pictures this window drew last: freed from its GPU memory once replaced.
-    shown: HashMap<ChannelKey, Arc<RenderImage>>,
+    shown: Vec<Arc<RenderImage>>,
     /// Shown in Hermes' own title bar where the desktop draws none (`csd`).
     title: String,
 }
@@ -57,16 +56,15 @@ impl Render for CallWindow {
                 .child(div().relative().flex_1().min_h_0().child(page))
                 .children(shell.surface_layers(window, cx))
                 .child(shell.redraw_waker(cx));
-            let pictures: HashMap<ChannelKey, Arc<RenderImage>> = shell
-                .screens
-                .iter()
-                .map(|(key, share)| (key.clone(), share.image.clone()))
+            let pictures: Vec<Arc<RenderImage>> = (shell.screens.values())
+                .chain(shell.cameras.values())
+                .map(|share| share.image.clone())
                 .collect();
             (root.into_any_element(), pictures)
         });
         // Pictures this window drew that were replaced or ended leave its GPU memory.
-        for (key, old) in self.shown.drain() {
-            if pictures.get(&key).is_none_or(|now| !Arc::ptr_eq(now, &old)) {
+        for old in self.shown.drain(..) {
+            if !pictures.iter().any(|now| Arc::ptr_eq(now, &old)) {
                 let _ = window.drop_image(old);
             }
         }
@@ -209,7 +207,7 @@ fn open_call_window(shell: WeakEntity<Shell>, key: ChannelKey, title: String, cx
             CallWindow {
                 shell: main,
                 key,
-                shown: HashMap::new(),
+                shown: Vec::new(),
                 title: bar_title,
             }
         })

@@ -10,6 +10,13 @@ pub(super) const REKEY_SWITCH: Duration = Duration::from_millis(300);
 /// How long a failed key hand-out waits before trying again.
 pub(super) const REKEY_RETRY: Duration = Duration::from_secs(2);
 
+/// Which videos of a participant I receive.
+fn watched_of(s: &Session, from: u16) -> Vec<VideoSource> {
+    let screen = (s.watching.contains_key(&from)).then_some(VideoSource::Screen);
+    let camera = (s.watching_cameras.contains_key(&from)).then_some(VideoSource::Camera);
+    screen.into_iter().chain(camera).collect()
+}
+
 impl Core {
     /// Hands out a new sender key when who is in the room (or anyone's devices) changed. So someone
     /// who leaves cannot follow what comes after, and someone who joins cannot read what came before.
@@ -153,14 +160,9 @@ impl Core {
     pub(super) async fn receive_voice_key(self, generation: u64, from: u16, key: String) {
         let Some((inst, channel, sender, watching)) = self
             .with_session(generation, |s| {
-                s.participants.get(&from).map(|user| {
-                    (
-                        s.inst.clone(),
-                        s.channel,
-                        *user,
-                        s.watching.contains_key(&from),
-                    )
-                })
+                s.participants
+                    .get(&from)
+                    .map(|user| (s.inst.clone(), s.channel, *user, watched_of(s, from)))
             })
             .flatten()
         else {
@@ -198,8 +200,8 @@ impl Core {
                     .lock_any()
                     .add_received(from, key.generation, &seed);
                 // The picture could not be read until now.
-                if watching {
-                    self.request_keyframe(sender);
+                for source in watching {
+                    self.request_keyframe(sender, source);
                 }
                 self.emit(CoreEvent::ScreenShares);
             }

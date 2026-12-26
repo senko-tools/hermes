@@ -455,6 +455,15 @@ pub struct Shell {
     pub network_open: Option<crate::modal::PopupFrom>,
     /// The size of the voice room's tile area, as last drawn.
     pub room_area: Size<Pixels>,
+    /// My camera, on for the room or only for me (`camera_dialog`).
+    pub camera: Option<crate::screen::camera::Camera>,
+    pub camera_dialog: Option<crate::camera_dialog::CameraDialog>,
+    /// The latest picture of each camera I see, mine included.
+    pub cameras: HashMap<ChannelKey, Share>,
+    /// Whose cameras I receive now.
+    pub watched_cameras: HashSet<ChannelKey>,
+    /// They show small enough for their low layer.
+    pub cameras_small: bool,
     /// The share picker, while it is open.
     pub share_menu: Option<crate::share_picker::SharePicker>,
     /// Counts the picker's openings, so an old refresh loop stops.

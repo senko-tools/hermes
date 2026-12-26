@@ -22,7 +22,7 @@ use hermes_client_core::{InstanceId, VoiceStatus, view};
 
 use crate::assets::{self, icon};
 use crate::menu_entries::Target;
-use crate::shell::{Page, Shell};
+use crate::shell::{ChannelKey, Page, Shell};
 use crate::theme::{self, px};
 
 mod buttons;

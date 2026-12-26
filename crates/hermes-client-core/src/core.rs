@@ -119,6 +119,7 @@ pub enum CoreEvent {
     /// Someone needs a keyframe of your screen share (of its low layer if `low`): encode the
     /// next frame as one, or with `recovery` as a recovery frame if the encoder can.
     KeyframeRequested {
+        source: hermes_proto::voice::VideoSource,
         low: bool,
         recovery: bool,
     },

@@ -16,9 +16,11 @@ pub(super) const SCREEN_STATS_EVERY: Duration = Duration::from_secs(10);
 /// a request that came too soon after another).
 pub(super) const KEYFRAME_ASK_GAP: Duration = Duration::from_millis(500);
 
-/// One encoded frame of your own screen share.
+/// One encoded frame of your own screen share or camera.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ScreenFrame {
+    /// My screen or my camera.
+    pub source: VideoSource,
     pub keyframe: bool,
     /// The encoder keeps this frame as its long-term reference.
     pub reference: bool,
@@ -73,7 +75,7 @@ impl ShareDemand {
 /// Video frame streams' priority: below the control stream's (0).
 const VIDEO_PRIORITY: i32 = -1;
 
-/// A frame of someone else's screen share, for the UI's decoder.
+/// A frame of someone else's screen share or camera, for the UI's decoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteFrame {
     pub inst: InstanceId,
@@ -293,15 +295,131 @@ impl Core {
         Ok(self.voice().save_volumes()?)
     }
 
-    /// The picture of `user`'s share broke (a lost frame): ask them for a keyframe.
-    pub fn request_keyframe(&self, user: Id) {
+    /// Whether the voice server forwards cameras (newer servers do).
+    pub fn cameras_supported(&self) -> bool {
+        (self.voice().state().session.as_ref()).is_some_and(|s| s.cameras)
+    }
+
+    /// Turns my camera on in my voice room; frames go in with [`Core::send_screen_frame`]. The
+    /// server refuses without `STREAM` (the error arrives as [`CoreEvent::Error`]).
+    pub fn start_camera(&self) -> Result<()> {
+        {
+            let mut state = self.voice().state();
+            let session = (state.session.as_mut())
+                .filter(|s| s.connected_once)
+                .ok_or_else(|| CoreError::Refused("Join a voice channel first".into()))?;
+            if !session.cameras {
+                return Err(CoreError::Refused(
+                    "This server does not know cameras yet: it needs an update".into(),
+                ));
+            }
+            session.my_camera = true;
+            session.camera_demand = ShareDemand::default();
+            let _ = (session.control).send(ClientControl::CameraStart { low_layer: true });
+        }
+        self.emit(CoreEvent::ScreenShares);
+        Ok(())
+    }
+
+    pub fn stop_camera(&self) {
+        {
+            let mut state = self.voice().state();
+            let Some(session) = state.session.as_mut().filter(|s| s.my_camera) else {
+                return;
+            };
+            session.my_camera = false;
+            session.camera_demand = ShareDemand::default();
+            let _ = session.control.send(ClientControl::CameraStop {});
+        }
+        self.emit(CoreEvent::ScreenShares);
+    }
+
+    /// Whether my own camera is on for others.
+    pub fn camera_on(&self) -> bool {
+        (self.voice().state().session.as_ref()).is_some_and(|s| s.my_camera)
+    }
+
+    /// Who watches my camera; the default while it is off.
+    pub fn camera_demand(&self) -> ShareDemand {
+        (self.voice().state().session.as_ref())
+            .filter(|s| s.my_camera)
+            .map(|s| s.camera_demand)
+            .unwrap_or_default()
+    }
+
+    /// The others in my voice room whose camera is on.
+    pub fn cameras(&self) -> Vec<(InstanceId, Id)> {
+        let state = self.voice().state();
+        let Some(s) = state.session.as_ref() else {
+            return Vec::new();
+        };
+        let mut users: Vec<(InstanceId, Id)> = (s.filming.iter())
+            .filter_map(|pid| Some((s.inst.clone(), *s.participants.get(pid)?)))
+            .collect();
+        users.sort();
+        users
+    }
+
+    /// Receives exactly these users' cameras, each of the layer given; the rest are stopped.
+    pub fn watch_cameras(&self, users: &[(Id, VideoLayer)]) {
+        let mut state = self.voice().state();
+        let Some(s) = state.session.as_mut() else {
+            return;
+        };
+        let wanted: HashMap<u16, VideoLayer> = (s.participants.iter())
+            .filter(|(pid, _)| s.filming.contains(pid))
+            .filter_map(|(&pid, user)| {
+                let (_, layer) = users.iter().find(|(u, _)| u == user)?;
+                Some((pid, *layer))
+            })
+            .collect();
+        for (&participant_id, &layer) in &wanted {
+            if s.watching_cameras.get(&participant_id) != Some(&layer) {
+                let _ = s.control.send(ClientControl::WatchCamera {
+                    participant_id,
+                    watching: true,
+                    layer,
+                });
+            }
+        }
+        for &participant_id in s.watching_cameras.keys() {
+            if !wanted.contains_key(&participant_id) {
+                let _ = s.control.send(ClientControl::WatchCamera {
+                    participant_id,
+                    watching: false,
+                    layer: VideoLayer::High,
+                });
+            }
+        }
+        s.watching_cameras = wanted;
+    }
+
+    /// Whether my camera should skip a frame: its own wait too long, or my screen share's do, which
+    /// goes first.
+    pub fn camera_should_wait(&self, frame_interval: Duration) -> bool {
+        let now = Instant::now();
+        let Some(rtt) = lock(&self.voice().link).as_ref().map(|c| c.rtt()) else {
+            return true;
+        };
+        let behind = |track: &Mutex<SendTrack>, every: Duration| {
+            let mut stats = lock(track).snapshot(now);
+            stats.rtt = rtt;
+            stats.behind(every)
+        };
+        behind(&self.voice().camera_send, frame_interval)
+            || (self.sharing_screen() && behind(&self.voice().share_send, Duration::ZERO))
+    }
+
+    /// The picture of `user`'s share or camera broke (a lost frame): ask them for a keyframe.
+    pub fn request_keyframe(&self, user: Id, source: VideoSource) {
         let state = self.voice().state();
         let Some(s) = state.session.as_ref() else {
             return;
         };
-        if let Some((&pid, _)) = s.participants.iter().find(|(_, u)| **u == user) {
-            let _ = s.control.send(ClientControl::RequestKeyframe {
-                participant_id: pid,
+        if let Some((&participant_id, _)) = s.participants.iter().find(|(_, u)| **u == user) {
+            let _ = s.control.send(match source {
+                VideoSource::Screen => ClientControl::RequestKeyframe { participant_id },
+                VideoSource::Camera => ClientControl::RequestCameraKeyframe { participant_id },
             });
         }
     }
@@ -338,18 +456,21 @@ impl Core {
         }
     }
 
-    /// Queues one frame of my screen share. `false` when it was dropped (no share, or the
+    /// Queues one frame of my screen share or camera. `false` when it was dropped (no share, or the
     /// connection is behind): the next frame should be a keyframe.
     pub fn send_screen_frame(&self, frame: ScreenFrame) -> bool {
-        if !self.sharing_screen()
-            || frame.data.len() + voice::VIDEO_HEADER_LEN > voice::MAX_VIDEO_FRAME
-        {
+        let on = match frame.source {
+            VideoSource::Screen => self.sharing_screen(),
+            VideoSource::Camera => self.camera_on(),
+        };
+        if !on || frame.data.len() + voice::VIDEO_HEADER_LEN > voice::MAX_VIDEO_FRAME {
             return false;
         }
         let Some(out) = lock(&self.voice().screen_out).clone() else {
             return false;
         };
         let header = VideoHeader {
+            source: frame.source,
             keyframe: frame.keyframe,
             reference: frame.reference,
             recovery: frame.recovery,
@@ -372,7 +493,10 @@ impl Core {
         if data.len() > voice::MAX_VIDEO_FRAME {
             return false;
         }
-        let track = &self.voice().share_send;
+        let track = match frame.source {
+            VideoSource::Screen => &self.voice().share_send,
+            VideoSource::Camera => &self.voice().camera_send,
+        };
         let id = lock(track).queue(data.len(), Instant::now());
         if out.try_send((id, data)).is_err() {
             lock(track).done(id, Instant::now(), false);
@@ -407,7 +531,7 @@ impl Core {
     /// those of watched sharers to the sink.
     pub(super) async fn read_screen(self, conn: quinn::Connection, generation: u64) {
         let mut stats = TransportStats::new("received");
-        let mut holes: HashMap<u16, Instant> = HashMap::new();
+        let mut holes: HashMap<(u16, VideoSource), Instant> = HashMap::new();
         loop {
             let Ok(mut stream) = conn.accept_uni().await else {
                 return;
@@ -420,14 +544,15 @@ impl Core {
                 stats.failed += 1;
                 // Whose frame it was is unknown: every watched share may have a hole now.
                 let watched = self.with_session(generation, |s| {
-                    s.watching
-                        .keys()
-                        .filter_map(|id| Some((*id, *s.participants.get(id)?)))
+                    let screens = s.watching.keys().map(|id| (*id, VideoSource::Screen));
+                    let cameras = s.watching_cameras.keys();
+                    (screens.chain(cameras.map(|id| (*id, VideoSource::Camera))))
+                        .filter_map(|of| Some((of, *s.participants.get(&of.0)?)))
                         .collect::<Vec<_>>()
                 });
-                for (sender, user) in watched.unwrap_or_default() {
-                    holes.insert(sender, Instant::now());
-                    self.request_keyframe(user);
+                for (of, user) in watched.unwrap_or_default() {
+                    holes.insert(of, Instant::now());
+                    self.request_keyframe(user, of.1);
                 }
                 continue;
             };
@@ -437,11 +562,14 @@ impl Core {
             };
             stats.frame(data.len(), header.keyframe, begin.elapsed());
             let who = self.with_session(generation, |s| {
-                s.watching
-                    .contains_key(&header.sender_id)
-                    .then(|| s.participants.get(&header.sender_id).copied())
-                    .flatten()
-                    .map(|user| (s.inst.clone(), user))
+                match header.source {
+                    VideoSource::Screen => &s.watching,
+                    VideoSource::Camera => &s.watching_cameras,
+                }
+                .contains_key(&header.sender_id)
+                .then(|| s.participants.get(&header.sender_id).copied())
+                .flatten()
+                .map(|user| (s.inst.clone(), user))
             });
             let Some(Some((inst, user))) = who else {
                 stats.skipped += 1;
@@ -463,7 +591,7 @@ impl Core {
             };
             match past_hole(
                 &mut holes,
-                header.sender_id,
+                (header.sender_id, header.source),
                 header.keyframe,
                 Instant::now(),
             ) {
@@ -474,7 +602,7 @@ impl Core {
                 }
                 PastHole::SkipAndAsk => {
                     stats.skipped += 1;
-                    self.request_keyframe(user);
+                    self.request_keyframe(user, header.source);
                     continue;
                 }
             }
@@ -489,8 +617,8 @@ impl Core {
                 };
                 if sink.try_send(frame).is_err() {
                     stats.skipped += 1;
-                    holes.insert(header.sender_id, Instant::now());
-                    self.request_keyframe(user);
+                    holes.insert((header.sender_id, header.source), Instant::now());
+                    self.request_keyframe(user, header.source);
                 }
             }
             stats.maybe_log();
@@ -513,8 +641,8 @@ pub(super) enum PastHole {
 /// keyframe was last asked of them; their pictures wait for that keyframe, as the server's
 /// `resync` does for frames lost before they get here.
 pub(super) fn past_hole(
-    holes: &mut HashMap<u16, Instant>,
-    sender: u16,
+    holes: &mut HashMap<(u16, VideoSource), Instant>,
+    sender: (u16, VideoSource),
     keyframe: bool,
     now: Instant,
 ) -> PastHole {
@@ -595,18 +723,20 @@ impl TransportStats {
     }
 }
 
-/// Writes my screen share frames, one unidirectional stream each, in order. Each frame stays
-/// in `track` until the server has acknowledged all of it.
+/// Writes my screen share and camera frames, one unidirectional stream each, in order. Each frame
+/// stays in its track (by [`VideoSource`]) until the server has acknowledged all of it.
 pub(super) async fn write_screen(
     conn: quinn::Connection,
     mut frames: mpsc::Receiver<QueuedFrame>,
-    track: Arc<Mutex<SendTrack>>,
+    tracks: [Arc<Mutex<SendTrack>>; 2],
 ) {
     let mut stats = TransportStats::new("sent");
     while let Some((id, frame)) = frames.recv().await {
         let begin = Instant::now();
+        let header = VideoHeader::decode(&frame).unwrap_or_default();
+        let track = &tracks[header.source as usize];
         let Ok(mut stream) = conn.open_uni().await else {
-            lock(&track).done(id, Instant::now(), false);
+            lock(track).done(id, Instant::now(), false);
             return;
         };
         // Behind the control stream (keyframe requests, mute changes) when both have data.
@@ -614,8 +744,7 @@ pub(super) async fn write_screen(
         let _ = stream.set_priority(VIDEO_PRIORITY);
         if stream.write_all(&frame).await.is_ok() {
             let _ = stream.finish();
-            let keyframe = VideoHeader::decode(&frame).is_ok_and(|h| h.keyframe);
-            stats.frame(frame.len(), keyframe, begin.elapsed());
+            stats.frame(frame.len(), header.keyframe, begin.elapsed());
             let acked = stream.stopped();
             let track = track.clone();
             tokio::spawn(async move {
@@ -624,7 +753,7 @@ pub(super) async fn write_screen(
             });
         } else {
             stats.failed += 1;
-            lock(&track).done(id, Instant::now(), false);
+            lock(track).done(id, Instant::now(), false);
         }
         stats.maybe_log();
     }
@@ -801,20 +930,38 @@ mod tests {
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut holes = HashMap::new();
         // Nothing lost: everything passes.
-        assert_eq!(past_hole(&mut holes, 1, false, at(0)), PastHole::Pass);
+        assert_eq!(
+            past_hole(&mut holes, (1, VideoSource::Screen), false, at(0)),
+            PastHole::Pass
+        );
 
-        holes.insert(1, at(0));
-        assert_eq!(past_hole(&mut holes, 1, false, at(100)), PastHole::Skip);
+        holes.insert((1, VideoSource::Screen), at(0));
+        assert_eq!(
+            past_hole(&mut holes, (1, VideoSource::Screen), false, at(100)),
+            PastHole::Skip
+        );
         // Other sharers are not affected.
-        assert_eq!(past_hole(&mut holes, 2, false, at(100)), PastHole::Pass);
+        assert_eq!(
+            past_hole(&mut holes, (2, VideoSource::Screen), false, at(100)),
+            PastHole::Pass
+        );
         // Asks again now and then, not for every frame.
         assert_eq!(
-            past_hole(&mut holes, 1, false, at(500)),
+            past_hole(&mut holes, (1, VideoSource::Screen), false, at(500)),
             PastHole::SkipAndAsk
         );
-        assert_eq!(past_hole(&mut holes, 1, false, at(600)), PastHole::Skip);
+        assert_eq!(
+            past_hole(&mut holes, (1, VideoSource::Screen), false, at(600)),
+            PastHole::Skip
+        );
         // The keyframe ends the wait.
-        assert_eq!(past_hole(&mut holes, 1, true, at(700)), PastHole::Pass);
-        assert_eq!(past_hole(&mut holes, 1, false, at(720)), PastHole::Pass);
+        assert_eq!(
+            past_hole(&mut holes, (1, VideoSource::Screen), true, at(700)),
+            PastHole::Pass
+        );
+        assert_eq!(
+            past_hole(&mut holes, (1, VideoSource::Screen), false, at(720)),
+            PastHole::Pass
+        );
     }
 }

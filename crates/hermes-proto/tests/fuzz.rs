@@ -76,6 +76,7 @@ fn datagrams_never_panic() {
         recovery: true,
         low: true,
         codec: hermes_proto::voice::VideoCodec::Hevc,
+        source: hermes_proto::voice::VideoSource::Camera,
         ..video
     };
     let seeds = [

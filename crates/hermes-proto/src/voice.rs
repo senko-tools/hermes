@@ -79,6 +79,22 @@ pub enum ClientControl {
     RequestKeyframe {
         participant_id: u16,
     },
+    /// I turn my camera on (`STREAM`), beside a screen share or without one. These four only go to
+    /// a server that said `cameras` in `ready`; they work like their screen share counterparts.
+    CameraStart {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        low_layer: bool,
+    },
+    CameraStop {},
+    WatchCamera {
+        participant_id: u16,
+        watching: bool,
+        #[serde(default, skip_serializing_if = "VideoLayer::is_high")]
+        layer: VideoLayer,
+    },
+    RequestCameraKeyframe {
+        participant_id: u16,
+    },
     /// My sender key, sealed for participant `to` (a [`crate::e2ee::VoiceKey`] as JSON).
     VoiceKey {
         to: u16,
@@ -109,6 +125,12 @@ pub enum ServerControl {
         /// Older servers leave it out and drop them.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         share_audio: bool,
+        /// The server forwards cameras ([`PACKET_TYPE_CAMERA`]). Older servers leave it out.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cameras: bool,
+        /// Those of `participants` whose camera is on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        filming: Vec<u16>,
     },
     ParticipantJoined(Participant),
     ParticipantLeft {
@@ -162,6 +184,25 @@ pub enum ServerControl {
         /// The codec for the full layer: the best that every one of its watchers decodes.
         #[serde(default, skip_serializing_if = "VideoCodec::is_h264")]
         codec: VideoCodec,
+    },
+    /// The camera counterparts of `share_started`, `share_stopped`, `keyframe_requested` and
+    /// `share_watchers`. Clients that don't know cameras skip them.
+    CameraStarted {
+        participant_id: u16,
+    },
+    CameraStopped {
+        participant_id: u16,
+    },
+    CameraKeyframeRequested {
+        #[serde(default, skip_serializing_if = "VideoLayer::is_high")]
+        layer: VideoLayer,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        recovery: bool,
+    },
+    CameraWatchers {
+        count: u16,
+        #[serde(default)]
+        low: u16,
     },
     /// Someone's sender key, sealed for you (a [`crate::e2ee::VoiceKey`] as JSON).
     VoiceKey {
@@ -363,6 +404,9 @@ pub fn colon_hex(digest: &[u8]) -> String {
 // ---------------------------------------------------------------------------------------------
 
 pub const PACKET_TYPE_VIDEO: u8 = 2;
+/// A camera's frame: the same header and body as [`PACKET_TYPE_VIDEO`]. Clients and servers that
+/// predate cameras drop it (unknown type).
+pub const PACKET_TYPE_CAMERA: u8 = 4;
 pub const VIDEO_HEADER_LEN: usize = 12;
 /// Frames larger than this (header included) are dropped: room for a 4K keyframe.
 pub const MAX_VIDEO_FRAME: usize = 2 * 1024 * 1024;
@@ -440,13 +484,25 @@ impl VideoLayer {
     }
 }
 
-/// The header of a screen share frame. One frame (an H.264 access unit in Annex B form) is
+/// What a video shows. Someone can send both at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
+pub enum VideoSource {
+    #[default]
+    Screen,
+    Camera,
+}
+
+impl VideoSource {
+    pub const ALL: [VideoSource; 2] = [VideoSource::Screen, VideoSource::Camera];
+}
+
+/// The header of a screen share or camera frame. One frame (an H.264 access unit in Annex B form) is
 /// sent per QUIC unidirectional stream: the header, then the bitstream, then the end of the
 /// stream.
 ///
 /// ```text
 /// offset size field
-/// 0      1    version_and_type   high nibble = version (2), low nibble = type (2 = video)
+/// 0      1    version_and_type   high nibble = version (2), low nibble = type (2 = screen, 4 = camera)
 /// 1      1    flags              bit0 = keyframe, bit1 = reference, bit2 = recovery,
 ///                                bit3 = low layer, bits 4-5 = codec (0 H.264, 1 HEVC, 2 AV1)
 /// 2      2    sender_id          participant_id (the server overwrites it)
@@ -461,6 +517,7 @@ impl VideoLayer {
 /// Older clients leave these bits at 0 and ignore them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VideoHeader {
+    pub source: VideoSource,
     pub keyframe: bool,
     pub reference: bool,
     pub recovery: bool,
@@ -476,7 +533,11 @@ pub struct VideoHeader {
 impl VideoHeader {
     pub fn encode(&self) -> [u8; VIDEO_HEADER_LEN] {
         let mut out = [0u8; VIDEO_HEADER_LEN];
-        out[0] = (PACKET_VERSION << 4) | PACKET_TYPE_VIDEO;
+        let kind = match self.source {
+            VideoSource::Screen => PACKET_TYPE_VIDEO,
+            VideoSource::Camera => PACKET_TYPE_CAMERA,
+        };
+        out[0] = (PACKET_VERSION << 4) | kind;
         let flag = |on: bool, bit: u8| if on { bit } else { 0 };
         out[1] = flag(self.keyframe, FLAG_KEYFRAME)
             | flag(self.reference, FLAG_REFERENCE)
@@ -499,10 +560,11 @@ impl VideoHeader {
         if version != PACKET_VERSION {
             return Err(PacketError::BadVersion(version));
         }
-        let kind = data[0] & 0x0f;
-        if kind != PACKET_TYPE_VIDEO {
-            return Err(PacketError::UnknownType(kind));
-        }
+        let source = match data[0] & 0x0f {
+            PACKET_TYPE_VIDEO => VideoSource::Screen,
+            PACKET_TYPE_CAMERA => VideoSource::Camera,
+            other => return Err(PacketError::UnknownType(other)),
+        };
         let codec = match (data[1] & CODEC_MASK) >> CODEC_SHIFT {
             0 => VideoCodec::H264,
             1 => VideoCodec::Hevc,
@@ -510,6 +572,7 @@ impl VideoHeader {
             other => return Err(PacketError::UnknownCodec(other)),
         };
         let header = VideoHeader {
+            source,
             keyframe: data[1] & FLAG_KEYFRAME != 0,
             reference: data[1] & FLAG_REFERENCE != 0,
             recovery: data[1] & FLAG_RECOVERY != 0,
@@ -662,6 +725,8 @@ mod tests {
             }],
             sharing: vec![2],
             share_audio: true,
+            cameras: false,
+            filming: vec![],
         };
         let value = serde_json::to_value(&ready).unwrap();
         assert_eq!(value["d"]["participants"][0]["user_id"], "9");

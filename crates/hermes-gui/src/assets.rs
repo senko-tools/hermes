@@ -50,6 +50,8 @@ pub const MIC: &str = "microphone";
 pub const MIC_OFF: &str = "microphone-off";
 pub const HEADPHONES: &str = "headphones";
 pub const HEADPHONES_OFF: &str = "headphones-off";
+pub const VIDEO: &str = "video";
+pub const VIDEO_OFF: &str = "video-off";
 pub const MONITOR_SHARE: &str = "monitor-share";
 pub const OPEN_IN_NEW: &str = "open-in-new";
 /// A monitor with a cross on its screen: stop sharing (drawn for Hermes from MDI's monitor).

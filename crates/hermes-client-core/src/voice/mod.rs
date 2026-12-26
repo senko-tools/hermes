@@ -20,7 +20,7 @@ use hermes_proto::models::ChannelKind;
 use hermes_proto::permissions::Permissions;
 use hermes_proto::voice::{
     self, AudioKind, ClientControl, KickReason, Participant, ServerControl, VideoCodec,
-    VideoHeader, VideoLayer,
+    VideoHeader, VideoLayer, VideoSource,
 };
 use quinn::crypto::rustls::QuicClientConfig;
 use tokio::sync::{mpsc, oneshot};
@@ -117,6 +117,8 @@ pub(crate) struct Voice {
     screen_out: Mutex<Option<mpsc::Sender<QueuedFrame>>>,
     /// How far my share's frames have got (queued, on the wire, acknowledged).
     share_send: Arc<Mutex<SendTrack>>,
+    /// The same for my camera's.
+    camera_send: Arc<Mutex<SendTrack>>,
     /// Where others' screen share frames go (set by the UI).
     screen_sink: Arc<Mutex<Option<mpsc::Sender<RemoteFrame>>>>,
     state: Mutex<State>,
@@ -193,6 +195,16 @@ struct Session {
     watching: HashMap<u16, VideoLayer>,
     /// The server forwards share audio (`ready.share_audio`).
     share_audio: bool,
+    /// The server forwards cameras (`ready.cameras`).
+    cameras: bool,
+    /// Others in the room whose camera is on.
+    filming: HashSet<u16>,
+    /// The cameras I receive, and of which layer.
+    watching_cameras: HashMap<u16, VideoLayer>,
+    /// My own camera is on.
+    my_camera: bool,
+    /// Who watches it, once the server said.
+    camera_demand: ShareDemand,
     /// My own screen share runs.
     my_share: bool,
     /// What it can send, to start it again after a lost connection.
@@ -264,6 +276,7 @@ impl Voice {
             listeners,
             screen_out: Mutex::default(),
             share_send: Arc::default(),
+            camera_send: Arc::default(),
             screen_sink: Arc::default(),
             state: Mutex::default(),
             volumes: Arc::new(Mutex::new(volumes)),
@@ -932,6 +945,11 @@ impl Core {
                 sharing: HashSet::new(),
                 watching: HashMap::new(),
                 share_audio: false,
+                cameras: false,
+                filming: HashSet::new(),
+                watching_cameras: HashMap::new(),
+                my_camera: false,
+                camera_demand: ShareDemand::default(),
                 my_share: false,
                 my_caps: ShareCaps::default(),
                 my_watchers: None,
@@ -1087,10 +1105,14 @@ impl Core {
         let my_screen_out = screen_out.clone();
         *lock(&self.voice().screen_out) = Some(screen_out);
         lock(&self.voice().share_send).restart();
+        lock(&self.voice().camera_send).restart();
         let screen_writer = tokio::spawn(write_screen(
             conn.clone(),
             screen_frames,
-            self.voice().share_send.clone(),
+            [
+                self.voice().share_send.clone(),
+                self.voice().camera_send.clone(),
+            ],
         ));
         let screen_reader = tokio::spawn(self.clone().read_screen(conn.clone(), generation));
         let mut ping = tokio::time::interval(PING_INTERVAL);
@@ -1115,7 +1137,7 @@ impl Core {
                         break End::Lost("control stream closed".into());
                     };
                     match msg {
-                        ServerControl::Ready { participant_id, room_id, bitrate, participants, sharing, share_audio } => {
+                        ServerControl::Ready { participant_id, room_id, bitrate, participants, sharing, share_audio, cameras, filming } => {
                             authed = true;
                             let same_room = std::mem::replace(channel, room_id) == room_id;
                             self.on_ready(generation, participant_id, room_id, bitrate, participants);
@@ -1125,6 +1147,18 @@ impl Core {
                                 s.sharing = sharing.into_iter().collect();
                                 s.share_audio = share_audio;
                                 s.watching.clear();
+                                s.cameras = cameras;
+                                s.filming = filming.into_iter().collect();
+                                s.watching_cameras.clear();
+                                // As with the share: on again only in the room it was turned on in.
+                                let filmed = s.my_camera;
+                                s.my_camera = filmed && same_room && cameras;
+                                s.camera_demand = ShareDemand::default();
+                                if s.my_camera {
+                                    let _ = s.control.send(ClientControl::CameraStart {
+                                        low_layer: true,
+                                    });
+                                }
                                 let was = s.my_share;
                                 s.my_share = was && same_room;
                                 s.my_watchers = None;
@@ -1136,13 +1170,18 @@ impl Core {
                                         encodes: s.my_caps.encodes.clone(),
                                     });
                                 }
-                                was && !s.my_share
+                                (was && !s.my_share, filmed && !s.my_camera)
                             });
-                            if ended == Some(true) {
-                                self.emit(CoreEvent::Info(
-                                    "You were moved to another channel, so your screen share ended"
-                                        .into(),
-                                ));
+                            let ended = match ended.unwrap_or_default() {
+                                (true, true) => Some("screen share and camera"),
+                                (true, false) => Some("screen share"),
+                                (false, true) => Some("camera"),
+                                (false, false) => None,
+                            };
+                            if let Some(what) = ended {
+                                self.emit(CoreEvent::Info(format!(
+                                    "You were moved to another channel, so your {what} ended"
+                                )));
                             }
                             self.emit(CoreEvent::ScreenShares);
                         }
@@ -1164,6 +1203,7 @@ impl Core {
                         }
                         ServerControl::KeyframeRequested { layer, recovery } => {
                             self.emit(CoreEvent::KeyframeRequested {
+                                source: VideoSource::Screen,
                                 low: layer == VideoLayer::Low,
                                 recovery,
                             });
@@ -1175,6 +1215,34 @@ impl Core {
                                     s.my_low = low;
                                     s.my_codec = codec;
                                 }
+                            });
+                            self.emit(CoreEvent::ScreenShares);
+                        }
+                        ServerControl::CameraStarted { participant_id } => {
+                            self.with_session(generation, |s| s.filming.insert(participant_id));
+                            self.emit(CoreEvent::ScreenShares);
+                        }
+                        ServerControl::CameraStopped { participant_id } => {
+                            self.with_session(generation, |s| {
+                                s.filming.remove(&participant_id);
+                                s.watching_cameras.remove(&participant_id);
+                            });
+                            self.emit(CoreEvent::ScreenShares);
+                        }
+                        ServerControl::CameraKeyframeRequested { layer, recovery } => {
+                            self.emit(CoreEvent::KeyframeRequested {
+                                source: VideoSource::Camera,
+                                low: layer == VideoLayer::Low,
+                                recovery,
+                            });
+                        }
+                        ServerControl::CameraWatchers { count, low } => {
+                            self.with_session(generation, |s| {
+                                s.camera_demand = ShareDemand {
+                                    watchers: Some(count),
+                                    low: Some(low),
+                                    codec: VideoCodec::H264,
+                                };
                             });
                             self.emit(CoreEvent::ScreenShares);
                         }
@@ -1212,6 +1280,7 @@ impl Core {
                                 break End::Failed(message);
                             }
                             self.fail_pending(generation, message);
+                            self.video_refused(generation);
                         }
                     }
                 }
@@ -1375,8 +1444,10 @@ impl Core {
 
     fn on_left(&self, generation: u64, participant_id: u16) {
         let left = self.with_session(generation, |s| {
-            let shared = s.sharing.remove(&participant_id);
+            let filmed = s.filming.remove(&participant_id);
+            let shared = s.sharing.remove(&participant_id) || filmed;
             s.watching.remove(&participant_id);
+            s.watching_cameras.remove(&participant_id);
             let user = s.participants.remove(&participant_id);
             self.set_listeners(!s.participants.is_empty());
             (shared, user.map(|user| (s.inst.clone(), user)))
@@ -1399,6 +1470,31 @@ impl Core {
     }
 
     /// Fails a waiting `join_voice` with `message`.
+    /// The server refused something. A share or camera it has not answered for yet (it always says
+    /// how many watch) is what it refused: it ends, instead of being sent to nobody.
+    fn video_refused(&self, generation: u64) {
+        let (share, camera) = self
+            .with_session(generation, |s| {
+                // Servers that know no cameras say nothing about an accepted share either.
+                let share = s.cameras && s.my_share && s.my_watchers.is_none();
+                let camera = s.my_camera && s.camera_demand.watchers.is_none();
+                s.my_share &= !share;
+                s.my_camera &= !camera;
+                (share, camera)
+            })
+            .unwrap_or_default();
+        let what = match (share, camera) {
+            (false, false) => return,
+            (true, false) => "share your screen",
+            (false, true) => "use your camera",
+            (true, true) => "share your screen or use your camera",
+        };
+        self.emit(CoreEvent::Info(format!(
+            "You are not allowed to {what} in this channel"
+        )));
+        self.emit(CoreEvent::ScreenShares);
+    }
+
     fn fail_pending(&self, generation: u64, message: String) {
         self.with_session(generation, |s| {
             if let Some(pending) = s.pending.take() {

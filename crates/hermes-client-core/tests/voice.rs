@@ -13,6 +13,7 @@ use hermes_client_core::gateway::ConnStatus;
 use hermes_client_core::proto::api::{CreateInviteRequest, VoiceStatePatchRequest};
 use hermes_client_core::proto::id::Id;
 use hermes_client_core::proto::voice::VideoLayer;
+use hermes_client_core::proto::voice::VideoSource;
 use hermes_client_core::voice::{ScreenFrame, ShareCaps};
 use hermes_client_core::{Core, CoreEvent, CoreEvents, CoreOptions, InstanceId, VoiceStatus};
 use hermes_server::config::Config;
@@ -600,6 +601,85 @@ async fn screen_shares_flow_to_watchers() {
     assert_eq!(p.alice.share_watchers(), None);
     assert!(!p.alice.send_screen_frame(frame(true, 200)), "no share");
     eventually("the share ended", || p.bob.screen_sharers().is_empty()).await;
+}
+
+/// A camera goes beside a screen share, each to who watches it.
+#[tokio::test]
+async fn a_camera_goes_beside_a_screen_share() {
+    let mut p = pair("camera").await;
+    let (inst, general) = (p.inst.clone(), p.general);
+    let alice_id = me(&p.alice, &inst);
+    assert!(p.alice.start_camera().is_err(), "not in voice yet");
+    p.alice.join_voice(&inst, general).await.unwrap();
+    p.bob.join_voice(&inst, general).await.unwrap();
+    let (sink, mut frames) = tokio::sync::mpsc::channel(8);
+    p.bob.set_screen_sink(sink);
+    eventually("the keys to go around", || {
+        [&p.alice, &p.bob].iter().all(|core| {
+            core.voice_encryption()
+                .is_some_and(|e| e.ready && e.waiting.is_empty() && e.no_keys.is_empty())
+        })
+    })
+    .await;
+    assert!(p.alice.cameras_supported());
+    p.alice.start_camera().unwrap();
+    p.alice.start_screen_share(ShareCaps::default()).unwrap();
+    let alice = [(inst.clone(), alice_id)];
+    eventually("bob sees both", || {
+        p.bob.cameras() == alice && p.bob.screen_sharers() == alice
+    })
+    .await;
+    p.bob.watch_cameras(&[(alice_id, VideoLayer::Low)]);
+    eventually("bob watches the camera", || {
+        p.alice.camera_demand().wants_low()
+    })
+    .await;
+    assert_eq!(p.alice.share_watchers(), Some(0), "not the screen");
+    wait_for(&mut p.alice_events, "a keyframe request", |e| {
+        let camera = VideoSource::Camera;
+        matches!(e, CoreEvent::KeyframeRequested { source, low: true, .. } if *source == camera)
+    })
+    .await;
+    let frame = |source, data: &[u8]| ScreenFrame {
+        source,
+        keyframe: true,
+        low: source == VideoSource::Camera,
+        width: 640,
+        height: 360,
+        data: data.to_vec(),
+        ..ScreenFrame::default()
+    };
+    assert!(
+        p.alice
+            .send_screen_frame(frame(VideoSource::Screen, b"desk"))
+    );
+    assert!(
+        p.alice
+            .send_screen_frame(frame(VideoSource::Camera, b"face"))
+    );
+    let got = tokio::time::timeout(WAIT, frames.recv()).await.unwrap();
+    let got = got.unwrap();
+    assert_eq!(got.data, b"face", "only what bob watches");
+    assert_eq!(got.header.source, VideoSource::Camera);
+
+    // The share ends, the camera stays; a lost connection brings it back.
+    p.alice.stop_screen_share();
+    eventually("the share ended", || p.bob.screen_sharers().is_empty()).await;
+    p.alice.drop_voice_connection();
+    wait_for(&mut p.alice_events, "connected again", |e| {
+        matches!(e, CoreEvent::VoiceStatus(VoiceStatus::Reconnecting { .. }))
+    })
+    .await;
+    eventually("the camera is back", || {
+        p.alice.camera_on() && p.bob.cameras() == alice
+    })
+    .await;
+    p.alice.stop_camera();
+    eventually("the camera is off", || p.bob.cameras().is_empty()).await;
+    assert!(
+        !p.alice
+            .send_screen_frame(frame(VideoSource::Camera, b"face"))
+    );
 }
 
 /// Pushes a screen share's worth of data through a real local server, with no capture or codec

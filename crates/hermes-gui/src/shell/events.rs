@@ -2,6 +2,7 @@
 //! instances, clocks, and the window coming and going.
 
 use super::*;
+use hermes_client_core::proto::voice::VideoSource;
 
 impl Shell {
     /// Hands the core's events to the UI thread, all that have queued up at once.
@@ -168,11 +169,22 @@ impl Shell {
             } => self.incoming_call(inst, channel, caller, cx),
             CoreEvent::CallRingStopped { inst, channel } => self.call_ring_stopped(&inst, channel),
             CoreEvent::CallDeclined { inst, user, .. } => self.call_declined(&inst, user, cx),
-            CoreEvent::KeyframeRequested { low, recovery } => {
-                if let Some(capture) = &self.capture {
-                    capture.request_keyframe(low, recovery);
+            CoreEvent::KeyframeRequested {
+                source,
+                low,
+                recovery,
+            } => match source {
+                VideoSource::Screen => {
+                    if let Some(capture) = &self.capture {
+                        capture.request_keyframe(low, recovery);
+                    }
                 }
-            }
+                VideoSource::Camera => {
+                    if let Some(camera) = &self.camera {
+                        camera.request_keyframe(low);
+                    }
+                }
+            },
             CoreEvent::VoiceStatus(_) => self.update_tray_voice(),
             // One closable notice when the trouble starts; the buttons show it while it lasts.
             CoreEvent::DeviceIssue { input, issue } => {

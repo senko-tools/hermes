@@ -186,6 +186,7 @@ impl Shell {
                 cx.notify();
             }));
         let share = self.share_voice_button("panel-share", cx);
+        let camera = self.camera_voice_button("panel-camera", cx);
         // The panel is narrow: its Leave keeps its square.
         let leave = self.leave_voice_button("panel-leave", false, cx);
         Some(
@@ -211,6 +212,7 @@ impl Shell {
                                     .flex()
                                     .items_center()
                                     .gap(px(4.))
+                                    .children(camera)
                                     .child(share)
                                     .child(leave)
                                     .into_any_element(),
@@ -395,6 +397,30 @@ impl Shell {
         )
     }
 
+    /// My camera, where the server forwards cameras: a preview first, or off when it is on.
+    pub(super) fn camera_voice_button(
+        &self,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.core.cameras_supported() {
+            return None;
+        }
+        Some(self.voice_button(
+            VoiceButton {
+                id,
+                glyphs: (assets::VIDEO, assets::VIDEO),
+                look: Look::plain(theme::accent()),
+                on: self.core.camera_on(),
+                tips: ("Turn on your camera".into(), "Turn off your camera".into()),
+                hover: OnHover::Stop(assets::VIDEO_OFF),
+                warning: None,
+            },
+            cx.listener(|this, _, _, cx| this.camera_button(cx)),
+            cx,
+        ))
+    }
+
     /// Leave, which fills red under the pointer; `grow`: it also grows into a pill with its name.
     pub(super) fn leave_voice_button(
         &self,
@@ -437,6 +463,7 @@ impl Shell {
                     .border_1()
                     .border_color(theme::border())
                     .shadow_lg()
+                    .children(self.camera_voice_button("bar-camera", cx))
                     .child(self.hug_target(self.share_voice_button("bar-share", cx)))
                     .child(
                         div()

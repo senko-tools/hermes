@@ -1909,6 +1909,7 @@ struct StreamKeys {
     voice: ChaCha20Poly1305,
     share: ChaCha20Poly1305,
     video: ChaCha20Poly1305,
+    camera: ChaCha20Poly1305,
     /// Tells keys apart without giving them away.
     id: [u8; 16],
 }
@@ -1930,6 +1931,7 @@ impl StreamKeys {
             voice: key(b"hermes-e2ee/v1/voice"),
             share: key(b"hermes-e2ee/v1/share-audio"),
             video: key(b"hermes-e2ee/v1/video"),
+            camera: key(b"hermes-e2ee/v1/camera"),
         }
     }
 
@@ -1938,6 +1940,7 @@ impl StreamKeys {
             Stream::Voice => &self.voice,
             Stream::Share => &self.share,
             Stream::Video => &self.video,
+            Stream::Camera => &self.camera,
         }
     }
 }
@@ -1947,6 +1950,18 @@ enum Stream {
     Voice,
     Share,
     Video,
+    Camera,
+}
+
+impl Stream {
+    /// Which video a frame header says it is. The type is sealed with the frame, so the server
+    /// cannot pass a camera off as a screen.
+    fn of_video(header: &[u8; VIDEO_HEADER_LEN]) -> Stream {
+        match header[0] & 0x0f {
+            hermes_proto::voice::PACKET_TYPE_CAMERA => Stream::Camera,
+            _ => Stream::Video,
+        }
+    }
 }
 
 impl From<AudioKind> for Stream {
@@ -1962,7 +1977,7 @@ impl From<AudioKind> for Stream {
 struct SendKey {
     generation: u8,
     keys: StreamKeys,
-    counters: [u64; 3],
+    counters: [u64; 4],
 }
 
 impl SendKey {
@@ -2108,7 +2123,7 @@ impl VoiceCrypto {
         self.send = Some(SendKey {
             generation,
             keys: StreamKeys::derive(seed),
-            counters: [0; 3],
+            counters: [0; 4],
         });
     }
 
@@ -2206,15 +2221,16 @@ impl VoiceCrypto {
         Some((kind, header.sender_id, open.encode_as(kind, opus)))
     }
 
-    /// Seals a screen share frame (`header` in clear, as the server needs it to forward).
+    /// Seals a screen share or camera frame (`header` in clear, as the server needs it to forward).
     pub fn seal_video(&mut self, header: &[u8; VIDEO_HEADER_LEN], frame: &[u8]) -> Option<Vec<u8>> {
         let send = self.send.as_mut()?;
-        let (prefix, nonce) = send.next(Stream::Video);
+        let stream = Stream::of_video(header);
+        let (prefix, nonce) = send.next(stream);
         let mut aad = video_aad(header);
         aad.extend_from_slice(&prefix);
         let sealed = send
             .keys
-            .video
+            .of(stream)
             .encrypt(
                 &nonce.into(),
                 Payload {
@@ -2230,7 +2246,7 @@ impl VoiceCrypto {
         Some(out)
     }
 
-    /// Opens a screen share frame: `data` is everything after the header.
+    /// Opens a screen share or camera frame: `data` is everything after the header.
     pub fn open_video(
         &self,
         sender: u16,
@@ -2241,8 +2257,9 @@ impl VoiceCrypto {
         let keys = self.recv.get(&sender)?.get(&prefix[0])?;
         let mut aad = video_aad(header);
         aad.extend_from_slice(prefix);
+        let stream = Stream::of_video(header);
         let frame = keys
-            .video
+            .of(stream)
             .decrypt(
                 &nonce_of(prefix).into(),
                 Payload {
@@ -2251,7 +2268,7 @@ impl VoiceCrypto {
                 },
             )
             .ok()?;
-        self.fresh(keys, Stream::Video, prefix).then_some(frame)
+        self.fresh(keys, stream, prefix).then_some(frame)
     }
 }
 
@@ -2922,6 +2939,39 @@ mod tests {
         assert!(
             b.open_video(3, &flipped, &wire[VIDEO_HEADER_LEN..])
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn a_camera_has_its_own_key_and_cannot_pass_for_a_screen() {
+        use hermes_proto::voice::{VideoHeader, VideoSource};
+        let (mut a, b) = keyed_pair();
+        let header = |source| {
+            VideoHeader {
+                source,
+                keyframe: true,
+                width: 640,
+                height: 360,
+                ..Default::default()
+            }
+            .encode()
+        };
+        let (screen, camera) = (header(VideoSource::Screen), header(VideoSource::Camera));
+        let sealed = a.seal_video(&camera, b"a face").unwrap();
+        let body = &sealed[VIDEO_HEADER_LEN..];
+        // Both streams count from zero: the same number under another key is no repeat.
+        let share = a.seal_video(&screen, b"a desk").unwrap();
+        assert_eq!(
+            body[..SEAL_PREFIX],
+            share[VIDEO_HEADER_LEN..][..SEAL_PREFIX]
+        );
+        assert!(b.open_video(3, &screen, body).is_none());
+        assert_eq!(b.open_video(3, &camera, body).unwrap(), b"a face");
+        assert!(b.open_video(3, &camera, body).is_none(), "a repeat");
+        assert_eq!(
+            b.open_video(3, &screen, &share[VIDEO_HEADER_LEN..])
+                .unwrap(),
+            b"a desk"
         );
     }
 

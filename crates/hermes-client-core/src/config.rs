@@ -622,6 +622,8 @@ pub struct Voice {
     pub media_volume: f64,
     /// Sound and video files play silently.
     pub media_muted: bool,
+    /// The camera to use (the system's name for it); empty = the first one.
+    pub camera: String,
     /// The screen to share (its system name); empty = the primary one.
     pub share_screen: String,
     /// Linux (Wayland): the desktop's token for what was shared last, so the next share skips
@@ -691,6 +693,7 @@ impl Default for Voice {
             sounds_volume: 0.6,
             media_volume: 1.0,
             media_muted: false,
+            camera: String::new(),
             share_screen: String::new(),
             share_restore_token: String::new(),
             share_resolution: ShareResolution::P1080,

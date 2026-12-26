@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hermes_proto::ErrorCode;
+use hermes_proto::voice::VideoSource;
 use hermes_proto::voice::{
     self, ALPN, ClientControl, IDLE_TIMEOUT_MS, KEEP_ALIVE_MS, ServerControl,
 };
@@ -305,6 +306,8 @@ async fn write_video(
             return;
         };
         // Behind the control stream when both have data (voice datagrams go first anyway).
+        // Cameras too, not behind screen shares: the client reads frames in order, so one that is
+        // held back would hold up all after it. They give way by not being sent at all.
         let _ = stream.set_priority(-1);
         if stream.write_all(&frame).await.is_err() {
             backlog.done(id);
@@ -439,23 +442,17 @@ fn handle(
             None
         }
         ClientControl::ShareStart { low_layer, encodes } => {
-            match voice.share_start(state, conn_id, low_layer, encodes) {
-                Ok(()) => None,
-                Err(ShareError::NotInRoom) => Some((
-                    error(ErrorCode::BadRequest, "Join a voice room before sharing"),
-                    false,
-                )),
-                Err(ShareError::NoPermission) => Some((
-                    error(
-                        ErrorCode::MissingPermission,
-                        "You cannot share your screen in this channel",
-                    ),
-                    false,
-                )),
-            }
+            start_video(state, conn_id, VideoSource::Screen, low_layer, encodes)
+        }
+        ClientControl::CameraStart { low_layer } => {
+            start_video(state, conn_id, VideoSource::Camera, low_layer, Vec::new())
         }
         ClientControl::ShareStop {} => {
-            voice.share_stop(conn_id);
+            voice.share_stop(conn_id, VideoSource::Screen);
+            None
+        }
+        ClientControl::CameraStop {} => {
+            voice.share_stop(conn_id, VideoSource::Camera);
             None
         }
         ClientControl::Watch {
@@ -463,17 +460,58 @@ fn handle(
             watching,
             layer,
         } => {
-            voice.watch(conn_id, participant_id, watching, layer);
+            let screen = VideoSource::Screen;
+            voice.watch(conn_id, participant_id, screen, watching, layer);
+            None
+        }
+        ClientControl::WatchCamera {
+            participant_id,
+            watching,
+            layer,
+        } => {
+            let camera = VideoSource::Camera;
+            voice.watch(conn_id, participant_id, camera, watching, layer);
             None
         }
         ClientControl::RequestKeyframe { participant_id } => {
-            voice.keyframe_wanted(conn_id, participant_id);
+            voice.keyframe_wanted(conn_id, participant_id, VideoSource::Screen);
+            None
+        }
+        ClientControl::RequestCameraKeyframe { participant_id } => {
+            voice.keyframe_wanted(conn_id, participant_id, VideoSource::Camera);
             None
         }
         ClientControl::VoiceKey { to, key } => {
             voice.relay_key(conn_id, to, key);
             None
         }
+    }
+}
+
+/// Starts a screen share or camera, or says why not.
+fn start_video(
+    state: &AppState,
+    conn_id: ConnId,
+    source: VideoSource,
+    low_layer: bool,
+    encodes: Vec<voice::VideoCodec>,
+) -> Option<(ServerControl, bool)> {
+    match (state.voice).share_start(state, conn_id, source, low_layer, encodes) {
+        Ok(()) => None,
+        Err(ShareError::NotInRoom) => Some((
+            error(ErrorCode::BadRequest, "Join a voice room before sharing"),
+            false,
+        )),
+        Err(ShareError::NoPermission) => Some((
+            error(
+                ErrorCode::MissingPermission,
+                match source {
+                    VideoSource::Screen => "You cannot share your screen in this channel",
+                    VideoSource::Camera => "You cannot use your camera in this channel",
+                },
+            ),
+            false,
+        )),
     }
 }
 

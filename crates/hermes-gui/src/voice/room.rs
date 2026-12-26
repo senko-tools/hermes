@@ -134,7 +134,9 @@ impl Shell {
         let enlarged = self
             .enlarged_share
             .as_ref()
-            .filter(|(i, user)| *i == inst && self.screens.contains_key(&(i.clone(), *user)))
+            .filter(|key| {
+                key.0 == inst && (self.screens.contains_key(key) || self.cameras.contains_key(key))
+            })
             .map(|(_, user)| *user);
         let shown: Vec<&Participant> = people
             .iter()
@@ -150,7 +152,10 @@ impl Shell {
             let key = (inst.clone(), p.user);
             match self.screens.get(&key) {
                 Some(share) if popped != Some(&key) => share_aspect(share),
-                _ => ASPECT,
+                Some(_) => ASPECT,
+                None => {
+                    (self.filling_camera(&key, p.volume.is_none())).map_or(ASPECT, share_aspect)
+                }
             }
         };
         // One tile alone has the room to itself, in its own shape.
@@ -169,6 +174,12 @@ impl Shell {
         };
         let overflows = enlarged.is_none()
             && shown.len().div_ceil(cols.max(1)) as f32 * (tile_size.1 + TILE_GAP) > area.1 + 1.;
+        if let Some(latest) = &self.screen_latest {
+            latest.set_camera_size(
+                (tile_size.0 * self.scale) as u32,
+                (tile_size.1 * self.scale) as u32,
+            );
+        }
         // A popped-out share's window says how large it shows instead.
         if let Some(latest) = self
             .screen_latest
@@ -270,6 +281,13 @@ impl Shell {
             )
     }
 
+    /// The camera that fills this person's tile: not beside a screen share I see, nor on my own tile
+    /// while I share (it says who watches); there it is a small inset.
+    fn filling_camera(&self, key: &ChannelKey, own: bool) -> Option<&crate::screen::Share> {
+        let beside = self.screens.contains_key(key) || (own && self.core.sharing_screen());
+        self.cameras.get(key).filter(|_| !beside)
+    }
+
     /// Shows or hides the numbers on screen share tiles (all of them, and the pop-out's).
     fn share_stats_button(&self, user: Id, cx: &mut Context<Self>) -> impl IntoElement {
         let on = !self.config.voice.share_stats;
@@ -324,7 +342,47 @@ impl Shell {
             .popped_out
             .as_ref()
             .is_some_and(|(key, _)| *key == share_key);
+        let camera = self.cameras.get(&share_key);
+        let filling = self.filling_camera(&share_key, own);
         let content: AnyElement = match picture {
+            None if filling.is_some() => div()
+                .relative()
+                .size_full()
+                .children(filling.map(|camera| {
+                    img(camera.image.clone())
+                        .size_full()
+                        .rounded(radius)
+                        .object_fit(gpui_kit::ObjectFit::Contain)
+                }))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(8.))
+                        .left(px(8.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(theme::radius_small())
+                        .bg(theme::scrim())
+                        .child(name_row),
+                )
+                .when(sharing, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(8.))
+                            .left(px(8.))
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(theme::radius_small())
+                            .bg(theme::scrim())
+                            .text_size(theme::caption_size())
+                            .child(match watched {
+                                true => "Loading their screen…",
+                                false => "Sharing their screen · click to watch",
+                            }),
+                    )
+                })
+                .into_any_element(),
             // Their screen fills the tile; the name stays readable on a dark badge.
             Some(frame) => {
                 let stop = share_key.clone();
@@ -548,7 +606,23 @@ impl Shell {
         });
         let target = Target::Member(inst.clone(), space, p.user);
         let click_key = share_key.clone();
-        let has_picture = picture.is_some();
+        let has_picture = picture.is_some() || filling.is_some();
+        // Beside a share: small, in the corner nothing else uses.
+        let inset = camera.filter(|_| filling.is_none()).map(|camera| {
+            let width = (tile.0 * 0.26).clamp(72., 320.);
+            div()
+                .absolute()
+                .bottom(px(8.))
+                .right(px(8.))
+                .w(px(width))
+                .h(px(width / share_aspect(camera)))
+                .child(
+                    img(camera.image.clone())
+                        .size_full()
+                        .rounded(theme::radius_small())
+                        .object_fit(gpui_kit::ObjectFit::Contain),
+                )
+        });
         let user = p.user;
         // The ring thickens and turns green on a spring while they speak, over the content, so
         // nothing inside moves.
@@ -582,6 +656,7 @@ impl Shell {
                 gpui_kit::Animation::new(theme::fade() * 2).with_easing(gpui_kit::ease_out_quint()),
                 |d, t| d.opacity(t),
             ))
+            .children(inset)
             .child(ring)
             // A click on a share I do not watch starts watching it; on a share enlarges it, and
             // on the enlarged one goes back to everyone.

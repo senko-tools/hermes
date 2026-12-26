@@ -51,6 +51,8 @@ pub struct Encoder {
     fps: f32,
     /// The upload limit (bits per second).
     max_bitrate: Option<u32>,
+    /// A camera's picture, with this bitrate, rather than a screen.
+    camera: Option<u32>,
     /// Reused for every frame.
     yuv: YUVBuffer,
 }
@@ -68,7 +70,24 @@ impl Encoder {
         fps: f32,
         max_bitrate: Option<u32>,
     ) -> Result<Encoder, String> {
-        let bits = bitrate(width, height, fps).min(max_bitrate.unwrap_or(u32::MAX));
+        Self::with(width, height, fps, max_bitrate, None)
+    }
+
+    /// For a camera, at `bits` per second.
+    pub fn camera(width: u32, height: u32, fps: f32, bits: u32) -> Result<Encoder, String> {
+        Self::with(width, height, fps, None, Some(bits))
+    }
+
+    fn with(
+        width: u32,
+        height: u32,
+        fps: f32,
+        max_bitrate: Option<u32>,
+        camera: Option<u32>,
+    ) -> Result<Encoder, String> {
+        let bits = camera
+            .unwrap_or_else(|| bitrate(width, height, fps))
+            .min(max_bitrate.unwrap_or(u32::MAX));
         // H.264 4:2:0 needs even sizes (the YUV buffer would panic on odd ones).
         if width < 2 || height < 2 || width % 2 + height % 2 != 0 {
             return Err(format!(
@@ -76,11 +95,15 @@ impl Encoder {
             ));
         }
         let config = EncoderConfig::new()
-            .usage_type(UsageType::ScreenContentRealTime)
+            .usage_type(match camera {
+                Some(_) => UsageType::CameraVideoRealTime,
+                None => UsageType::ScreenContentRealTime,
+            })
             .rate_control_mode(RateControlMode::Bitrate)
             .bitrate(BitRate::from_bps(bits))
             .max_frame_rate(FrameRate::from_hz(fps))
-            .skip_frames(false)
+            // A camera on a thin link rather misses a picture than goes over its bitrate.
+            .skip_frames(camera.is_some())
             // The middle mode: the fastest one breaks up text while scrolling. A CPU that cannot
             // keep up drops pictures (the share log counts them as dropped by a busy encoder).
             .complexity(Complexity::Medium)
@@ -96,13 +119,16 @@ impl Encoder {
             size: (width, height),
             fps,
             max_bitrate,
+            camera,
             yuv: YUVBuffer::new(width as usize, height as usize),
         })
     }
 
     /// What it needs for its size and frame rate, within the upload limit.
     pub fn full_bitrate(&self) -> u32 {
-        bitrate(self.size.0, self.size.1, self.fps).min(self.max_bitrate.unwrap_or(u32::MAX))
+        self.camera
+            .unwrap_or_else(|| bitrate(self.size.0, self.size.1, self.fps))
+            .min(self.max_bitrate.unwrap_or(u32::MAX))
     }
 
     /// Follows what the link carries: `bits` per second, for `fps` frames of them. Without a
@@ -150,7 +176,7 @@ impl Encoder {
     ) -> Result<Option<(Vec<u8>, bool)>, String> {
         let size = (frame.width, frame.height);
         if size != self.size {
-            *self = Encoder::new(size.0, size.1, self.fps, self.max_bitrate)?;
+            *self = Encoder::with(size.0, size.1, self.fps, self.max_bitrate, self.camera)?;
             keyframe = true;
         }
         if keyframe {

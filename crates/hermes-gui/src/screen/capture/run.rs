@@ -536,7 +536,7 @@ pub(super) fn run_hardware(
     use super::estimate::{ESTIMATE_FLOOR, ESTIMATE_LOW_FOR, ESTIMATE_SETTLE, Estimate, Verdict};
     use crate::screen::gpu_convert::{GpuConvert, Nv12};
     use crate::screen::mf_encode::{FrameKind, MfEncoder};
-    use hermes_client_core::proto::voice::VideoCodec;
+    use hermes_client_core::proto::voice::{VideoCodec, VideoSource};
     use hermes_client_core::voice::ScreenFrame;
 
     /// Keyframe requests within this window beyond the first mean watchers are losing frames.
@@ -815,6 +815,7 @@ pub(super) fn run_hardware(
                         reference_at = None;
                     }
                     let sent = core.send_screen_frame(ScreenFrame {
+                        source: VideoSource::Screen,
                         keyframe: out.keyframe,
                         reference: out.reference,
                         recovery: out.recovery,
@@ -1133,7 +1134,7 @@ impl LowLayer {
         stats: &Stats,
     ) -> Result<(), String> {
         use crate::screen::mf_encode::FrameKind;
-        use hermes_client_core::proto::voice::VideoCodec;
+        use hermes_client_core::proto::voice::{VideoCodec, VideoSource};
         use hermes_client_core::voice::ScreenFrame;
         self.unwanted_since = None;
         let now = Instant::now();
@@ -1183,6 +1184,7 @@ impl LowLayer {
                 self.reference_at = None;
             }
             let sent = core.send_screen_frame(ScreenFrame {
+                source: VideoSource::Screen,
                 keyframe: out.keyframe,
                 reference: out.reference,
                 recovery: out.recovery,
