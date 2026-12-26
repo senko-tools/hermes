@@ -512,8 +512,11 @@ impl Core {
             .lock_any()
             .live_devices(keys.me)
             .iter()
+            // The account's own key pair is no device, also just after it was deleted.
             .any(|d| {
-                d.device_id != keys.identity.device_id() && Some(&d.device_id) != inbox.as_ref()
+                d.device_id != keys.identity.device_id()
+                    && d.vouch.is_none()
+                    && Some(&d.device_id) != inbox.as_ref()
             });
         Some(!others)
     }

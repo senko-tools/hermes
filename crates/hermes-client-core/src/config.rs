@@ -374,6 +374,8 @@ pub struct General {
     pub folded_settings: Vec<String>,
     /// Shows what only developers and admins need, such as copying IDs from menus.
     pub developer_mode: bool,
+    /// While a screen reader runs: new messages of the open chat are read out as they come.
+    pub read_new_messages: bool,
     /// Experimental: a call and chats can open in windows of their own.
     pub experimental_windows: bool,
     /// The chats that had windows of their own when Hermes closed, as `account/channel`.
@@ -454,6 +456,7 @@ impl Default for General {
             ask_where_to_save: false,
             folded_settings: Vec::new(),
             developer_mode: false,
+            read_new_messages: true,
             experimental_windows: false,
             chat_windows: Vec::new(),
             sign_ins_in_folder: false,

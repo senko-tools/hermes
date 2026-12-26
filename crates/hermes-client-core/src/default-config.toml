@@ -53,6 +53,8 @@ download_dir = ""
 ask_where_to_save = false
 # Show what only developers need, such as copying IDs from menus.
 developer_mode = false
+# While a screen reader runs: read out new messages of the open chat as they come.
+read_new_messages = true
 # Experimental: a call and chats can open in windows of their own.
 experimental_windows = false
 # Portable mode only: keep sign-ins and encryption keys in tokens.toml in this folder instead of
