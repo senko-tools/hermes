@@ -91,6 +91,15 @@ impl Error {
         }
     }
 
+    /// Whether the server, or a proxy before it, has trouble that may pass: it said neither yes
+    /// nor no.
+    pub fn is_temporary(&self) -> bool {
+        match self {
+            Error::Network(_) | Error::Decode(_) => true,
+            Error::Api(e) => matches!(e.code, ErrorCode::RateLimited | ErrorCode::Internal),
+        }
+    }
+
     /// Whether retrying later may succeed (the request may not have reached the server).
     pub fn is_network(&self) -> bool {
         matches!(self, Error::Network(_))

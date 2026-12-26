@@ -655,10 +655,8 @@ impl Shell {
                 )
             })
             .collect();
-        if layers != self.watched_now {
-            self.core.watch_screens(&layers);
-            self.watched_now = layers;
-        }
+        // Told each time: the core compares, and forgets what was watched with every connection.
+        self.core.watch_screens(&layers);
         let gone: Vec<(InstanceId, Id)> = self
             .screens
             .keys()

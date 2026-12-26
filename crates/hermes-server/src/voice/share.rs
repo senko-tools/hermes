@@ -143,6 +143,35 @@ impl VideoBacklog {
     }
 }
 
+/// How many frames of a layer may still come now.
+#[derive(Debug, Clone, Copy)]
+struct FrameRate {
+    tokens: f64,
+    refilled: Instant,
+}
+
+impl FrameRate {
+    fn new() -> FrameRate {
+        FrameRate {
+            tokens: f64::from(voice::VIDEO_BURST),
+            refilled: Instant::now(),
+        }
+    }
+
+    /// Takes one frame; `false` when there are too many.
+    fn take(&mut self, now: Instant) -> bool {
+        let since = now.duration_since(self.refilled).as_secs_f64();
+        self.tokens = (self.tokens + since * f64::from(voice::MAX_VIDEO_FPS))
+            .min(f64::from(voice::VIDEO_BURST));
+        self.refilled = now;
+        let left = self.tokens >= 1.0;
+        if left {
+            self.tokens -= 1.0;
+        }
+        left
+    }
+}
+
 /// A running screen share.
 #[derive(Debug)]
 pub(super) struct Share {
@@ -150,9 +179,9 @@ pub(super) struct Share {
     checked: Instant,
     /// A token bucket for [`voice::MAX_VIDEO_FPS`]: refills at that rate up to
     /// [`voice::VIDEO_BURST`] frames; a frame costs one. Unlike a fixed one-second window, a
-    /// sharer at exactly the limit never loses a frame to timer jitter.
-    tokens: f64,
-    refilled: Instant,
+    /// sharer at exactly the limit never loses a frame to timer jitter. One for each layer: the
+    /// small picture comes beside the large one.
+    rate: [FrameRate; 2],
     /// The same for share audio datagrams ([`voice::MAX_SHARE_AUDIO_RATE`]).
     audio_tokens: f64,
     audio_refilled: Instant,
@@ -245,8 +274,7 @@ impl Share {
             told: None,
             can_stream: true,
             checked: Instant::now() - SPEAK_RECHECK,
-            tokens: f64::from(voice::VIDEO_BURST),
-            refilled: Instant::now(),
+            rate: [FrameRate::new(); 2],
             audio_tokens: f64::from(voice::SHARE_AUDIO_BURST),
             audio_refilled: Instant::now(),
             last_keyframe_request: [None; 2],
@@ -491,10 +519,7 @@ impl Voice {
         }
         let low_layer = share.low_layer;
         let now = Instant::now();
-        share.tokens = (share.tokens
-            + now.duration_since(share.refilled).as_secs_f64() * f64::from(voice::MAX_VIDEO_FPS))
-        .min(f64::from(voice::VIDEO_BURST));
-        share.refilled = now;
+        let in_time = share.rate[layer_index(layer)].take(now);
         share.stats.frames_in += 1;
         share.stats.bytes_in += frame.len() as u64;
         if header.keyframe {
@@ -502,7 +527,7 @@ impl Voice {
         } else if header.recovery {
             share.stats.recoveries_in += 1;
         }
-        if share.tokens < 1.0 {
+        if !in_time {
             share.stats.over_rate += 1;
             for member in room.members.values_mut() {
                 if let Some(w) = member.watching.get_mut(&participant_id)
@@ -514,7 +539,6 @@ impl Voice {
             room.request_keyframe(conns, participant_id, layer);
             return;
         }
-        share.tokens -= 1.0;
         voice::set_video_sender_id(&mut frame, participant_id);
         let frame = Bytes::from(frame);
         let (mut forwarded, mut lost, mut behind, mut skipped, mut watchers) = (0, 0, 0, 0, 0);
@@ -806,5 +830,23 @@ mod backlog_tests {
         assert!(backlog.behind(at(1000), rtt));
         backlog.done(second);
         assert!(!backlog.behind(at(5000), rtt));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layer_may_send_as_many_frames_as_it_should_and_no_more() {
+        let start = Instant::now();
+        let kept = |fps: u32| {
+            let mut rate = FrameRate::new();
+            (0..fps * 10)
+                .filter(|n| rate.take(start + Duration::from_secs(1) * *n / fps))
+                .count() as u32
+        };
+        assert_eq!(kept(voice::MAX_VIDEO_FPS), voice::MAX_VIDEO_FPS * 10);
+        assert!(kept(2 * voice::MAX_VIDEO_FPS) <= voice::MAX_VIDEO_FPS * 10 + voice::VIDEO_BURST);
     }
 }

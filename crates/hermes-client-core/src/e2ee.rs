@@ -1904,6 +1904,8 @@ struct StreamKeys {
     voice: ChaCha20Poly1305,
     share: ChaCha20Poly1305,
     video: ChaCha20Poly1305,
+    /// Tells keys apart without giving them away.
+    id: [u8; 16],
 }
 
 impl StreamKeys {
@@ -1915,7 +1917,11 @@ impl StreamKeys {
                 .expect("32 bytes is a valid length");
             ChaCha20Poly1305::new(&(*out).into())
         };
+        let mut id = [0u8; 16];
+        hk.expand(b"hermes-e2ee/v1/voice-key-id", &mut id)
+            .expect("16 bytes is a valid length");
         StreamKeys {
+            id,
             voice: key(b"hermes-e2ee/v1/voice"),
             share: key(b"hermes-e2ee/v1/share-audio"),
             video: key(b"hermes-e2ee/v1/video"),
@@ -1980,9 +1986,21 @@ pub struct VoiceCrypto {
     /// By participant, then generation.
     recv: HashMap<u16, BTreeMap<u8, StreamKeys>>,
     next_generation: u8,
-    /// What has been received, by participant, generation and stream.
-    seen: std::sync::Mutex<HashMap<(u16, u8, u8), ReplayWindow>>,
+    seen: std::sync::Mutex<Seen>,
 }
+
+/// What has been received, by key and stream. Not by participant and generation: whoever joins
+/// again may get both a second time, and their new packets are no repeats. It is kept when a key
+/// goes, so that a recorded key and what was said with it cannot be played again.
+#[derive(Default)]
+struct Seen {
+    windows: HashMap<([u8; 16], u8), ReplayWindow>,
+    /// The oldest first.
+    order: std::collections::VecDeque<([u8; 16], u8)>,
+}
+
+/// How many keys and streams are remembered.
+const SEEN_KEPT: usize = 4096;
 
 /// Which recent packet numbers of a stream have been seen, so that one recorded earlier cannot be
 /// played again.
@@ -2026,15 +2044,21 @@ impl ReplayWindow {
 }
 
 impl VoiceCrypto {
-    /// Whether this packet of `sender`'s stream has not been seen before.
-    fn fresh(&self, sender: u16, stream: Stream, prefix: &[u8; SEAL_PREFIX]) -> bool {
+    /// Whether this packet of the stream with these keys has not been seen before.
+    fn fresh(&self, keys: &StreamKeys, stream: Stream, prefix: &[u8; SEAL_PREFIX]) -> bool {
         let mut counter = [0u8; 8];
         counter[2..].copy_from_slice(&prefix[1..]);
-        self.seen
-            .lock_any()
-            .entry((sender, prefix[0], stream as u8))
-            .or_default()
-            .accept(u64::from_be_bytes(counter))
+        let of = (keys.id, stream as u8);
+        let mut seen = self.seen.lock_any();
+        if !seen.windows.contains_key(&of) {
+            seen.order.push_back(of);
+            if seen.order.len() > SEEN_KEPT
+                && let Some(old) = seen.order.pop_front()
+            {
+                seen.windows.remove(&old);
+            }
+        }
+        (seen.windows.entry(of).or_default()).accept(u64::from_be_bytes(counter))
     }
 }
 
@@ -2162,7 +2186,7 @@ impl VoiceCrypto {
                 },
             )
             .ok()?;
-        if !self.fresh(header.sender_id, kind.into(), prefix) {
+        if !self.fresh(keys, kind.into(), prefix) {
             return None;
         }
         let len = u16::from_be_bytes([*plain.get(2)?, *plain.get(3)?]) as usize;
@@ -2222,7 +2246,7 @@ impl VoiceCrypto {
                 },
             )
             .ok()?;
-        self.fresh(sender, Stream::Video, prefix).then_some(frame)
+        self.fresh(keys, Stream::Video, prefix).then_some(frame)
     }
 }
 
@@ -2802,6 +2826,45 @@ mod tests {
             b.add_received(3, g, &s);
         }
         assert!(b.open_audio(&wire).is_none(), "long gone");
+    }
+
+    /// The server gives the lowest free participant number, and every start of the app counts its
+    /// keys from 0: whoever comes back can have the same of both.
+    #[test]
+    fn who_joins_again_is_heard_at_once() {
+        let mut b = VoiceCrypto::default();
+        let talk = |b: &VoiceCrypto, a: &mut VoiceCrypto, packets: u16| {
+            (0..packets)
+                .filter(|n| {
+                    let mut wire = a.seal_audio(&voice(*n, b"opus")).unwrap();
+                    set_sender_id(&mut wire, 3);
+                    b.open_audio(&wire).is_some()
+                })
+                .count()
+        };
+        let mut before = VoiceCrypto::default();
+        let (g, first) = before.new_key();
+        before.use_key(g, &first);
+        b.add_received(3, g, &first);
+        let mut recorded = before.seal_audio(&voice(0, b"opus")).unwrap();
+        set_sender_id(&mut recorded, 3);
+        assert!(b.open_audio(&recorded).is_some());
+        assert_eq!(talk(&b, &mut before, 500), 500);
+        b.remove_participant(3);
+        let mut after = VoiceCrypto::default();
+        let (again, seed) = after.new_key();
+        assert_eq!(again, g);
+        after.use_key(again, &seed);
+        b.add_received(3, again, &seed);
+        assert_eq!(
+            talk(&b, &mut after, 50),
+            50,
+            "heard from the first packet on"
+        );
+        // A server that sends the old key and a recorded packet again gets nothing played.
+        b.reset();
+        b.add_received(3, g, &first);
+        assert!(b.open_audio(&recorded).is_none());
     }
 
     #[test]

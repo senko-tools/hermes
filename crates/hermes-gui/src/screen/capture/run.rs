@@ -168,7 +168,7 @@ pub(super) fn run_window(
             // Closed: the share ends.
             Err(err) => {
                 tracing::info!("window share: the window is gone ({err})");
-                core.stop_screen_share();
+                core.end_screen_share(WINDOW_GONE);
                 return;
             }
         }
@@ -300,9 +300,136 @@ pub(super) trait GpuSource {
     ) -> Result<Option<crate::screen::dxgi::GpuShot>, ShotError>;
     /// Opens the capture again after [`ShotError::Lost`].
     fn reopen(&mut self) -> Result<(), String>;
+    /// The system name of the screen it takes; `None` for a window.
+    fn screen(&self) -> Option<String>;
     /// What the stats call it, before "GPU, <encoder>".
     fn kind(&self) -> &'static str;
 }
+
+/// How long a capture that was lost may fail to open before the share takes another way.
+#[cfg(windows)]
+const REOPEN_FOR: Duration = Duration::from_secs(10);
+/// How long a shared screen may be missing: a dock or a mode change takes it away for a moment.
+#[cfg(windows)]
+const SCREEN_GONE_AFTER: Duration = Duration::from_secs(5);
+
+/// What became of a lost capture.
+#[cfg(windows)]
+#[derive(Debug, PartialEq)]
+pub(super) enum Reopened {
+    Yes,
+    /// The share is over: stopped, or its screen is gone.
+    Ended,
+    /// It does not come back this way.
+    Failed(String),
+}
+
+/// What the wait in [`open_again`] can see and do; tests make it up.
+#[cfg(windows)]
+pub(super) trait Surroundings {
+    /// The share still runs.
+    fn sharing(&self) -> bool;
+    /// The screen is still connected.
+    fn screen_there(&self) -> bool;
+    /// Windows shows its own desktop: an admin prompt, the lock screen. Nothing can be captured.
+    fn secure(&self) -> bool;
+    /// Waits a moment, and says how long.
+    fn wait(&self) -> Duration;
+}
+
+/// Opens a lost capture again: at once if possible, after an admin prompt or a locked screen for as
+/// long as those last. `Ended` once the screen is gone.
+#[cfg(windows)]
+pub(super) fn open_again(
+    around: &impl Surroundings,
+    mut open: impl FnMut() -> Result<(), String>,
+) -> Reopened {
+    let (mut failing, mut missing) = (Duration::ZERO, Duration::ZERO);
+    loop {
+        let waited = around.wait();
+        if !around.sharing() {
+            return Reopened::Ended;
+        }
+        let err = match open() {
+            Ok(()) => return Reopened::Yes,
+            Err(err) => err,
+        };
+        if around.screen_there() {
+            missing = Duration::ZERO;
+        } else {
+            missing += waited;
+            if missing >= SCREEN_GONE_AFTER {
+                return Reopened::Ended;
+            }
+            continue;
+        }
+        if around.secure() {
+            failing = Duration::ZERO;
+        } else {
+            failing += waited;
+            if failing >= REOPEN_FOR {
+                return Reopened::Failed(err);
+            }
+        }
+    }
+}
+
+/// The real surroundings of a share of the screen with this name (or of a window).
+#[cfg(windows)]
+struct Desktop<'a> {
+    core: &'a Core,
+    stop: &'a AtomicBool,
+    screen: Option<String>,
+}
+
+#[cfg(windows)]
+impl Surroundings for Desktop<'_> {
+    fn sharing(&self) -> bool {
+        !self.stop.load(Ordering::Relaxed) && self.core.sharing_screen()
+    }
+
+    fn screen_there(&self) -> bool {
+        self.screen.as_deref().is_none_or(screen_connected)
+    }
+
+    #[allow(unsafe_code)]
+    fn secure(&self) -> bool {
+        use windows::Win32::System::StationsAndDesktops::{
+            CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop,
+        };
+        // SAFETY: plain calls; the handle is closed. It can't be opened while Windows' own
+        // desktop takes the input.
+        unsafe {
+            match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) {
+                Ok(desktop) => {
+                    let _ = CloseDesktop(desktop);
+                    false
+                }
+                Err(_) => true,
+            }
+        }
+    }
+
+    fn wait(&self) -> Duration {
+        let wait = Duration::from_millis(250);
+        std::thread::sleep(wait);
+        wait
+    }
+}
+
+/// Whether the screen with this name is connected. One without a name is taken to be.
+#[cfg(windows)]
+fn screen_connected(name: &str) -> bool {
+    name.is_empty()
+        || xcap::Monitor::all()
+            .is_ok_and(|all| all.iter().any(|m| m.name().ok().as_deref() == Some(name)))
+}
+
+/// What the sharer is told when the shared screen is gone.
+#[cfg(windows)]
+const SCREEN_GONE: &str = "The screen you shared was disconnected, so the share ended";
+#[cfg(windows)]
+const WINDOW_GONE: &str = "The window you shared was closed, so the share ended";
 
 /// A screen through Desktop Duplication.
 #[cfg(windows)]
@@ -340,6 +467,10 @@ impl GpuSource for ScreenSource {
         Ok(())
     }
 
+    fn screen(&self) -> Option<String> {
+        Some(self.name.clone())
+    }
+
     fn kind(&self) -> &'static str {
         ""
     }
@@ -370,6 +501,10 @@ impl GpuSource for crate::screen::wgc::WindowCapture {
     fn reopen(&mut self) -> Result<(), String> {
         *self = self.open_again()?;
         Ok(())
+    }
+
+    fn screen(&self) -> Option<String> {
+        None
     }
 
     fn kind(&self) -> &'static str {
@@ -481,8 +616,19 @@ pub(super) fn run_hardware(
             Err(ShotError::Lost) => {
                 // A mode change, the secure desktop or a lost device: start over (the size may
                 // have changed; a new device needs a new encoder).
-                std::thread::sleep(Duration::from_millis(200));
-                source.reopen()?;
+                let around = Desktop {
+                    core,
+                    stop,
+                    screen: source.screen(),
+                };
+                match open_again(&around, || source.reopen()) {
+                    Reopened::Yes => {}
+                    Reopened::Ended => {
+                        core.end_screen_share(SCREEN_GONE);
+                        return Ok(());
+                    }
+                    Reopened::Failed(err) => return Err(err),
+                }
                 convert = None;
                 encoder = None;
                 last = None;
@@ -494,7 +640,7 @@ pub(super) fn run_hardware(
             // Closed: the share ends.
             Err(ShotError::Closed) => {
                 tracing::info!("window share: the window is gone");
-                core.stop_screen_share();
+                core.end_screen_share(WINDOW_GONE);
                 return Ok(());
             }
             Err(ShotError::Other(err)) => return Err(err),
@@ -1107,6 +1253,7 @@ pub(super) fn run_software(
     let mut last_sent = Instant::now();
     let mut stats_since = Instant::now();
     let mut idle = false;
+    let mut gone_since: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) && core.sharing_screen() {
         // Nobody watches: frames would go nowhere, so nothing is captured or encoded. The
         // duplication stays open, so the first watcher gets a picture (a keyframe) at once.
@@ -1135,10 +1282,22 @@ pub(super) fn run_software(
                     Ok(shot) => shot,
                     Err(crate::screen::dxgi::Error::Lost) => {
                         // A mode change or the secure desktop: start over.
-                        std::thread::sleep(Duration::from_millis(200));
-                        match crate::screen::dxgi::Duplicator::open(&name) {
-                            Ok(fresh) => *duplicator = fresh,
-                            Err(err) => {
+                        let around = Desktop {
+                            core,
+                            stop,
+                            screen: Some(name.clone()),
+                        };
+                        let opened = open_again(&around, || {
+                            *duplicator = crate::screen::dxgi::Duplicator::open(&name)?;
+                            Ok(())
+                        });
+                        match opened {
+                            Reopened::Yes => {}
+                            Reopened::Ended => {
+                                core.end_screen_share(SCREEN_GONE);
+                                return;
+                            }
+                            Reopened::Failed(err) => {
                                 tracing::warn!("screen share: duplication lost ({err}); using GDI");
                                 source = Source::Gdi;
                             }
@@ -1162,6 +1321,14 @@ pub(super) fn run_software(
                 Err(err) => {
                     tracing::warn!("screen capture: {err}");
                     std::thread::sleep(Duration::from_millis(500));
+                    if screen_connected(&name) {
+                        gone_since = None;
+                    } else if gone_since.get_or_insert_with(Instant::now).elapsed()
+                        >= SCREEN_GONE_AFTER
+                    {
+                        core.end_screen_share(SCREEN_GONE);
+                        return;
+                    }
                     None
                 }
             },
@@ -1397,4 +1564,72 @@ pub(super) fn log_stats(stats: &Stats, over: Duration, (w, h): (u32, u32), fps: 
         s.held,
         s.bytes as f64 * 8.0 / 1000.0 / s.secs,
     );
+}
+
+#[cfg(all(test, windows))]
+mod reopen_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// Each wait counts a second; what is there depends on how many went by.
+    struct Story<'a> {
+        now: Cell<u64>,
+        screen: &'a dyn Fn(u64) -> bool,
+        secure: &'a dyn Fn(u64) -> bool,
+        sharing: &'a dyn Fn(u64) -> bool,
+    }
+
+    impl Surroundings for Story<'_> {
+        fn sharing(&self) -> bool {
+            (self.sharing)(self.now.get())
+        }
+        fn screen_there(&self) -> bool {
+            (self.screen)(self.now.get())
+        }
+        fn secure(&self) -> bool {
+            (self.secure)(self.now.get())
+        }
+        fn wait(&self) -> Duration {
+            self.now.set(self.now.get() + 1);
+            Duration::from_secs(1)
+        }
+    }
+
+    fn told(
+        screen: &dyn Fn(u64) -> bool,
+        secure: &dyn Fn(u64) -> bool,
+        sharing: &dyn Fn(u64) -> bool,
+        opens: &dyn Fn(u64) -> bool,
+    ) -> (Reopened, u64) {
+        let story = Story {
+            now: Cell::new(0),
+            screen,
+            secure,
+            sharing,
+        };
+        let end = open_again(&story, || {
+            opens(story.now.get()).then_some(()).ok_or("no".to_owned())
+        });
+        (end, story.now.get())
+    }
+
+    #[test]
+    fn a_lost_capture_comes_back_or_says_why_not() {
+        let (yes, no) = (|_: u64| true, |_: u64| false);
+        // An hour behind the lock screen.
+        let locked = told(&yes, &|t| t < 3600, &yes, &|t| t >= 3600);
+        assert_eq!(locked, (Reopened::Yes, 3600));
+        // A dock that takes the screen away for a moment.
+        let docked = told(&|t| t > 3, &no, &yes, &|t| t > 3);
+        assert_eq!(docked, (Reopened::Yes, 4));
+        // Unplugged for good.
+        assert_eq!(told(&no, &no, &yes, &no).0, Reopened::Ended);
+        // Stopped meanwhile.
+        assert_eq!(told(&yes, &yes, &|t| t < 9, &no), (Reopened::Ended, 9));
+        // The screen is there, but not this way any more.
+        assert!(matches!(
+            told(&yes, &no, &yes, &no),
+            (Reopened::Failed(_), 10)
+        ));
+    }
 }

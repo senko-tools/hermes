@@ -486,6 +486,45 @@ async fn reconnects_after_a_lost_connection() {
     let _ = &mut p.bob_events;
 }
 
+/// My share goes on after a lost connection, and who watched it can watch it again.
+#[tokio::test]
+async fn a_share_goes_on_after_a_lost_connection() {
+    let mut p = pair("share-again").await;
+    let (inst, general) = (p.inst.clone(), p.general);
+    let alice_id = me(&p.alice, &inst);
+    p.alice.join_voice(&inst, general).await.unwrap();
+    p.bob.join_voice(&inst, general).await.unwrap();
+    p.alice.start_screen_share(ShareCaps::default()).unwrap();
+    let shared = || p.bob.screen_sharers() == [(inst.clone(), alice_id)];
+    eventually("bob sees the share", shared).await;
+    let watch = || p.bob.watch_screens(&[(alice_id, VideoLayer::High)]);
+    watch();
+    eventually("bob watches", || p.alice.share_watchers() == Some(1)).await;
+
+    for (core, events) in [(&p.alice, &mut p.alice_events), (&p.bob, &mut p.bob_events)] {
+        while events.try_recv().is_some() {}
+        core.drop_voice_connection();
+        wait_for(events, "lost", |e| {
+            matches!(e, CoreEvent::VoiceStatus(VoiceStatus::Reconnecting { .. }))
+        })
+        .await;
+        wait_for(events, "connected again", |e| {
+            matches!(e, CoreEvent::VoiceStatus(VoiceStatus::Connected { .. }))
+        })
+        .await;
+        eventually("the share is still there", || {
+            p.alice.sharing_screen() && p.bob.screen_sharers() == [(inst.clone(), alice_id)]
+        })
+        .await;
+        // The app says it again whenever it draws.
+        eventually("bob watches again", || {
+            p.bob.watch_screens(&[(alice_id, VideoLayer::High)]);
+            p.alice.share_watchers() == Some(1)
+        })
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn screen_shares_flow_to_watchers() {
     let mut p = pair("share").await;

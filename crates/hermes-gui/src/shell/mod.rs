@@ -463,8 +463,6 @@ pub struct Shell {
     /// Additions other people make (`plugins`).
     pub plugins: crate::plugins::Plugins,
     pub watching_shares: HashSet<ChannelKey>,
-    /// What the core was last told to receive, and of which layer.
-    pub watched_now: Vec<(Id, hermes_client_core::proto::voice::VideoLayer)>,
     /// Shares in the voice room show small enough for their low layer.
     pub shares_small: bool,
     pub screen_latest: Option<Arc<Latest>>,

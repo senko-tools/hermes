@@ -100,6 +100,7 @@ impl Core {
             session.my_watchers = None;
             session.my_low = None;
             session.my_codec = VideoCodec::H264;
+            session.my_caps = caps.clone();
             session.control.clone()
         };
         let _ = control.send(ClientControl::ShareStart {
@@ -117,9 +118,12 @@ impl Core {
             .voice()
             .state()
             .session
-            .as_ref()
+            .as_mut()
             .filter(|s| s.my_share)
-            .map(|s| s.control.clone());
+            .map(|s| {
+                s.my_caps = caps.clone();
+                s.control.clone()
+            });
         if let Some(control) = control {
             let _ = control.send(ClientControl::ShareStart {
                 low_layer: caps.low_layer,
@@ -162,6 +166,14 @@ impl Core {
         if let Some(control) = control {
             let _ = control.send(ClientControl::ShareStop {});
             self.emit(CoreEvent::ScreenShares);
+        }
+    }
+
+    /// Ends my share for a reason that is not the user's own, and tells them.
+    pub fn end_screen_share(&self, why: &str) {
+        if self.sharing_screen() {
+            self.stop_screen_share();
+            self.emit(CoreEvent::Info(why.to_owned()));
         }
     }
 

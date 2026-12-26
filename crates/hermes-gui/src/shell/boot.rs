@@ -200,7 +200,6 @@ impl Shell {
             enlarged_share: None,
             watching_shares: HashSet::new(),
             plugins: Default::default(),
-            watched_now: Vec::new(),
             shares_small: false,
             screen_latest: None,
             popped_out: None,

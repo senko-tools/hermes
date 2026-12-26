@@ -5,7 +5,7 @@
 //!
 //! One voice session at a time. It owns one QUIC connection, reused when switching rooms on the
 //! same instance. A lost connection is retried with a fresh `/voice/join` for the same channel,
-//! up to [`RECONNECT_ATTEMPTS`] times with backoff.
+//! for up to [`RECONNECT_FOR`] with backoff.
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -46,7 +46,10 @@ use screen::*;
 pub use screen::{RemoteFrame, ScreenFrame, ShareCaps, ShareDemand, ShareSendStats};
 pub use transport::*;
 
-pub const RECONNECT_ATTEMPTS: u32 = 5;
+/// How long a lost call keeps trying to come back: a router starting again, a server update.
+pub const RECONNECT_FOR: Duration = Duration::from_secs(5 * 60);
+/// The longest wait between two tries.
+const RECONNECT_CAP: Duration = Duration::from_secs(8);
 /// How long `join_voice` waits for the server's `ready`.
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -192,6 +195,8 @@ struct Session {
     share_audio: bool,
     /// My own screen share runs.
     my_share: bool,
+    /// What it can send, to start it again after a lost connection.
+    my_caps: ShareCaps,
     /// How many watch my share (`share_watchers`); `None` until the server says, which an older
     /// server never does: then frames are always sent.
     my_watchers: Option<u16>,
@@ -915,6 +920,7 @@ impl Core {
                 watching: HashMap::new(),
                 share_audio: false,
                 my_share: false,
+                my_caps: ShareCaps::default(),
                 my_watchers: None,
                 my_low: None,
                 my_codec: VideoCodec::H264,
@@ -954,8 +960,9 @@ impl Core {
         generation: u64,
         mut control: mpsc::UnboundedReceiver<ClientControl>,
     ) {
-        // Rejoins that never got a connection in a row: REST may work while QUIC does not.
-        let mut failed_in_a_row = 0;
+        // Since when there is no connection, and the tries since then: REST may work while QUIC
+        // does not.
+        let mut lost: Option<(Instant, u32)> = None;
         loop {
             let end = self
                 .connection(&mut channel, &join, generation, &mut control)
@@ -974,19 +981,11 @@ impl Core {
                 }
                 End::Failed(message) | End::Lost(message) => {
                     tracing::info!("voice connection lost: {message}");
-                    if never_connected {
-                        failed_in_a_row += 1;
-                    } else {
-                        failed_in_a_row = 0;
+                    if !never_connected {
+                        lost = None;
                     }
-                    if failed_in_a_row > RECONNECT_ATTEMPTS {
-                        self.session_ended(
-                            generation,
-                            Some("Voice connection lost (is UDP blocked?)".into()),
-                        );
-                        return;
-                    }
-                    match self.rejoin(&inst, channel, generation).await {
+                    let lost = lost.get_or_insert_with(|| (Instant::now(), 0));
+                    match self.rejoin(&inst, channel, generation, lost).await {
                         Some(next) => join = next,
                         None => {
                             self.session_ended(
@@ -1002,13 +1001,22 @@ impl Core {
     }
 
     /// Fresh `/voice/join` tokens for `channel`, with backoff (spread out so that a whole room
-    /// does not come back at the same moment). `None` when giving up.
-    async fn rejoin(&self, inst: &str, channel: Id, generation: u64) -> Option<VoiceJoinResponse> {
+    /// does not come back at the same moment). `None` when giving up. `lost`: since when, and how
+    /// many tries there were.
+    async fn rejoin(
+        &self,
+        inst: &str,
+        channel: Id,
+        generation: u64,
+        (since, attempt): &mut (Instant, u32),
+    ) -> Option<VoiceJoinResponse> {
         *lock(&self.voice().link) = None;
-        for attempt in 1..=RECONNECT_ATTEMPTS {
-            self.set_status(generation, VoiceStatus::Reconnecting { attempt })?;
+        while since.elapsed() < RECONNECT_FOR {
+            *attempt += 1;
+            let tries = *attempt;
+            self.set_status(generation, VoiceStatus::Reconnecting { attempt: tries })?;
             let delay =
-                crate::retry::backoff(attempt, Duration::from_millis(500), Duration::MAX, 0.25);
+                crate::retry::backoff(tries, Duration::from_millis(500), RECONNECT_CAP, 0.25);
             tokio::time::sleep(delay).await;
             self.with_session(generation, |_| ())?;
             let Ok(rest) = self.rest(inst) else {
@@ -1025,7 +1033,7 @@ impl Core {
             {
                 Ok(join) => return Some(join),
                 // The server answered "no" (permission, full, disabled): stop trying.
-                Err(err) if !err.is_network() => return None,
+                Err(err) if !err.is_temporary() => return None,
                 Err(_) => {}
             }
         }
@@ -1096,17 +1104,33 @@ impl Core {
                     match msg {
                         ServerControl::Ready { participant_id, room_id, bitrate, participants, sharing, share_audio } => {
                             authed = true;
-                            *channel = room_id;
+                            let same_room = std::mem::replace(channel, room_id) == room_id;
                             self.on_ready(generation, participant_id, room_id, bitrate, participants);
-                            // A new room: nothing is watched and my share (if any) has ended.
-                            self.with_session(generation, |s| {
+                            // Nothing is watched any more. My share goes on in the room it was
+                            // started for; in another one, others would see it.
+                            let ended = self.with_session(generation, |s| {
                                 s.sharing = sharing.into_iter().collect();
                                 s.share_audio = share_audio;
                                 s.watching.clear();
-                                s.my_share = false;
+                                let was = s.my_share;
+                                s.my_share = was && same_room;
                                 s.my_watchers = None;
                                 s.my_low = None;
+                                s.my_codec = VideoCodec::H264;
+                                if s.my_share {
+                                    let _ = s.control.send(ClientControl::ShareStart {
+                                        low_layer: s.my_caps.low_layer,
+                                        encodes: s.my_caps.encodes.clone(),
+                                    });
+                                }
+                                was && !s.my_share
                             });
+                            if ended == Some(true) {
+                                self.emit(CoreEvent::Info(
+                                    "You were moved to another channel, so your screen share ended"
+                                        .into(),
+                                ));
+                            }
                             self.emit(CoreEvent::ScreenShares);
                         }
                         ServerControl::ParticipantJoined(p) => self.on_joined(generation, p),
