@@ -12,6 +12,8 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const RETENTION_BATCH: i64 = 2000;
 /// A nonce only has to outlive a client's retries.
 const NONCE_KEEP_MS: i64 = DAY_MS;
+/// The database from before an upgrade: as long as the nightly backups.
+const UPGRADE_COPY_KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 /// An invite that has run out is kept this long, so its link can still say so.
 const DEAD_INVITE_KEEP_MS: i64 = 7 * DAY_MS;
 
@@ -159,6 +161,7 @@ pub async fn run(state: &AppState, now: i64) -> Result<(), sqlx::Error> {
     .execute(&state.db.write)
     .await?;
     retention(state, now).await?;
+    crate::db::drop_old_copies(&state.config().storage.data_dir, UPGRADE_COPY_KEEP);
     crate::accounts::purge_due(state, now).await?;
     let sessions = expired_sessions(state, now).await?;
     if !sessions.is_empty() {

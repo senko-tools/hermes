@@ -1,0 +1,31 @@
+{
+  "deletion_grace_days": 14,
+  "description": "",
+  "features": [
+    "search_filters",
+    "bio",
+    "search_rank",
+    "account_restore",
+    "instance_owner",
+    "key_recovery",
+    "server_health"
+  ],
+  "limits": {
+    "channels_encrypted": false,
+    "invite_default_secs": 604800,
+    "invite_max_secs": 2592000,
+    "max_files": 10,
+    "max_message_length": 4000,
+    "max_pins": 500,
+    "max_reactions": 20,
+    "max_slowmode_secs": 21600,
+    "max_upload_mb": 25
+  },
+  "name": "Test Instance",
+  "protocol_version": 2,
+  "registration_mode": "open",
+  "version": "1.5.1",
+  "voice": {
+    "enabled": true
+  }
+}

@@ -128,6 +128,7 @@ package_of() {
     case "$1" in
         ss) echo iproute2 ;;
         sha256sum|install) echo coreutils ;;
+        cmp) echo diffutils ;;
         *) echo "$1" ;;
     esac
 }
@@ -174,7 +175,7 @@ port_80_user() {
 }
 
 # --- 1. the release files ----------------------------------------------------------------------
-need_tools curl tar sha256sum install sed ss
+need_tools curl tar sha256sum install sed ss cmp
 
 if [ -n "$FROM" ]; then
     for file in "$ASSET" hermes.service SHA256SUMS; do
@@ -217,6 +218,11 @@ install -d -o root -g hermes -m 750 "$CONF_DIR"
 # Data written by an earlier run as root, or copied by hand, must belong to `hermes`.
 chown -R hermes:hermes "$DATA_DIR"
 
+# The program from before stays as hermes-server.old, to go back to (docs/self-hosting.md).
+if [ -f "$BIN" ] && ! cmp -s "$BIN" "$TMP/hermes-server"; then
+    cp -p "$BIN" "$BIN.old"
+    echo "Kept the version before as $BIN.old"
+fi
 # Replace the binary atomically, so a running server keeps its old file until restarted.
 install -o root -g root -m 755 "$TMP/hermes-server" "$BIN.new"
 mv -f "$BIN.new" "$BIN"
@@ -366,7 +372,10 @@ cat > "$BACKUP" <<'EOF'
 set -e
 d=/var/backups/hermes
 install -d -o hermes -g hermes -m 750 "$d"
-runuser -u hermes -- /usr/local/bin/hermes-server backup --config /etc/hermes/hermes.toml "$d/hermes-$(date +%F).db"
+# Under another name first: a second run on the same day replaces the copy only once it is whole.
+rm -f "$d/hermes.partial"
+runuser -u hermes -- /usr/local/bin/hermes-server backup --config /etc/hermes/hermes.toml "$d/hermes.partial"
+mv -f "$d/hermes.partial" "$d/hermes-$(date +%F).db"
 # Stored files never change, so each day's copy hard-links what the day before already has.
 if [ -d /var/lib/hermes/files ]; then
     today="$d/files-$(date +%F)"
@@ -424,6 +433,7 @@ while [ $i -lt 30 ]; do
 done
 if [ "$ready" = 0 ]; then
     journalctl -u hermes --since "$since" -n 30 -o cat --no-pager >&2 || true
+    [ ! -f "$BIN.old" ] || warn "the version before is still there. How to go back: https://github.com/$REPO/blob/main/docs/self-hosting.md#going-back-to-the-version-before"
     die "Hermes did not start (log above; more with: journalctl -u hermes -n 100)"
 fi
 "$BIN" --version

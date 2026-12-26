@@ -58,6 +58,44 @@ fn reads_what_1_2_0_sent() {
     assert_eq!(instance.limits, InstanceLimits::default());
 }
 
+/// Recorded from a 1.5.1 server that was filled through its API.
+#[test]
+fn reads_what_1_5_1_sent() {
+    fn read<T: serde::de::DeserializeOwned>(name: &str) -> T {
+        serde_json::from_value(sample("1.5.1", name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+    let ready = ready_of(read("ready.json"));
+    assert_eq!(ready.dms.len(), 2);
+    let space = &ready.spaces[0];
+    assert_eq!(space.channels.len(), 4);
+    assert!(space.channels.iter().any(|c| c.overrides.len() == 1));
+    assert!(space.roles.iter().any(|r| r.name == "Helpers"));
+    assert!(ready.instance.features.iter().any(|f| f == "key_recovery"));
+
+    let list: Vec<Message> = read("messages.json");
+    assert_eq!(list.len(), 4);
+    assert!(list.iter().any(|m| m.e2ee.is_some()));
+    assert!(list.iter().any(|m| m.attachments.len() == 1));
+    assert!(list.iter().any(|m| m.reactions.len() == 1 && m.pinned));
+    let created: ServerMessage = read("message_create.json");
+    assert!(matches!(created.event, ServerEvent::MessageCreate(_)));
+
+    let members: Vec<hermes_proto::models::Member> = read("members.json");
+    assert_eq!(members.len(), 3);
+    let profile: hermes_proto::api::UserProfile = read("profile.json");
+    assert_eq!(profile.bio.as_deref(), Some("Fox fan"));
+    let audit: Vec<AuditEntry> = read("audit_log.json");
+    assert!(!audit.is_empty() && audit.iter().all(|e| e.action != AuditAction::Unknown));
+    let instance: InstanceResponse = read("instance.json");
+    assert_eq!(instance.version, "1.5.1");
+    let keys: hermes_proto::e2ee::ChannelKeysResponse = read("channel_keys.json");
+    assert_eq!((keys.current_epoch, keys.keys.len()), (1, 1));
+    let friends: Vec<hermes_proto::models::Relationship> = read("friends.json");
+    assert_eq!(friends.len(), 1);
+    let sessions: Vec<hermes_proto::api::SessionInfo> = read("sessions.json");
+    assert!(sessions[0].current);
+}
+
 #[test]
 fn newer_server_fields_and_values_are_read_around() {
     let mut value = sample("1.2.0", "ready.json");

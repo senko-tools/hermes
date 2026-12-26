@@ -1,0 +1,14 @@
+[
+  {
+    "kind": "outgoing",
+    "since": 1798304262735,
+    "user": {
+      "avatar": null,
+      "discriminator": "3485",
+      "display_name": null,
+      "id": "130353356584517632",
+      "status_text": null,
+      "username": "bob"
+    }
+  }
+]

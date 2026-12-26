@@ -1,0 +1,45 @@
+[
+  {
+    "joined_at": 1798304260775,
+    "nickname": null,
+    "role_ids": [],
+    "space_id": "130353351207419904",
+    "user": {
+      "avatar": null,
+      "display_name": null,
+      "id": "130353351203225600",
+      "status_text": null,
+      "username": "owner"
+    }
+  },
+  {
+    "joined_at": 1798304261415,
+    "nickname": null,
+    "role_ids": [
+      "130353359138848768"
+    ],
+    "space_id": "130353351207419904",
+    "user": {
+      "avatar": null,
+      "discriminator": "1521",
+      "display_name": "Alice A.",
+      "id": "130353353887580160",
+      "status_text": null,
+      "username": "alice"
+    }
+  },
+  {
+    "joined_at": 1798304262058,
+    "nickname": null,
+    "role_ids": [],
+    "space_id": "130353351207419904",
+    "user": {
+      "avatar": null,
+      "discriminator": "3485",
+      "display_name": null,
+      "id": "130353356584517632",
+      "status_text": null,
+      "username": "bob"
+    }
+  }
+]

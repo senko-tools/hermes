@@ -74,6 +74,7 @@ impl Db {
             .max_connections(1)
             .connect_with(options.clone())
             .await?;
+        prepare_upgrade(&write, data_dir).await?;
         MIGRATOR.run(&write).await?;
 
         let read = SqlitePoolOptions::new()
@@ -90,6 +91,120 @@ impl Db {
         }
         self.read.close().await;
         self.write.close().await;
+    }
+}
+
+/// Before migrations change a database that is in use: refuses one from a newer version, and keeps
+/// a copy as `before-<version>.db`, the way back to the version before.
+async fn prepare_upgrade(write: &SqlitePool, data_dir: &Path) -> Result<(), sqlx::Error> {
+    let applied = applied_migrations(write).await?;
+    let Some(newest) = applied.iter().map(|(version, _)| *version).max() else {
+        return Ok(());
+    };
+    let known = MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0);
+    if newest > known {
+        return Err(failed(format!(
+            "it was last used by a newer version of Hermes. Install that version again, or go \
+             back to the copy it made with `hermes-server restore {}`",
+            data_dir.join("before-<version>.db").display()
+        )));
+    }
+    // Windows builds may carry the migrations with other line ends, which would make a database
+    // that moved between systems look changed.
+    for (version, checksum) in &applied {
+        let Some(migration) = MIGRATOR.iter().find(|m| m.version == *version) else {
+            continue;
+        };
+        if *checksum != *migration.checksum && line_end_checksums(migration).contains(checksum) {
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+                .bind(migration.checksum.to_vec())
+                .bind(version)
+                .execute(write)
+                .await?;
+        }
+    }
+    if newest == known {
+        return Ok(());
+    }
+    let copy = upgrade_copy(data_dir);
+    tracing::info!(
+        "upgrading the database; the one from before is kept as {}",
+        copy.display()
+    );
+    let partial = data_dir.join("before-upgrade.partial");
+    let _ = std::fs::remove_file(&partial);
+    let made = sqlx::query("VACUUM INTO ?")
+        .bind(partial.to_string_lossy().into_owned())
+        .execute(write)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|_| std::fs::rename(&partial, &copy).map_err(|e| e.to_string()));
+    made.map_err(|err| {
+        let _ = std::fs::remove_file(&partial);
+        failed(format!(
+            "it could not be copied before the upgrade, so nothing was changed ({err}). Is there \
+             enough free space?"
+        ))
+    })
+}
+
+/// The migrations a database has had, with their checksums. None for a new one.
+async fn applied_migrations(pool: &SqlitePool) -> Result<Vec<(i64, Vec<u8>)>, sqlx::Error> {
+    let known: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = '_sqlx_migrations'")
+            .fetch_one(pool)
+            .await?;
+    if known == 0 {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+        .fetch_all(pool)
+        .await
+}
+
+/// The checksums of a migration written with either kind of line end.
+fn line_end_checksums(migration: &sqlx::migrate::Migration) -> [Vec<u8>; 2] {
+    use sha2::Digest as _;
+    let unix = migration.sql.as_str().replace("\r\n", "\n");
+    let windows = unix.replace('\n', "\r\n");
+    [unix, windows].map(|sql| sha2::Sha384::digest(sql.as_bytes()).to_vec())
+}
+
+fn failed(text: String) -> sqlx::Error {
+    sqlx::Error::Io(std::io::Error::other(text))
+}
+
+/// Where the copy from before this version's upgrade goes. One that is there already is from an
+/// earlier try and stays.
+fn upgrade_copy(data_dir: &Path) -> PathBuf {
+    let name = format!("before-{}", env!("CARGO_PKG_VERSION"));
+    let first = data_dir.join(format!("{name}.db"));
+    if first.exists() {
+        data_dir.join(format!("{name}-{}.db", crate::time::now_ms()))
+    } else {
+        first
+    }
+}
+
+/// Deletes copies from before an upgrade that are older than `keep`: they still hold what people
+/// have deleted since.
+pub fn drop_old_copies(data_dir: &Path, keep: Duration) {
+    let Ok(entries) = std::fs::read_dir(data_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let old = || {
+            let changed = entry.metadata().and_then(|m| m.modified()).ok()?;
+            Some(changed.elapsed().ok()? > keep)
+        };
+        if name.starts_with("before-") && name.ends_with(".db") && old() == Some(true) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => tracing::info!("deleted {name}, the copy from before an upgrade"),
+                Err(err) => tracing::warn!("could not delete {name}: {err}"),
+            }
+        }
     }
 }
 
@@ -132,9 +247,13 @@ pub async fn backup(data_dir: &Path, output: &Path) -> Result<(), sqlx::Error> {
 }
 
 /// Puts the database file at `input` in place at `target`, after checking it, and returns where
-/// the previous one went.
+/// the previous one went. Nothing is changed unless the new one is complete.
 pub async fn restore(input: &Path, target: &Path) -> Result<Option<PathBuf>, String> {
     use sqlx::ConnectOptions as _;
+    let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    if same(input, target) {
+        return Err(format!("{} is the database in use", input.display()));
+    }
     let mut conn = SqliteConnectOptions::new()
         .filename(input)
         .read_only(true)
@@ -144,25 +263,65 @@ pub async fn restore(input: &Path, target: &Path) -> Result<Option<PathBuf>, Str
     let verdict: String = sqlx::query_scalar("PRAGMA integrity_check")
         .fetch_one(&mut conn)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("{}: {e}", input.display()))?;
     if verdict != "ok" {
         return Err(format!("{} is damaged: {verdict}", input.display()));
     }
-    drop(conn);
-    let kept = if target.exists() {
-        let kept = target.with_extension(format!("before-restore-{}", crate::time::now_ms()));
-        std::fs::rename(target, &kept).map_err(|e| e.to_string())?;
-        Some(kept)
-    } else {
-        None
-    };
-    for suffix in ["wal", "shm"] {
-        let _ = std::fs::remove_file(target.with_extension(format!("db-{suffix}")));
+    let tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master
+         WHERE type = 'table' AND name IN ('_sqlx_migrations', 'users', 'spaces', 'messages')",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .map_err(|e| e.to_string())?;
+    if tables != 4 {
+        return Err(format!("{} is not a Hermes database", input.display()));
+    }
+    let newest: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations")
+        .fetch_one(&mut conn)
+        .await
+        .map_err(|e| e.to_string())?;
+    if newest > MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0) {
+        return Err(format!(
+            "{} is from a newer version of Hermes; install that first",
+            input.display()
+        ));
     }
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::copy(input, target).map_err(|e| e.to_string())?;
+    // A whole copy beside the target first, with what is still in the input's write-ahead log.
+    let partial = target.with_extension("restoring");
+    let _ = std::fs::remove_file(&partial);
+    let copied = sqlx::query("VACUUM INTO ?")
+        .bind(partial.to_string_lossy().into_owned())
+        .execute(&mut conn)
+        .await;
+    drop(conn);
+    if let Err(err) = copied {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("could not copy {}: {err}", input.display()));
+    }
+    let with = |path: &Path, suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let mut kept = None;
+    if target.exists() {
+        let to = target.with_extension(format!("before-restore-{}", crate::time::now_ms()));
+        // Its newest changes may only be in the log: that goes along under the same name.
+        let log = with(target, "-wal");
+        if log.exists() {
+            std::fs::rename(&log, with(&to, "-wal")).map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(target, &to).map_err(|e| e.to_string())?;
+        kept = Some(to);
+    }
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(with(target, suffix));
+    }
+    std::fs::rename(&partial, target).map_err(|e| e.to_string())?;
     Ok(kept)
 }
 
@@ -277,6 +436,136 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(applied, MIGRATOR.iter().count() as i64);
         db.close().await;
+    }
+
+    /// The database a 1.5.1 server left behind, filled by its own API.
+    fn from_1_5_1(dir: &Path) {
+        let recorded = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/1.5.1.db");
+        std::fs::copy(recorded, dir.join(DB_FILE)).unwrap();
+    }
+
+    async fn count(pool: &SqlitePool, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_1_5_1_database_is_upgraded_and_there_is_a_way_back() {
+        let dir = TempDir::new("upgrade");
+        from_1_5_1(dir.path());
+        let db = Db::open(dir.path()).await.unwrap();
+        assert_eq!(count(&db.read, "SELECT COUNT(*) FROM messages").await, 6);
+        assert_eq!(count(&db.read, "SELECT COUNT(*) FROM reactions").await, 1);
+        assert_eq!(
+            count(
+                &db.read,
+                "SELECT COUNT(*) FROM users WHERE bio = 'secret bio'"
+            )
+            .await,
+            0,
+            "a deleted account keeps nothing"
+        );
+        let broken: Vec<(String,)> =
+            sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")
+                .fetch_all(&db.read)
+                .await
+                .unwrap();
+        assert!(broken.is_empty(), "{broken:?}");
+        crate::state::load_from_db(&db).await.unwrap();
+        db.close().await;
+
+        // The copy from before is the 1.5.1 database, and is made once.
+        let copy = dir
+            .path()
+            .join(format!("before-{}.db", env!("CARGO_PKG_VERSION")));
+        let old = SqlitePool::connect_with(connect_options(&copy))
+            .await
+            .unwrap();
+        assert_eq!(
+            count(&old, "SELECT MAX(version) FROM _sqlx_migrations").await,
+            25
+        );
+        old.close().await;
+        let copies = || {
+            let all = std::fs::read_dir(dir.path()).unwrap().flatten();
+            all.filter(|e| e.file_name().to_string_lossy().starts_with("before-"))
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".db"))
+                .count()
+        };
+        Db::open(dir.path()).await.unwrap().close().await;
+        assert_eq!(copies(), 1);
+        drop_old_copies(dir.path(), Duration::from_secs(3600));
+        assert_eq!(copies(), 1);
+        drop_old_copies(dir.path(), Duration::ZERO);
+        assert_eq!(copies(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_newer_versions_database_is_left_alone() {
+        let dir = TempDir::new("newer");
+        let db = Db::open(dir.path()).await.unwrap();
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+             VALUES (99999, 'later', 1, x'00', 0)",
+        )
+        .execute(&db.write)
+        .await
+        .unwrap();
+        db.close().await;
+        let err = Db::open(dir.path()).await.unwrap_err().to_string();
+        assert!(err.contains("newer version of Hermes"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn restore_checks_first_and_keeps_the_newest_changes() {
+        let dir = TempDir::new("restore");
+        let data = dir.path().join("data");
+        let target = data.join(DB_FILE);
+        std::fs::create_dir_all(&data).unwrap();
+        from_1_5_1(&data);
+        // What the server wrote last is only in the log, as after a power cut.
+        let live = SqlitePool::connect_with(connect_options(&target))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE users SET bio = 'just written' WHERE username = 'owner'")
+            .execute(&live)
+            .await
+            .unwrap();
+        let cut = dir.path().join("cut");
+        std::fs::create_dir_all(&cut).unwrap();
+        for name in [DB_FILE.to_owned(), format!("{DB_FILE}-wal")] {
+            std::fs::copy(data.join(&name), cut.join(&name)).unwrap();
+        }
+        live.close().await;
+        let target = cut.join(DB_FILE);
+
+        // Not a database, somebody else's, and the one in use: nothing is touched.
+        let text = dir.path().join("notes.db");
+        std::fs::write(&text, "not a database at all, only some words").unwrap();
+        let other = dir.path().join("other.db");
+        let pool = SqlitePool::connect_with(connect_options(&other))
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE users (id INTEGER)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        for bad in [&text, &other, &target] {
+            assert!(restore(bad, &target).await.is_err(), "{}", bad.display());
+            assert!(target.exists());
+        }
+
+        let backup = dir.path().join("backup.db");
+        std::fs::copy(data.join(DB_FILE), &backup).unwrap();
+        let kept = restore(&backup, &target).await.unwrap().unwrap();
+        assert!(!cut.join(format!("{DB_FILE}-wal")).exists());
+        let written = "SELECT COUNT(*) FROM users WHERE bio = 'just written'";
+        let old = SqlitePool::connect_with(connect_options(&kept))
+            .await
+            .unwrap();
+        assert_eq!(count(&old, written).await, 1, "the old one lost its log");
+        old.close().await;
+        Db::open(&cut).await.unwrap().close().await;
     }
 
     #[tokio::test]

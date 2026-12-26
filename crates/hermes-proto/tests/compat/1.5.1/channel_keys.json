@@ -1,0 +1,20 @@
+{
+  "current_epoch": 1,
+  "keys": [
+    {
+      "device": "00000000000000000000000000000001",
+      "eph": "e",
+      "epoch": 1,
+      "key": "k",
+      "sender_device": "00000000000000000000000000000001",
+      "sender_id": "130353353887580160",
+      "sig": "s",
+      "user_id": "130353353887580160"
+    }
+  ],
+  "policy": {
+    "handover": "automatic",
+    "new_members_read_history": true
+  },
+  "rotate_needed": false
+}

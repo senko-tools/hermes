@@ -1,0 +1,305 @@
+{
+  "op": "ready",
+  "s": 1,
+  "d": {
+    "dm_voice_states": [],
+    "dms": [
+      {
+        "bitrate": null,
+        "id": "130353359415672832",
+        "kind": "dm",
+        "last_message_id": "130353359478587392",
+        "name": null,
+        "overrides": [],
+        "owner_id": null,
+        "parent_id": null,
+        "position": 0,
+        "recipients": [
+          {
+            "avatar": null,
+            "display_name": null,
+            "id": "130353351203225600",
+            "status_text": null,
+            "username": "owner"
+          },
+          {
+            "avatar": null,
+            "discriminator": "1521",
+            "display_name": "Alice A.",
+            "id": "130353353887580160",
+            "status_text": null,
+            "username": "alice"
+          }
+        ],
+        "slowmode_secs": 0,
+        "space_id": null,
+        "topic": null,
+        "user_limit": null
+      },
+      {
+        "bitrate": null,
+        "id": "130353359403089920",
+        "kind": "group_dm",
+        "last_message_id": "130353359457615872",
+        "name": null,
+        "overrides": [],
+        "owner_id": "130353351203225600",
+        "parent_id": null,
+        "position": 0,
+        "recipients": [
+          {
+            "avatar": null,
+            "display_name": null,
+            "id": "130353351203225600",
+            "status_text": null,
+            "username": "owner"
+          },
+          {
+            "avatar": null,
+            "discriminator": "1521",
+            "display_name": "Alice A.",
+            "id": "130353353887580160",
+            "status_text": null,
+            "username": "alice"
+          },
+          {
+            "avatar": null,
+            "discriminator": "3485",
+            "display_name": null,
+            "id": "130353356584517632",
+            "status_text": null,
+            "username": "bob"
+          }
+        ],
+        "slowmode_secs": 0,
+        "space_id": null,
+        "topic": null,
+        "user_limit": null
+      }
+    ],
+    "instance": {
+      "deletion_grace_days": 14,
+      "features": [
+        "search_filters",
+        "bio",
+        "search_rank",
+        "account_restore",
+        "instance_owner",
+        "key_recovery",
+        "server_health"
+      ],
+      "limits": {
+        "channels_encrypted": false,
+        "invite_default_secs": 604800,
+        "invite_max_secs": 2592000,
+        "max_files": 10,
+        "max_message_length": 4000,
+        "max_pins": 500,
+        "max_reactions": 20,
+        "max_slowmode_secs": 21600,
+        "max_upload_mb": 25
+      },
+      "name": "Test Instance"
+    },
+    "notification_settings": [],
+    "presences": [
+      {
+        "status": "online",
+        "user_id": "130353353887580160"
+      }
+    ],
+    "privacy": {
+      "dm_from": "everyone",
+      "message_requests": true,
+      "show_last_online": true
+    },
+    "read_states": [
+      {
+        "channel_id": "130353351207419905",
+        "last_read_id": "130353359537307648",
+        "mention_count": 0
+      }
+    ],
+    "relationships": [
+      {
+        "kind": "outgoing",
+        "since": 1798304262735,
+        "user": {
+          "avatar": null,
+          "discriminator": "3485",
+          "display_name": null,
+          "id": "130353356584517632",
+          "status_text": null,
+          "username": "bob"
+        }
+      }
+    ],
+    "session_id": "4467db6923350822eac88df41fe49a6e",
+    "spaces": [
+      {
+        "channels": [
+          {
+            "bitrate": null,
+            "id": "130353351207419905",
+            "kind": "text",
+            "last_message_id": "130353359537307648",
+            "name": "general",
+            "overrides": [],
+            "owner_id": null,
+            "parent_id": null,
+            "position": 0,
+            "recipients": [],
+            "slowmode_secs": 0,
+            "space_id": "130353351207419904",
+            "topic": null,
+            "user_limit": null
+          },
+          {
+            "bitrate": 64000,
+            "id": "130353351207419906",
+            "kind": "voice",
+            "last_message_id": null,
+            "name": "General",
+            "overrides": [],
+            "owner_id": null,
+            "parent_id": null,
+            "position": 1,
+            "recipients": [],
+            "slowmode_secs": 0,
+            "space_id": "130353351207419904",
+            "topic": null,
+            "user_limit": null
+          },
+          {
+            "bitrate": null,
+            "id": "130353359386312704",
+            "kind": "text",
+            "last_message_id": null,
+            "name": "staff",
+            "overrides": [
+              {
+                "allow": "0",
+                "deny": "1024",
+                "role_id": "130353351207419904"
+              }
+            ],
+            "owner_id": null,
+            "parent_id": null,
+            "position": 2,
+            "recipients": [],
+            "slowmode_secs": 0,
+            "space_id": "130353351207419904",
+            "topic": null,
+            "user_limit": null
+          },
+          {
+            "bitrate": 64000,
+            "id": "130353359394701312",
+            "kind": "voice",
+            "last_message_id": null,
+            "name": "lounge",
+            "overrides": [],
+            "owner_id": null,
+            "parent_id": null,
+            "position": 3,
+            "recipients": [],
+            "slowmode_secs": 0,
+            "space_id": "130353351207419904",
+            "topic": null,
+            "user_limit": null
+          }
+        ],
+        "members": [
+          {
+            "joined_at": 1798304260775,
+            "nickname": null,
+            "role_ids": [],
+            "space_id": "130353351207419904",
+            "user": {
+              "avatar": null,
+              "display_name": null,
+              "id": "130353351203225600",
+              "status_text": null,
+              "username": "owner"
+            }
+          },
+          {
+            "joined_at": 1798304261415,
+            "nickname": null,
+            "role_ids": [
+              "130353359138848768"
+            ],
+            "space_id": "130353351207419904",
+            "user": {
+              "avatar": null,
+              "discriminator": "1521",
+              "display_name": "Alice A.",
+              "id": "130353353887580160",
+              "status_text": null,
+              "username": "alice"
+            }
+          },
+          {
+            "joined_at": 1798304262058,
+            "nickname": null,
+            "role_ids": [],
+            "space_id": "130353351207419904",
+            "user": {
+              "avatar": null,
+              "discriminator": "3485",
+              "display_name": null,
+              "id": "130353356584517632",
+              "status_text": null,
+              "username": "bob"
+            }
+          }
+        ],
+        "roles": [
+          {
+            "color": null,
+            "hoist": false,
+            "id": "130353351207419904",
+            "mentionable": false,
+            "name": "@everyone",
+            "permissions": "304944709952",
+            "position": 0,
+            "space_id": "130353351207419904"
+          },
+          {
+            "color": null,
+            "hoist": false,
+            "id": "130353359138848768",
+            "mentionable": false,
+            "name": "Helpers",
+            "permissions": "0",
+            "position": 1,
+            "space_id": "130353351207419904"
+          }
+        ],
+        "space": {
+          "description": null,
+          "icon": null,
+          "id": "130353351207419904",
+          "name": "Test Instance",
+          "owner_id": "130353351203225600"
+        },
+        "voice_states": []
+      }
+    ],
+    "user": {
+      "avatar": null,
+      "discriminator": "1521",
+      "display_name": "Alice A.",
+      "id": "130353353887580160",
+      "instance_admin": false,
+      "instance_owner": false,
+      "status_text": null,
+      "username": "alice"
+    },
+    "voice": {
+      "cert_sha256": "6E:59:86:12:D7:59:B7:D2:DA:02:0F:7F:FE:3F:DE:FA:CF:ED:AD:23:AA:47:5D:70:9F:E7:BC:70:8B:E5:53:E5",
+      "enabled": true,
+      "quic_port": 59941
+    }
+  }
+}
