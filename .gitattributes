@@ -4,3 +4,5 @@ deploy/** text eol=lf
 # Compared with what Hermes writes: the same line endings on every system.
 crates/hermes-client-core/src/default-config.toml text eol=lf
 docs/settings-app.md text eol=lf
+crates/hermes-server/src/default-config.toml text eol=lf
+docs/settings-server.md text eol=lf
