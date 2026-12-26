@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use hermes_proto::api::{CreateSpaceRequest, TransferSpaceRequest, UpdateSpaceRequest};
 use hermes_proto::gateway::{ServerEvent, SpaceSnapshot};
 use hermes_proto::id::Id;
-use hermes_proto::models::{AuditAction, Space};
+use hermes_proto::models::{AfkChannel, AuditAction, ChannelKind, Space};
 use hermes_proto::permissions::Permissions;
 use serde_json::{Map, Value, json};
 
@@ -108,6 +108,19 @@ pub async fn update(
             space.description = description;
         }
     }
+    if let Some(afk) = req.afk {
+        if let Some(afk) = afk {
+            let voice_here = (state.cache().channels.get(&afk.channel_id)).is_some_and(|c| {
+                c.channel.space_id == Some(space_id) && c.channel.kind == ChannelKind::Voice
+            });
+            if !voice_here {
+                fields.add("afk", "must be a voice channel of this server");
+            } else if !(1..=AfkChannel::MAX_MINUTES).contains(&afk.minutes) {
+                fields.add("afk", "must be 1 minute to 24 hours");
+            }
+        }
+        space.afk = afk;
+    }
     fields.finish()?;
     match req.icon_id {
         None => {}
@@ -127,6 +140,9 @@ pub async fn update(
     }
     if space.icon != old.icon {
         details.insert("icon_id".into(), json!(space.icon.as_ref().map(|i| i.id)));
+    }
+    if space.afk != old.afk {
+        details.insert("afk".into(), json!(space.afk));
     }
     if details.is_empty() {
         return Ok(Json(space));

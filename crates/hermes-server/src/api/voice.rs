@@ -302,6 +302,43 @@ pub async fn ring(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Declines a call that rings me: it stops on all my devices, and the caller is told.
+pub async fn decline(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path(channel_id): Path<Id>,
+) -> ApiResult<StatusCode> {
+    stop_ringing(&state, channel_id, auth.user_id, true)
+}
+
+/// Stops the ringing on all my devices and tells nobody. What the caller sees, and what they
+/// could find out, is the same as for someone who is not there.
+pub async fn silence(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path(channel_id): Path<Id>,
+) -> ApiResult<StatusCode> {
+    stop_ringing(&state, channel_id, auth.user_id, false)
+}
+
+fn stop_ringing(
+    state: &AppState,
+    channel_id: Id,
+    user_id: Id,
+    tell_caller: bool,
+) -> ApiResult<StatusCode> {
+    perms::require_channel(
+        &state.cache(),
+        channel_id,
+        user_id,
+        Permissions::VIEW_CHANNEL,
+    )?;
+    state
+        .voice
+        .stop_ringing(state, channel_id, user_id, tell_caller);
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::strip_port;

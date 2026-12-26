@@ -371,6 +371,8 @@ pub struct SpaceState {
     pub members: HashMap<Id, MemberState>,
     /// Its own emoji, by name.
     pub emojis: Vec<CustomEmoji>,
+    /// Reports nobody dealt with yet, with the channel each is about.
+    pub reports: HashMap<Id, Id>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -535,6 +537,7 @@ impl SpaceState {
             roles,
             members: HashMap::new(),
             emojis: Vec::new(),
+            reports: HashMap::new(),
         }
     }
 
@@ -606,8 +609,19 @@ impl Cache {
                 roles: Vec::new(),
                 members: HashMap::new(),
                 emojis: Vec::new(),
+                reports: HashMap::new(),
             };
             cache.spaces.insert(state.space.id, state);
+        }
+        for (space, afk) in s.afk {
+            if let Some(space) = cache.spaces.get_mut(&space) {
+                space.space.afk = Some(afk);
+            }
+        }
+        for (space, report, channel) in s.reports {
+            if let Some(space) = cache.spaces.get_mut(&space) {
+                space.reports.insert(report, channel);
+            }
         }
         for (user, blocked) in s.blocks {
             cache.blocks.entry(user).or_default().insert(blocked);
@@ -743,6 +757,9 @@ impl Cache {
             }
             if let Some(space) = state.channel.space_id {
                 self.in_space.take(space, id);
+                if let Some(space) = self.spaces.get_mut(&space) {
+                    space.space.afk = space.space.afk.filter(|afk| afk.channel_id != id);
+                }
             }
             for user in state.recipient_ids {
                 self.dms_with.take(user, id);
@@ -1058,7 +1075,31 @@ impl Cache {
             voice_states,
             emojis: state.emojis.clone(),
             threads,
+            open_reports: self.open_reports(space_id, user_id),
         })
+    }
+
+    /// How many reports of a server wait for `user_id`: 0 for those who don't moderate it.
+    pub fn open_reports(&self, space_id: Id, user_id: Id) -> u32 {
+        let may = Permissions::MANAGE_MESSAGES;
+        let Some(space) = self.spaces.get(&space_id).filter(|s| !s.reports.is_empty()) else {
+            return 0;
+        };
+        if !self.space_permissions(space_id, user_id).contains(may) {
+            return 0;
+        }
+        let theirs = |channel: &&Id| self.report_is_for(**channel, user_id);
+        space.reports.values().filter(theirs).count() as u32
+    }
+
+    /// A report quotes what was written, so it is for those who may read there. The channel may
+    /// be gone by now: its reports are for every moderator, as nobody could deal with them
+    /// otherwise.
+    pub fn report_is_for(&self, channel: Id, moderator: Id) -> bool {
+        !self.channels.contains_key(&channel)
+            || self
+                .channel_permissions(channel, moderator)
+                .contains(Permissions::VIEW_CHANNEL)
     }
 
     /// The threads of these channels someone wrote in lately, the latest first.
@@ -1120,6 +1161,7 @@ impl Cache {
             nickname: member.nickname.clone(),
             role_ids: member.role_ids.clone(),
             joined_at: member.joined_at,
+            timeout_until: member.timeout_until,
         })
     }
 

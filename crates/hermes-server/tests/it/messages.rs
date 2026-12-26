@@ -805,6 +805,8 @@ async fn a_report_reaches_the_moderators_only() {
     let (alice, _) = server.member(&owner, &space_id, "alice").await;
     let general = server.channel_id(&space_id, "general");
     let message = server.send_message(&owner, &general, "rude").await;
+    let (mut ows, _) = server.identify(&owner).await;
+    let (mut aws, _) = server.identify(&alice).await;
     server
         .post(
             &format!("/channels/{general}/messages/{}/report", id(&message)),
@@ -813,6 +815,14 @@ async fn a_report_reaches_the_moderators_only() {
         )
         .await
         .ok();
+    // The moderators hear that there is one, and nothing of what it says.
+    let told = ows.recv_op("reports_open").await["d"].clone();
+    assert_eq!(told, json!({ "space_id": space_id, "open": 1 }));
+    aws.assert_silent(200).await;
+    let (_, ready) = server.identify(&owner).await;
+    assert_eq!(ready["spaces"][0]["open_reports"], 1);
+    let (_, ready) = server.identify(&alice).await;
+    assert!(ready["spaces"][0].get("open_reports").is_none());
     let reports = format!("/spaces/{space_id}/reports");
     server
         .get(&reports, Some(&alice))
@@ -828,6 +838,7 @@ async fn a_report_reaches_the_moderators_only() {
         .await
         .ok();
     assert_eq!(server.get(&reports, Some(&owner)).await.ok(), json!([]));
+    assert_eq!(ows.recv_op("reports_open").await["d"]["open"], 0);
 }
 
 #[tokio::test]

@@ -93,6 +93,20 @@ pub struct Space {
     pub description: Option<String>,
     pub icon: Option<AttachmentRef>,
     pub owner_id: Id,
+    /// Where members who are away from their computer sit. Their own apps take them there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afk: Option<AfkChannel>,
+}
+
+/// The voice channel for those who are away, and after how long they count as away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AfkChannel {
+    pub channel_id: Id,
+    pub minutes: u32,
+}
+
+impl AfkChannel {
+    pub const MAX_MINUTES: u32 = 24 * 60;
 }
 
 /// Public preview of a space, shown for invites.
@@ -133,6 +147,9 @@ pub struct Member {
     /// Explicitly assigned roles. `@everyone` is implicit and not listed.
     pub role_ids: Vec<Id>,
     pub joined_at: i64,
+    /// They can only read until then. May lie in the past.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

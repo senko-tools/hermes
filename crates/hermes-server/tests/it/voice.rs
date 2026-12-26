@@ -739,6 +739,35 @@ async fn dm_calls_ring_and_post_messages() {
     assert_eq!(ended["kind"], "system");
     assert_eq!(ended["content"], "Call ended · 1 min");
 
+    // Silencing stops it on all of alice's devices, and the caller gets nothing at all, the same
+    // as from someone who is not there. Declining tells the caller.
+    let (mut phone, _) = server.identify(&alice).await;
+    let ring = format!("/channels/{dm_id}/call/ring");
+    for (how, told) in [("silence", false), ("decline", true)] {
+        server.post(&ring, Some(&owner), json!({})).await.ok();
+        for ws in [&mut aws, &mut phone] {
+            ws.recv_op("call_ring").await;
+        }
+        let path = format!("/channels/{dm_id}/call/{how}");
+        server
+            .post(&path, Some(&bob), json!({}))
+            .await
+            .err(404, "NOT_FOUND");
+        // Twice: the second time nothing rings, so nobody hears of it.
+        for _ in 0..2 {
+            server.post(&path, Some(&alice), json!({})).await.ok();
+        }
+        for ws in [&mut aws, &mut phone] {
+            ws.recv_op("call_ring_stop").await;
+        }
+        if told {
+            let declined = ows.recv_op("call_declined").await;
+            assert_eq!(declined["d"]["user_id"], alice_id);
+        }
+        ows.assert_silent(300).await;
+    }
+    drop(phone);
+
     // A caller who hangs up stops the ringing.
     let (o, _) = server.voice_join(&owner, &dm_id).await;
     server

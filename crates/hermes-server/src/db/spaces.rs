@@ -131,8 +131,15 @@ pub async fn update_space(conn: &mut SqliteConnection, space: &Space) -> Result<
         icon_id,
         id
     )
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
+    let afk = space.afk.map(|afk| afk.channel_id.to_i64());
+    sqlx::query("UPDATE spaces SET afk_channel_id = ?, afk_minutes = ? WHERE id = ?")
+        .bind(afk)
+        .bind(space.afk.map_or(10, |afk| i64::from(afk.minutes)))
+        .bind(id)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 

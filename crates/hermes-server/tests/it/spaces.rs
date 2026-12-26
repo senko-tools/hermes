@@ -251,3 +251,42 @@ async fn audit_log_permission_and_pagination() {
         .await
         .err(400, "BAD_REQUEST");
 }
+
+#[tokio::test]
+async fn a_server_has_a_channel_for_those_who_are_away() {
+    let server = start("spaces-afk", RegistrationMode::Open).await;
+    let (owner, _, space) = server.owner().await;
+    let path = format!("/spaces/{space}");
+    let voice = server
+        .post(
+            &format!("{path}/channels"),
+            Some(&owner),
+            json!({ "kind": "voice", "name": "Away" }),
+        )
+        .await
+        .ok();
+    let voice = voice["id"].as_str().unwrap().to_owned();
+    let set = |channel: &str, minutes: u32| json!({ "afk": { "channel_id": channel, "minutes": minutes } });
+    let text = server.channel_id(&space, "general");
+    for wrong in [set(&text, 10), set(&voice, 0), set("1", 10)] {
+        server
+            .patch(&path, Some(&owner), wrong)
+            .await
+            .err(400, "VALIDATION_FAILED");
+    }
+    let saved = server
+        .patch(&path, Some(&owner), set(&voice, 15))
+        .await
+        .ok();
+    assert_eq!(saved["afk"], set(&voice, 15)["afk"]);
+    // Another change leaves it alone, and it goes with its channel.
+    let renamed = json!({ "name": "Renamed" });
+    let saved = server.patch(&path, Some(&owner), renamed).await.ok();
+    assert_eq!(saved["afk"]["minutes"], 15);
+    server
+        .delete(&format!("/channels/{voice}"), Some(&owner))
+        .await
+        .ok();
+    let (_, ready) = server.identify(&owner).await;
+    assert!(ready["spaces"][0]["space"].get("afk").is_none());
+}

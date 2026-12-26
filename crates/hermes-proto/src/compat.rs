@@ -70,6 +70,13 @@ pub mod features {
     /// `AdminSettings::values`: more settings in the app, and `instance_update`.
     pub const LIVE_SETTINGS: &str = "live_settings";
 
+    /// A call can be declined, or silenced without the caller knowing
+    /// (`POST /channels/{id}/call/decline` and `.../silence`).
+    pub const CALL_DECLINE: &str = "call_decline";
+
+    /// A server can have a voice channel for those who are away ([`crate::models::AfkChannel`]).
+    pub const AFK_CHANNEL: &str = "afk_channel";
+
     /// Everything this build's server can do that older servers can't.
     pub const ALL: &[&str] = &[
         SEARCH_FILTERS,
@@ -88,6 +95,8 @@ pub mod features {
         WEBHOOKS,
         BOTS,
         LIVE_SETTINGS,
+        CALL_DECLINE,
+        AFK_CHANNEL,
     ];
 }
 

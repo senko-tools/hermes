@@ -712,6 +712,31 @@ impl Voice {
         rung
     }
 
+    /// `user_id` does not take the call that rings them: their devices stop, and with
+    /// `tell_caller` the caller hears of it. Nothing when it does not ring them.
+    pub fn stop_ringing(&self, state: &AppState, channel_id: Id, user_id: Id, tell_caller: bool) {
+        let mut reg = self.registry();
+        let Some(ring) = reg.rings.get_mut(&channel_id) else {
+            return;
+        };
+        if !ring.users.remove(&user_id) {
+            return;
+        }
+        state.publish(
+            ServerEvent::CallRingStop { channel_id },
+            Audience::User(user_id),
+        );
+        if tell_caller {
+            state.publish(
+                ServerEvent::CallDeclined {
+                    channel_id,
+                    user_id,
+                },
+                Audience::User(ring.caller),
+            );
+        }
+    }
+
     // -----------------------------------------------------------------------------------------
     // Audio
     // -----------------------------------------------------------------------------------------

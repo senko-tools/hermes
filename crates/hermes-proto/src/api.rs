@@ -808,6 +808,12 @@ pub struct UpdateSpaceRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub icon_id: Patch<Id>,
+    #[serde(
+        default,
+        deserialize_with = "patch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub afk: Patch<crate::models::AfkChannel>,
 }
 
 /// `POST /spaces/{id}/transfer`.
@@ -831,9 +837,12 @@ pub struct UpdateMemberRequest {
 }
 
 /// `PUT /spaces/{id}/members/{uid}/timeout`: the member may only read for this long; 0 ends it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeoutRequest {
     pub seconds: u32,
+    /// For the audit log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl TimeoutRequest {

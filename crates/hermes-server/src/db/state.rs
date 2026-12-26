@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use hermes_proto::id::Id;
 use hermes_proto::models::{
-    AttachmentRef, Channel, ChannelKind, Override, PrivacySettings, Role, Space, User, split_handle,
+    AfkChannel, AttachmentRef, Channel, ChannelKind, Override, PrivacySettings, Role, Space, User,
+    split_handle,
 };
 use hermes_proto::permissions::Permissions;
 use sqlx::SqlitePool;
@@ -62,6 +63,38 @@ pub struct Snapshot {
     pub bots: Vec<super::bots::BotRow>,
     pub space_bots: Vec<super::bots::SpaceBotRow>,
     pub bot_reads: Vec<super::bots::BotReadsRow>,
+    pub afk: Vec<(Id, AfkChannel)>,
+    /// Reports nobody dealt with yet: their server, themselves and their channel.
+    pub reports: Vec<(Id, Id, Id)>,
+}
+
+async fn afk_channels(pool: &SqlitePool) -> Result<Vec<(Id, AfkChannel)>, sqlx::Error> {
+    let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, afk_channel_id, afk_minutes FROM spaces WHERE afk_channel_id IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(space, channel, minutes)| {
+            let afk = AfkChannel {
+                channel_id: Id::from_i64(channel),
+                minutes: u32::try_from(minutes).unwrap_or(10),
+            };
+            (Id::from_i64(space), afk)
+        })
+        .collect())
+}
+
+async fn open_reports(pool: &SqlitePool) -> Result<Vec<(Id, Id, Id)>, sqlx::Error> {
+    let rows: Vec<(i64, i64, i64)> =
+        sqlx::query_as("SELECT space_id, id, channel_id FROM reports WHERE space_id IS NOT NULL")
+            .fetch_all(pool)
+            .await?;
+    let id = Id::from_i64;
+    Ok((rows.into_iter())
+        .map(|(space, report, channel)| (id(space), id(report), id(channel)))
+        .collect())
 }
 
 async fn blocks(pool: &SqlitePool) -> Result<Vec<(Id, Id)>, sqlx::Error> {
@@ -119,6 +152,8 @@ pub async fn load(pool: &SqlitePool) -> Result<Snapshot, sqlx::Error> {
         bots: super::bots::all(pool).await?,
         space_bots: super::bots::in_spaces(pool).await?,
         bot_reads: super::bots::all_reads(pool).await?,
+        afk: afk_channels(pool).await?,
+        reports: open_reports(pool).await?,
     })
 }
 
@@ -191,6 +226,7 @@ async fn spaces(pool: &SqlitePool) -> Result<Vec<Space>, sqlx::Error> {
             description: r.description,
             icon: attachment(r.icon_id, r.icon_filename),
             owner_id: Id::from_i64(r.owner_id),
+            afk: None,
         })
     })
     .collect()

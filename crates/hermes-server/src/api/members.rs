@@ -309,6 +309,11 @@ pub async fn timeout_as(
     if req.seconds > TimeoutRequest::MAX_SECONDS {
         return Err(validate::field_error("seconds", "must be at most 28 days"));
     }
+    let reason = match &req.reason {
+        Some(reason) => validate::optional_text(reason, validate::BAN_REASON_CHARS)
+            .map_err(|why| validate::field_error("reason", why))?,
+        None => None,
+    };
     let _writes = state.writes.lock().await;
     {
         let cache = state.cache();
@@ -330,7 +335,7 @@ pub async fn timeout_as(
         actor.id(),
         AuditAction::MemberTimeout,
         Some(user_id),
-        json!({ "seconds": req.seconds }),
+        json!({ "seconds": req.seconds, "reason": reason }),
     )
     .await?;
     tx.commit().await?;
@@ -341,6 +346,11 @@ pub async fn timeout_as(
         .and_then(|space| space.members.get_mut(&user_id))
     {
         member.timeout_until = until;
+    }
+    // So that everyone's member list, and their own message box, says so.
+    let member = state.cache().member(space_id, user_id);
+    if let Some(member) = member {
+        state.publish(ServerEvent::MemberUpdate(member), Audience::space(space_id));
     }
     let seconds = req.seconds;
     bots::moderated(state, space_id, user_id, actor.id(), |by| {

@@ -623,7 +623,10 @@ impl Bot {
                     "kick" => rest.bot_kick(space, user).await,
                     "timeout" => {
                         let seconds = number("seconds")?.ok_or("it does not say how long")?;
-                        let req = TimeoutRequest { seconds };
+                        let req = TimeoutRequest {
+                            seconds,
+                            reason: None,
+                        };
                         rest.bot_timeout(space, user, &req).await
                     }
                     "ban" => {

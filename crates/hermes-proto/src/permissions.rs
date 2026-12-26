@@ -510,6 +510,7 @@ mod tests {
             description: None,
             icon: None,
             owner_id: Id(OWNER),
+            afk: None,
         }
     }
 
@@ -542,6 +543,7 @@ mod tests {
             nickname: None,
             role_ids: role_ids.to_vec(),
             joined_at: 0,
+            timeout_until: None,
         }
     }
 

@@ -380,6 +380,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             patch(voice::update_state),
         )
         .route("/channels/{id}/call/ring", post(voice::ring))
+        .route("/channels/{id}/call/decline", post(voice::decline))
+        .route("/channels/{id}/call/silence", post(voice::silence))
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(JSON_BODY_LIMIT))
         .layer(CompressionLayer::new().gzip(true).compress_when(

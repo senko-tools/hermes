@@ -133,6 +133,13 @@ pub struct SpaceSnapshot {
     /// writes in them, or when they are opened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub threads: Vec<Thread>,
+    /// Reports nobody dealt with yet, for those who may see them (0 for others).
+    #[serde(default, skip_serializing_if = "none")]
+    pub open_reports: u32,
+}
+
+fn none(count: &u32) -> bool {
+    *count == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,6 +377,11 @@ pub enum ServerEvent {
         space_id: Id,
     },
     /// The server's own emoji changed: all of them, by name.
+    /// How many reports of a server I may see are waiting. Never what they are about.
+    ReportsOpen {
+        space_id: Id,
+        open: u32,
+    },
     SpaceEmojisUpdate {
         space_id: Id,
         emojis: Vec<CustomEmoji>,
@@ -390,6 +402,12 @@ pub enum ServerEvent {
     },
     CallRingStop {
         channel_id: Id,
+    },
+    /// To the caller only: `user_id` declined. Someone who silences the ringing instead is not
+    /// told of: that looks like nobody being there.
+    CallDeclined {
+        channel_id: Id,
+        user_id: Id,
     },
     DmCreate(Channel),
     /// Recipients changed, rename.
@@ -706,6 +724,20 @@ mod tests {
                 ServerEvent::CallRingStop { channel_id: Id(1) },
                 "call_ring_stop",
             ),
+            (
+                ServerEvent::ReportsOpen {
+                    space_id: Id(1),
+                    open: 2,
+                },
+                "reports_open",
+            ),
+            (
+                ServerEvent::CallDeclined {
+                    channel_id: Id(1),
+                    user_id: Id(2),
+                },
+                "call_declined",
+            ),
             (ServerEvent::DmDelete { id: Id(1) }, "dm_delete"),
             (
                 ServerEvent::PrivacyUpdate(PrivacySettings::default()),
@@ -774,6 +806,7 @@ mod tests {
                     description: None,
                     icon: None,
                     owner_id: Id(1),
+                    afk: None,
                 },
                 roles: vec![],
                 channels: vec![],
@@ -781,6 +814,7 @@ mod tests {
                 voice_states: vec![],
                 emojis: vec![],
                 threads: vec![],
+                open_reports: 0,
             }],
             dms: vec![],
             read_states: vec![],

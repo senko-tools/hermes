@@ -65,6 +65,7 @@ impl DefaultSpace {
             description: None,
             icon: None,
             owner_id,
+            afk: None,
         };
         let everyone = Role {
             id: space_id,

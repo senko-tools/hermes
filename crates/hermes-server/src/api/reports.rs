@@ -6,6 +6,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use hermes_proto::api::ReportRequest;
+use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use hermes_proto::models::Report;
 use hermes_proto::permissions::Permissions;
@@ -13,8 +14,9 @@ use hermes_proto::permissions::Permissions;
 use super::{ApiResult, Error, Json, Path, perms, validate};
 use crate::auth::Auth;
 use crate::db;
+use crate::gateway::bus::Audience;
 use crate::ratelimit::Action;
-use crate::state::{AppState, Cache};
+use crate::state::AppState;
 use crate::time::now_ms;
 
 const REPORTS_SHOWN: i64 = 200;
@@ -52,6 +54,12 @@ pub async fn create(
         created_at: now_ms(),
     };
     db::moderation::insert_report(&state.db.write, &report).await?;
+    if let Some(space_id) = space {
+        if let Some(cached) = state.cache_mut().spaces.get_mut(&space_id) {
+            cached.reports.insert(report.id, channel_id);
+        }
+        tell_moderators(&state, space_id);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -70,17 +78,25 @@ pub async fn list(
     let mut reports =
         db::moderation::reports(&state.db.read, Some(space_id), REPORTS_SHOWN).await?;
     let cache = state.cache();
-    reports.retain(|r| for_them(&cache, r.channel_id, auth.user_id));
+    reports.retain(|r| cache.report_is_for(r.channel_id, auth.user_id));
     Ok(Json(reports))
 }
 
-/// A report quotes what was written, so it is for those who may read there. The channel may be
-/// gone by now: its reports are for every moderator, as nobody could deal with them otherwise.
-fn for_them(cache: &Cache, channel: Id, moderator: Id) -> bool {
-    !cache.channels.contains_key(&channel)
-        || cache
-            .channel_permissions(channel, moderator)
-            .contains(Permissions::VIEW_CHANNEL)
+/// Tells a server's moderators who are here how many reports wait for them.
+fn tell_moderators(state: &AppState, space_id: Id) {
+    let audience = Audience::Space(space_id, Permissions::MANAGE_MESSAGES, None);
+    let counts: Vec<(Id, u32)> = {
+        let cache = state.cache();
+        (audience.resolve(&cache, &state.gateway).into_iter())
+            .map(|user| (user, cache.open_reports(space_id, user)))
+            .collect()
+    };
+    for (user, open) in counts {
+        state.publish(
+            ServerEvent::ReportsOpen { space_id, open },
+            Audience::User(user),
+        );
+    }
 }
 
 /// `MANAGE_MESSAGES`: dealt with.
@@ -96,11 +112,15 @@ pub async fn resolve(
         Permissions::MANAGE_MESSAGES,
     )?;
     let about = db::moderation::report_channel(&state.db.read, space_id, report).await?;
-    if !about.is_some_and(|channel| for_them(&state.cache(), channel, auth.user_id))
+    if !about.is_some_and(|channel| state.cache().report_is_for(channel, auth.user_id))
         || !db::moderation::delete_report(&state.db.write, Some(space_id), report).await?
     {
         return Err(Error::not_found("report"));
     }
+    if let Some(cached) = state.cache_mut().spaces.get_mut(&space_id) {
+        cached.reports.remove(&report);
+    }
+    tell_moderators(&state, space_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
