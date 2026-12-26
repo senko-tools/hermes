@@ -24,7 +24,59 @@ const INITIAL_DELAY_MS: i32 = 60;
 
 /// Whether playback keeps what it plays for the canceller.
 static ON: AtomicBool = AtomicBool::new(false);
-static PLAYED: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
+static PLAYED: Mutex<Played> = Mutex::new(Played::new());
+
+/// How many of the canceller's 10 ms are looked at before the queue is judged.
+const WINDOW: u32 = 100;
+
+/// What was played and not yet taken.
+///
+/// Speakers and microphone have clocks of their own. Where the speakers' is the faster one, more
+/// and more waits here, and the canceller would hear about a sound long after the microphone did:
+/// after half an hour it cancelled nothing any more. What always stays behind is let go, a sample
+/// at a time so that the canceller can follow.
+struct Played {
+    queue: VecDeque<f32>,
+    /// The least that waited in this window, and how much of the window has gone by.
+    least: usize,
+    seen: u32,
+}
+
+impl Played {
+    const fn new() -> Played {
+        Played {
+            queue: VecDeque::new(),
+            least: usize::MAX,
+            seen: 0,
+        }
+    }
+
+    fn add(&mut self, frame: &[f32]) {
+        self.queue.extend(frame.iter().copied());
+        let extra = self.queue.len().saturating_sub(MAX_QUEUED);
+        self.queue.drain(..extra);
+    }
+
+    fn take(&mut self, out: &mut [f32; HALF]) {
+        for sample in out.iter_mut() {
+            *sample = self.queue.pop_front().unwrap_or(0.0);
+        }
+        self.least = self.least.min(self.queue.len());
+        self.seen += 1;
+        if self.seen < WINDOW {
+            return;
+        }
+        let extra = self.least.saturating_sub(HALF);
+        // A long hiccup of the microphone: at once, the canceller has to start over anyway.
+        let gone = if extra > FRAME * 2 {
+            extra
+        } else {
+            extra.div_ceil(16)
+        };
+        self.queue.drain(..gone);
+        (self.least, self.seen) = (usize::MAX, 0);
+    }
+}
 
 /// Tests run in parallel, and playback tests mix frames too: only the thread that made the
 /// canceller feeds it, so they cannot slip into the echo test's queue.
@@ -40,18 +92,12 @@ pub fn played(frame: &[f32]) {
     if *OWNER.lock().expect("owner") != Some(std::thread::current().id()) {
         return;
     }
-    let mut played = PLAYED.lock().expect("played sound");
-    played.extend(frame.iter().copied());
-    let extra = played.len().saturating_sub(MAX_QUEUED);
-    played.drain(..extra);
+    PLAYED.lock().expect("played sound").add(frame);
 }
 
 /// Takes 10 ms of what was played, or silence when nothing was.
 fn take_played(out: &mut [f32; HALF]) {
-    let mut played = PLAYED.lock().expect("played sound");
-    for sample in out.iter_mut() {
-        *sample = played.pop_front().unwrap_or(0.0);
-    }
+    PLAYED.lock().expect("played sound").take(out);
 }
 
 pub struct EchoCanceller {
@@ -74,7 +120,7 @@ impl EchoCanceller {
             .inspect_err(|err| tracing::warn!("echo cancellation unavailable: {err}"))
             .ok()?;
         ON.store(true, Ordering::Relaxed);
-        PLAYED.lock().expect("played sound").clear();
+        *PLAYED.lock().expect("played sound") = Played::new();
         #[cfg(test)]
         {
             *OWNER.lock().expect("owner") = Some(std::thread::current().id());
@@ -103,13 +149,34 @@ impl EchoCanceller {
 impl Drop for EchoCanceller {
     fn drop(&mut self) {
         ON.store(false, Ordering::Relaxed);
-        PLAYED.lock().expect("played sound").clear();
+        *PLAYED.lock().expect("played sound") = Played::new();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An hour's call on speakers whose clock is 0.02 % faster than the microphone's: what was
+    /// played stays close to what is heard.
+    #[test]
+    fn different_clocks_do_not_pile_up() {
+        let mut played = Played::new();
+        let mut out = [0.0; HALF];
+        let (mut owed, mut most) = (0.0, 0);
+        for half in 0..360_000u32 {
+            owed += HALF as f64 * 1.0002;
+            while owed >= FRAME as f64 {
+                played.add(&[0.1; FRAME]);
+                owed -= FRAME as f64;
+            }
+            played.take(&mut out);
+            if half > 1000 {
+                most = most.max(played.queue.len());
+            }
+        }
+        assert!(most < FRAME * 2, "{most} samples behind");
+    }
 
     /// A tone played and heard back by the microphone a little later and quieter is mostly gone
     /// once the canceller has settled.

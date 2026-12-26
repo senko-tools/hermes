@@ -64,6 +64,67 @@ impl Retry {
         std::mem::take(self).failures > 0
     }
 }
+
+/// Opens devices on a thread of its own: a Bluetooth microphone can take a second, in which the
+/// engine has to go on playing. It lives as long as the engine, as what it opened needs it.
+#[derive(Default)]
+struct Opener(Option<mpsc::Sender<Box<dyn FnOnce() + Send>>>);
+
+impl Opener {
+    fn run(&mut self, work: Box<dyn FnOnce() + Send>) -> Result<(), String> {
+        if self.0.is_none() {
+            let (ask, asked) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+            std::thread::Builder::new()
+                .name("audio-devices".into())
+                .spawn(move || asked.into_iter().for_each(|work| work()))
+                .map_err(|e| e.to_string())?;
+            self.0 = Some(ask);
+        }
+        let sent = self.0.as_ref().is_some_and(|ask| ask.send(work).is_ok());
+        if sent {
+            Ok(())
+        } else {
+            self.0 = None;
+            Err("the audio device thread stopped".into())
+        }
+    }
+}
+
+/// A device being opened, and whether the default one stands in for the one asked for.
+type Answer<T> = Result<(T, bool), String>;
+
+struct Opening<T>(Option<mpsc::Receiver<Answer<T>>>);
+
+impl<T: Opened + Send + 'static> Opening<T> {
+    /// Asks for the device, or looks whether it is there by now.
+    fn poll(&mut self, opener: &mut Opener, name: Option<&str>, input: bool) -> Option<Answer<T>> {
+        let Some(waiting) = &self.0 else {
+            let (done, waiting) = mpsc::channel();
+            let name = name.map(str::to_owned);
+            let work = Box::new(move || {
+                // Nobody waits any more: it closes again.
+                let _ = done.send(open_with_fallback::<T>(name.as_deref(), input));
+            });
+            if let Err(err) = opener.run(work) {
+                return Some(Err(err));
+            }
+            self.0 = Some(waiting);
+            return None;
+        };
+        let result = match waiting.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err("the device could not be opened".into()),
+        };
+        self.0 = None;
+        Some(result)
+    }
+
+    fn cancel(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// How often a chosen device that is missing is looked for.
 const DEVICE_CHECK_EVERY: Duration = Duration::from_secs(5);
 /// The shortest time between input level reports while metering: less than the 20 ms tick, so every
@@ -334,6 +395,8 @@ enum Backend {
         output: Option<(Output, Playback)>,
         input_retry: Retry,
         output_retry: Retry,
+        input_opening: Opening<Input>,
+        output_opening: Opening<Output>,
         input_buf: Vec<f32>,
         /// Packet numbers, kept across changes of microphone.
         sequence: Arc<AtomicU16>,
@@ -352,6 +415,8 @@ struct Worker {
     settings: AudioSettings,
     events: Box<dyn Fn(AudioEvent) + Send>,
     backend: Backend,
+    /// After the streams: its thread ends once they are closed.
+    opener: Opener,
     transmitting: bool,
     mic_test: bool,
     meter: bool,
@@ -389,6 +454,8 @@ impl Worker {
                 output: None,
                 input_retry: Retry::default(),
                 output_retry: Retry::default(),
+                input_opening: Opening(None),
+                output_opening: Opening(None),
                 input_buf: vec![0.0; 48_000],
                 sequence: Arc::default(),
             },
@@ -409,6 +476,7 @@ impl Worker {
             settings,
             events,
             backend,
+            opener: Opener::default(),
             transmitting: false,
             mic_test: false,
             meter: false,
@@ -483,10 +551,19 @@ impl Worker {
                 let devices_changed = settings.input_device != self.settings.input_device
                     || settings.output_device != self.settings.output_device;
                 self.settings = *settings;
-                if devices_changed && let Backend::Devices { input, output, .. } = &mut self.backend
+                if devices_changed
+                    && let Backend::Devices {
+                        input,
+                        output,
+                        input_opening,
+                        output_opening,
+                        ..
+                    } = &mut self.backend
                 {
                     *input = None;
                     *output = None;
+                    input_opening.cancel();
+                    output_opening.cancel();
                 }
                 self.configure();
             }
@@ -740,6 +817,8 @@ impl Worker {
             output,
             input_retry,
             output_retry,
+            input_opening,
+            output_opening,
             sequence,
             ..
         } = &mut self.backend
@@ -781,11 +860,19 @@ impl Worker {
         }
         if !wants_input {
             *input = None;
+            input_opening.cancel();
             // Out of the call nothing is being retried: a new start may tell about it again.
             input_retry.reset();
-        } else if input.is_none() && input_retry.due() {
-            match open_with_fallback::<Input>(settings.input_device.as_deref(), true, events) {
-                Ok(device) => {
+        } else if input.is_none()
+            && input_retry.due()
+            && let Some(opened) =
+                input_opening.poll(&mut self.opener, settings.input_device.as_deref(), true)
+        {
+            match opened {
+                Ok((device, stands_in)) => {
+                    if stands_in {
+                        events(device_changed(true, &device));
+                    }
                     let mut capture = Capture::new(
                         device.stream.rate,
                         device.stream.channels,
@@ -825,9 +912,18 @@ impl Worker {
                 self.output_idle_since = None;
             }
         }
-        if wants_output && output.is_none() && output_retry.due() {
-            match open_with_fallback::<Output>(settings.output_device.as_deref(), false, events) {
-                Ok(device) => {
+        if !wants_output {
+            output_opening.cancel();
+        } else if output.is_none()
+            && output_retry.due()
+            && let Some(opened) =
+                output_opening.poll(&mut self.opener, settings.output_device.as_deref(), false)
+        {
+            match opened {
+                Ok((device, stands_in)) => {
+                    if stands_in {
+                        events(device_changed(false, &device));
+                    }
                     let mut playback = Playback::new(device.stream.rate);
                     playback.loss = self.loss.clone();
                     configure_playback(&mut playback, &settings, deaf);
@@ -910,27 +1006,24 @@ fn configure_playback(playback: &mut Playback, settings: &AudioSettings, deaf: b
 
 /// Opens the named device; if that fails, the default one (reporting the change). The error is
 /// the named device's.
-fn open_with_fallback<T: Opened>(
-    name: Option<&str>,
-    input: bool,
-    events: &dyn Fn(AudioEvent),
-) -> Result<T, String> {
+fn open_with_fallback<T: Opened>(name: Option<&str>, input: bool) -> Answer<T> {
     let named = name.filter(|n| !n.is_empty() && *n != "default");
     let err = match devices::find(named, input).and_then(|d| T::open(&d)) {
-        Ok(device) => return Ok(device),
+        Ok(device) => return Ok((device, false)),
         Err(err) => err,
     };
     if named.is_some()
         && let Ok(device) = devices::find(None, input).and_then(|d| T::open(&d))
     {
         tracing::warn!("{err}; using the default device");
-        events(AudioEvent::DeviceChanged {
-            input,
-            name: device.name().to_owned(),
-        });
-        return Ok(device);
+        return Ok((device, true));
     }
     Err(err)
+}
+
+fn device_changed(input: bool, device: &impl Opened) -> AudioEvent {
+    let name = device.name().to_owned();
+    AudioEvent::DeviceChanged { input, name }
 }
 
 /// A device could not be opened: logged and told once per streak of failures, then retried
@@ -1235,5 +1328,51 @@ mod tests {
         thread::sleep(Duration::from_millis(500));
         let out = recorded.lock().unwrap().clone();
         assert!(dsp::rms(&out[out.len() / 2..]) > 0.1);
+    }
+
+    struct Slow;
+
+    impl Opened for Slow {
+        fn open(_: &cpal::Device) -> Result<Self, String> {
+            Ok(Slow)
+        }
+        fn name(&self) -> &str {
+            "slow"
+        }
+    }
+
+    /// A device that takes its time holds nothing up, and one nobody wants any more is closed.
+    #[test]
+    fn devices_open_beside_the_engine() {
+        let mut opener = Opener::default();
+        let (go, wait) = mpsc::channel::<()>();
+        let blocked = Box::new(move || {
+            let _ = wait.recv();
+        });
+        opener.run(blocked).unwrap();
+        let mut opening = Opening::<Slow>(None);
+        let begin = Instant::now();
+        assert!(
+            opening
+                .poll(&mut opener, Some("no such device"), true)
+                .is_none()
+        );
+        assert!(
+            opening
+                .poll(&mut opener, Some("no such device"), true)
+                .is_none()
+        );
+        assert!(begin.elapsed() < Duration::from_millis(500));
+        go.send(()).unwrap();
+        let answer = loop {
+            if let Some(answer) = opening.poll(&mut opener, None, true) {
+                break answer;
+            }
+            assert!(begin.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // With a sound card the default device stands in; without one there is an error.
+        assert!(answer.is_err() || answer.is_ok_and(|(_, stands_in)| stands_in));
+        assert!(opening.0.is_none());
     }
 }

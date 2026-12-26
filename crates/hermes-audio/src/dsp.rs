@@ -364,11 +364,6 @@ fn frames(d: Duration) -> u32 {
     (d.as_millis() / 20) as u32
 }
 
-/// Soft clipping: linear-ish near zero, never beyond ±1.
-pub fn soft_clip(s: f32) -> f32 {
-    s.tanh()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,11 +543,5 @@ mod tests {
         let vad = d.process(&mut frame);
         assert!((0.0..=1.0).contains(&vad));
         assert!(frame.iter().all(|s| s.is_finite()));
-    }
-
-    #[test]
-    fn soft_clip_is_bounded() {
-        assert!(soft_clip(10.0) <= 1.0);
-        assert!((soft_clip(0.01) - 0.01).abs() < 1e-4);
     }
 }

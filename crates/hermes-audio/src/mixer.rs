@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::FRAME;
-use crate::dsp::{from_db, rms, soft_clip, to_db};
+use crate::dsp::{from_db, rms, soft_limit, to_db};
 
 /// How much other sound is lowered now while someone speaks (an amplitude factor, as `f32`
 /// bits): the call's mixer sets it, media players outside the call follow it.
@@ -88,14 +88,14 @@ impl Mixer {
         }
     }
 
-    /// The finished stereo frame: voices and shares soft-clipped, sounds added, output volume,
+    /// The finished stereo frame: voices and shares kept below full scale (untouched unless loud), sounds added, output volume,
     /// clamped to ±1.
     pub fn finish(&mut self, output_volume: f32) -> &[f32; STEREO_FRAME] {
         let duck = self.update_duck();
         for (i, (v, s)) in self.voices.iter().zip(&self.sounds).enumerate() {
             for side in 0..2 {
                 let at = i * 2 + side;
-                let mixed = soft_clip(*v + self.shares[at] * duck) + s;
+                let mixed = soft_limit(*v + self.shares[at] * duck) + s;
                 self.out[at] = (mixed * output_volume).clamp(-1.0, 1.0);
             }
         }
@@ -160,23 +160,23 @@ mod tests {
         mixer.add_voice(&[0.1; FRAME], 0.5);
         let out = mixer.finish(1.0);
         // A voice is the same on both sides.
-        assert!((out[0] - 0.15f32.tanh()).abs() < 1e-6);
+        assert!((out[0] - 0.15f32).abs() < 1e-6);
         assert_eq!(out[0], out[1]);
 
         mixer.clear();
         mixer.add_voice(&[0.9; FRAME], 2.0);
         mixer.add_voice(&[0.9; FRAME], 5.0); // capped at 200 %
         let out = mixer.finish(1.0);
-        assert!(out[0] < 1.0 && out[0] > 0.99);
+        assert!(out[0] <= 1.0 && out[0] > 0.99);
 
         mixer.clear();
         mixer.add_voice(&[0.2; FRAME], 1.0);
         mixer.add_sound(&[0.1; 10]);
         let out = mixer.finish(0.5);
-        assert!((out[0] - (0.2f32.tanh() + 0.1) * 0.5).abs() < 1e-6);
-        assert!((out[1] - (0.2f32.tanh() + 0.1) * 0.5).abs() < 1e-6);
+        assert!((out[0] - (0.2f32 + 0.1) * 0.5).abs() < 1e-6);
+        assert!((out[1] - (0.2f32 + 0.1) * 0.5).abs() < 1e-6);
         // Sample 10 (interleaved 20, 21) has no sound.
-        assert!((out[20] - 0.2f32.tanh() * 0.5).abs() < 1e-6);
+        assert!((out[20] - 0.2f32 * 0.5).abs() < 1e-6);
 
         mixer.clear();
         assert_eq!(mixer.finish(1.0), &[0.0; STEREO_FRAME]);
@@ -220,8 +220,8 @@ mod tests {
         mixer.add_share(&share, 0.5);
         mixer.add_voice(&[0.1; FRAME], 1.0);
         let out = mixer.finish(1.0);
-        assert!((out[0] - (0.1f32 + 0.15).tanh()).abs() < 1e-6);
-        assert!((out[1] - (0.1f32 - 0.05).tanh()).abs() < 1e-6);
+        assert!((out[0] - (0.1f32 + 0.15)).abs() < 1e-6);
+        assert!((out[1] - (0.1f32 - 0.05)).abs() < 1e-6);
         let mut mono = [0.0; FRAME];
         to_mono(out, &mut mono);
         assert!((mono[0] - (out[0] + out[1]) / 2.0).abs() < 1e-6);
