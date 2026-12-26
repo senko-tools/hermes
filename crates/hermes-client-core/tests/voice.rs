@@ -728,11 +728,9 @@ async fn voice_tries_the_next_address_when_one_does_not_answer() {
             });
         }
     });
-    // A UDP port nobody listens on any more.
-    let dead = std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // A UDP port nobody answers on. It stays taken, so another test can't get it meanwhile.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let dead = silent.local_addr().unwrap();
     let quic = hermes_client_core::proto::api::QuicEndpoint {
         host: "127.0.0.1".into(),
         port: real.port(),

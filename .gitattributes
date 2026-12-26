@@ -1,3 +1,6 @@
 deploy/** text eol=lf
 *.sh text eol=lf
 *.db binary
+# Compared with what Hermes writes: the same line endings on every system.
+crates/hermes-client-core/src/default-config.toml text eol=lf
+docs/settings-app.md text eol=lf
