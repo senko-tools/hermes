@@ -37,6 +37,9 @@ Forget `certs` and everyone is warned that the certificate changed.
 5. Point the domain's A and AAAA records to the new machine, and open TCP and UDP 7700 there.
 6. Run `hermes-server doctor`. Keep the old copy until people have used the new one for a few days, but **don't
    start both**: messages sent to the old one would be lost.
+7. If the server has a Let's Encrypt certificate, let the new machine renew it. Once the domain points there, run the
+   install script again with `--reconfigure`: it gets a certificate of its own and sets up the renewal. Without this, the
+   copied one runs out within three months.
 
 The archive holds private keys and everyone's messages. Copy it over SSH (`scp`) and delete it afterwards.
 
@@ -65,3 +68,5 @@ sudo cp -a files-DATE/. /var/lib/hermes/files/
 sudo chown -R hermes:hermes /var/lib/hermes
 sudo systemctl start hermes
 ```
+
+Then go on with steps 5 to 7 from above.

@@ -22,8 +22,9 @@ program that runs on a computer of yours: your PC, a Raspberry Pi, a server. Mak
 
 ## Your first bot
 
-You need the program `hermes-bot`. Build it from the source code with
-`cargo build --release -p hermes-bot`; you find it in `target/release`.
+You need the program `hermes-bot`: a download on the [releases page](https://github.com/senko-tools/hermes/releases) from
+1.6.0 on, for Windows and for Linux (x86_64 and ARM, like a Raspberry Pi with a 64-bit system). Or build it from the
+source code with `cargo build --release -p hermes-bot`; you find it in `target/release`.
 
 1. Make a folder with a bot that works:
 
@@ -335,7 +336,7 @@ Run a bot with one program at a time.
 | Commands | 100, each with up to 10 options |
 | Memory of the script | 32 MB |
 | Private answers | 20 to one command, within 15 minutes |
-| Work without a pause | 50 ms; waiting for a website or an answer doesn't count |
+| Work without a pause | 1 second; waiting for a website or an answer doesn't count |
 | Storage | 1 MB |
 | Timers | 100 at once |
 | Removing, banning, timeouts | half of the server's `actions_per_minute` in a minute |

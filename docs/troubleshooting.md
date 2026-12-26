@@ -47,8 +47,8 @@ whoever runs the server can give you a new one. Older messages then still need y
 
 - It may be running already: look in the tray, next to the clock.
 - *Settings → About → Logs* opens the folder with the logs. When Hermes doesn't start, that is `%APPDATA%\Hermes\logs`
-  on Windows and `~/.config/hermes/logs` on Linux. For a portable copy it is `logs` beside the program.
-- To start with fresh settings, rename `config.toml` in that folder. Your accounts are listed in it, so you sign in
+  on Windows and `~/.local/state/hermes/logs` on Linux. For a portable copy it is `logs` beside the program.
+- To start with fresh settings, rename `config.toml` in `%APPDATA%\Hermes` or `~/.config/hermes`. Your accounts are listed in it, so you sign in
   again; keys and passwords stay in the system's credential store.
 
 ## Hosting a server

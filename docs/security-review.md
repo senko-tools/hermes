@@ -14,7 +14,7 @@ property lives and what tests it.
 | Input validation: lengths, usernames, control characters | ok | `api::validate`; new in this pass: status text must be one line, search queries are at most 256 characters and every word is quoted for FTS5 (no syntax errors from user input) |
 | Uploads: generated names on disk, `nosniff`, non-images downloaded | ok | `files/` (sharded `files/ab/cd/<id>`), `api::attachments` |
 | Authorization through one place, every permission tested | ok | `api::perms::require_space` / `require_channel`; new endpoints: search and mentions only cover channels with `VIEW_CHANNEL` + `READ_HISTORY` (DMs: recipients), notification settings only for spaces/channels you can see, `GET /users/{id}` only for people you share a space or DM with, admin endpoints only for instance admins, who cannot disable or demote themselves |
-| No telemetry, no server-side external requests | ok | the only outgoing request of a client is the optional update check to the GitHub API (`general.check_for_updates`) |
+| No telemetry | ok | the server asks nobody anything, except the mail server a host sets up. The app asks the update stores and GitHub for new versions (`general.check_for_updates`), and websites for link previews and for plugins that were allowed to |
 | Audit log for moderation | ok | `api::audit`, shown in Space settings → Audit log |
 | Parsers survive hostile input | ok | `hermes-proto/tests/fuzz.rs` (20 000 random/mutated inputs per parser per test run: voice datagrams, gateway frames, markup); `fuzz/` for coverage-guided runs; deep JSON nesting is rejected by `serde_json`'s recursion limit |
 

@@ -10,6 +10,7 @@ hand. This page covers what comes after. More: [a server at home](home-network.m
 - [Day-to-day administration](#day-to-day-administration)
 - [Backups and upgrades](#backups-and-upgrades)
 - [Restoring a backup](#restoring-a-backup)
+- [Going back to the version before](#going-back-to-the-version-before)
 - [Settings worth knowing](#settings-worth-knowing)
 - [Troubleshooting](#troubleshooting)
 - [Limiting disk use](#limiting-disk-use)
@@ -182,9 +183,28 @@ from = "Hermes <hermes@example.org>"
 
 ## Restoring a backup
 
-Stop the server, then run `hermes-server restore <file>`: it checks the file, keeps the current database beside it
-and puts the backup in place. Copy `<data_dir>/files` back as well. The nightly job keeps 14 days of the database, and
+Stop the server, then run `hermes-server restore <file>`: it checks that the file is a whole Hermes database, keeps the
+current one beside it and puts the backup in place. If anything is wrong, nothing is changed. Copy `<data_dir>/files` back as well. The nightly job keeps 14 days of the database, and
 daily copies of the files that hard-link what has not changed, so they take little room.
+
+## Going back to the version before
+
+An upgrade can change the database, and the version before can't read it then. So before it changes anything, the server
+saves the database as `before-<version>.db` in the data folder, for 14 days. If there is no room for that copy, the
+server doesn't start and nothing is changed. **Going back loses what was written since the upgrade.**
+
+With the install script, which also keeps the program from before (here for 1.6.0):
+
+```sh
+sudo systemctl stop hermes
+sudo -u hermes hermes-server restore /var/lib/hermes/before-1.6.0.db --config /etc/hermes/hermes.toml
+sudo mv /usr/local/bin/hermes-server.old /usr/local/bin/hermes-server
+sudo systemctl start hermes
+```
+
+Anywhere else: stop the server, rename `hermes.db` in the data folder to something else, together with `hermes.db-wal` if
+it is there, rename `before-1.6.0.db` to `hermes.db`, and start the older version (Docker: its number instead of `latest`
+in `compose.yaml`; a panel: its number in *Version*, then *Reinstall*).
 
 ## Settings worth knowing
 

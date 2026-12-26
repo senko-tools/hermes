@@ -5,8 +5,9 @@ voice channels, private messages (1:1 and group) and voice calls. Written entire
 single-binary server, a [gpui](https://www.gpui.rs) desktop client and a
 [ratatui](https://github.com/ratatui/ratatui) terminal client.
 
-> **Status:** 1.0. Text chat, DMs and group DMs, voice channels and calls, roles and permissions,
-> search, and self-hosting with Docker, a Linux install script or a game server panel.
+> **What there is:** text chat with threads, polls and voice messages, DMs and group DMs, voice channels and calls,
+> screen sharing, end-to-end encryption, roles and permissions, search, bots, plugins, and self-hosting with Docker, a
+> Linux install script or a game server panel.
 
 ## Getting started
 
@@ -229,6 +230,8 @@ The full specification and build plan is [`PLAN.md`](PLAN.md). Deviations from i
 | [`hermes-client-core`](crates/hermes-client-core) | Connection, REST and gateway client, state store, voice transport | GPL-3.0-or-later |
 | [`hermes-gui`](crates/hermes-gui) | Desktop client (gpui) | GPL-3.0-or-later |
 | [`hermes-tui`](crates/hermes-tui) | ratatui terminal client | GPL-3.0-or-later |
+| [`hermes-plugins`](crates/hermes-plugins) | Runs plugins and bot scripts in a sandbox (Luau) | GPL-3.0-or-later |
+| [`hermes-bot`](crates/hermes-bot) | Program that runs bots ([guide](docs/bots.md)) | GPL-3.0-or-later |
 | [`hermes-voicebot`](crates/hermes-voicebot) | Dev tools: headless voice client, `hermes-loadtest` | GPL-3.0-or-later |
 
 Direct messages and voice are end-to-end encrypted; [docs/e2ee.md](docs/e2ee.md) says how, and what that does and

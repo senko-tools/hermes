@@ -22,4 +22,5 @@
 
 - [The code](codebase.md) and [the desktop client](desktop-client.md)
 - [Trying changes on your own machine](testing-locally.md)
+- [Releasing](releasing.md)
 - [Protocol](protocol.md), [end-to-end encryption](e2ee.md), [security review](security-review.md)

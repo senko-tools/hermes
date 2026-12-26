@@ -203,7 +203,7 @@ turned off.
 |---|---|
 | Memory | 32 MB |
 | Starting | 1 second of work |
-| Each time it is called | 50 ms of work; 200 ms to change a message. Waiting for a website doesn't count |
+| Each time it is called | 50 ms of work. A message you send waits at most 250 ms for the plugins that may change it. Waiting for a website doesn't count |
 | Talking to Hermes | 500 messages in 10 seconds |
 | Files | 500 files, 16 MB, no links to other places, text only |
 | Storage | 1 MB |

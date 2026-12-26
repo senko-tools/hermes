@@ -13,7 +13,7 @@ How to write it:
 
 ## Unreleased
 
-**Updating from 1.5.1 or older: download the installer once from the release page.** The updater in those versions can't fetch this one, because update files have moved off GitHub. Your settings and sign-ins stay
+**Updating from 1.5.0 or older: if Hermes says that the update failed, download the installer once from the release page.** Update files have moved off GitHub, and only 1.5.1 still finds what it needs there. Your settings and sign-ins stay
 
 ### New
 - Voice messages: the microphone button in the message box records, up to 10 minutes. Enter sends, Escape cancels, and the paperclip adds the recording to the message you are writing. A call you are in does not hear it
@@ -103,6 +103,9 @@ How to write it:
 - Escape closes *Server info*, and quiet hours understand "10pm" and say when a time can't be read
 - An answer that comes after you closed a dialog no longer lands in the next one
 - Servers: the hourly clean-up could hold up every message for seconds, on big servers for minutes
+- Servers: before an upgrade changes the database, a copy of it is kept for 14 days, and the install script keeps the program from before. The guide says how to go back
+- Servers: `restore` first checks that the file is a whole Hermes database, and no longer loses the newest changes of the database it replaces
+- Servers: a database can move between Windows and Linux. The nightly backup can run twice on one day
 - One mistyped line in `config.toml` no longer keeps Hermes from starting without a word: a window shows the line, and Hermes can start without it. Your accounts and other settings stay
 - Servers behind nginx or Caddy: voice works when set up as the guide says. The app was sent to the web server's port, which can't carry voice
 - Link previews are never fetched from your home network, also not when a public name points there
