@@ -693,7 +693,15 @@ async fn a_new_device_of_the_owner_has_to_be_confirmed() {
     laptop.new_bot_key(&l, k.bot).await.unwrap();
     let owner = k.alice.store().instance(&k.a).unwrap().me_id().unwrap();
     let ask = async || k.ask(&bob, &b, k.channel, "/add 1 2").await;
-    let err = ask().await.unwrap_err();
+    // Until bob's app has heard of the new key it seals for the old one, which nobody runs.
+    let mut err = ask().await.unwrap_err();
+    for _ in 0..50 {
+        if !err.contains("not running") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        err = ask().await.unwrap_err();
+    }
     assert!(
         err.contains("new device that you have not confirmed"),
         "{err}"
