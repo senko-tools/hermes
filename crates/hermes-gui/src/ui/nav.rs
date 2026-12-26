@@ -32,6 +32,7 @@ pub fn nav_item(
     // Under the pointer the text and icon turn accent; the chosen one keeps its own colours.
     let glyph = glyph.to_owned();
     let name = SharedString::from(name.to_owned());
+    let says = name.clone();
     let label = div().flex().items_center().gap(px(8.)).with_spring(
         SharedString::from(format!("{id}-text")),
         spring(state(hovered, selected)),
@@ -53,6 +54,8 @@ pub fn nav_item(
     let id = SharedString::from(id);
     let row = div()
         .id(id.clone())
+        .named(gpui_kit::Role::Tab, says)
+        .aria_selected(selected)
         .relative()
         .child(pill)
         .flex()
@@ -79,8 +82,9 @@ pub fn back_link(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let hot = shell.is_hovered(id);
     let rest = theme::text_tertiary();
-    div()
+    let link = div()
         .id(id)
+        .named(gpui_kit::Role::Button, "Back")
         .flex()
         .items_center()
         .cursor_pointer()
@@ -99,5 +103,6 @@ pub fn back_link(
             hot,
             rest,
             theme::accent(),
-        ))
+        ));
+    quiet_tab_stop(link, shell, &id.into(), cx)
 }

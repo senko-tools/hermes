@@ -33,6 +33,7 @@ impl Shell {
                             },
                             cx,
                         )
+                        .aria_label("Start when I sign in")
                     },
                 ),
                 flag!(
@@ -128,7 +129,9 @@ impl Shell {
         let v = &self.config.voice;
         // Before the screens are listed (or where capture is unavailable): the primary screen.
         let screen: AnyElement = match &page.screen_select {
-            Some((state, _)) => crate::ui::dropdown(state, DropWidth::Wide).into_any_element(),
+            Some((state, _)) => {
+                crate::ui::dropdown("Screen", state, DropWidth::Wide).into_any_element()
+            }
             None => muted("Screen 1 (primary)"),
         };
         let resolution = crate::ui::segmented(
@@ -230,6 +233,7 @@ impl Shell {
                             move |this, _, cx| this.set_config(|c| c.voice.share_sound = on, cx),
                             cx,
                         )
+                        .aria_label("Share sound")
                     },
                 ),
                 self.child_flag(
@@ -257,6 +261,7 @@ impl Shell {
                             move |this, _, cx| this.set_config(|c| c.voice.share_stats = on, cx),
                             cx,
                         )
+                        .aria_label("Share stats")
                     },
                 ),
                 setting_fit(

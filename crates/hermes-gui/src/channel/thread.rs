@@ -2,6 +2,7 @@
 //! like any other (`ChatView`, by the thread's ID), with its own draft and read mark; the pane
 //! only adds the message it starts from.
 
+use crate::ui::Named as _;
 use hermes_client_core::proto::compat::features;
 use hermes_client_core::proto::e2ee::MessageLock;
 use hermes_client_core::proto::models::ChannelKind;
@@ -344,6 +345,18 @@ impl Shell {
                 .child(
                     div()
                         .id(SharedString::from(format!("thread-{id}")))
+                        .named(
+                            gpui_kit::Role::Button,
+                            format!("Open the thread, {}", replies(thread.messages)),
+                        )
+                        .map(|d| {
+                            crate::ui::quiet_tab_stop(
+                                d,
+                                self,
+                                &SharedString::from(format!("thread-{id}")),
+                                cx,
+                            )
+                        })
                         .flex()
                         .items_center()
                         .gap(px(6.))

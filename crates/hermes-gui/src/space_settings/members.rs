@@ -32,6 +32,7 @@ impl Shell {
                     .map(|r| r.name.as_str())
                     .collect();
                 list_row(self, format!("settings-member-{user}"), false, cx)
+                    .aria_label(name.clone())
                     .h(px(52.))
                     .child(self.avatar(&page.inst, Some(&m.user), 28.))
                     .child(

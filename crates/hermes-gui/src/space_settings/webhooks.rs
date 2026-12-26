@@ -136,7 +136,10 @@ impl Shell {
                 let by = s.display_name(Some(page.space), webhook.created_by);
                 let (delete_inst, name) = (inst.clone(), webhook.name.clone());
                 space_settings_list_row(
-                    div().truncate().child(webhook.name.clone()),
+                    crate::ui::said(
+                        div().truncate().child(webhook.name.clone()),
+                        webhook.name.clone(),
+                    ),
                     muted(format!("{used} · made by {by}")),
                 )
                 .child(crate::ui::button(

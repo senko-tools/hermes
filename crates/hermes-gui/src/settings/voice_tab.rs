@@ -34,7 +34,7 @@ impl Shell {
                 setting_fit(
                     "Play sounds",
                     "When people join or leave, and when you mute.",
-                    self.voice_switch("sounds", v.sounds, |v, on| v.sounds = on, cx),
+                    self.voice_switch("sounds", "Sounds", v.sounds, |v, on| v.sounds = on, cx),
                 ),
                 setting_below(
                     "Sound volume",
@@ -89,7 +89,8 @@ impl Shell {
         let selects = page.device_selects.as_ref();
         // Pressing a dropdown lists the devices again: one plugged in a moment ago shows up
         // (the list also refreshes by itself while the tab shows).
-        let device_select = |state: Option<&Entity<SelectState<Vec<DeviceChoice>>>>,
+        let device_select = |name: &'static str,
+                             state: Option<&Entity<SelectState<Vec<DeviceChoice>>>>,
                              cx: &mut Context<Self>| {
             state.map_or_else(
                 || muted("Listing devices…"),
@@ -99,7 +100,7 @@ impl Shell {
                         .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                             this.list_audio_devices(cx);
                         }))
-                        .child(crate::ui::dropdown(state, DropWidth::Wide).w_full())
+                        .child(crate::ui::dropdown(name, state, DropWidth::Wide).w_full())
                         .into_any_element()
                 },
             )
@@ -113,7 +114,11 @@ impl Shell {
                 .into_any_element()
         };
         let input = column(
-            setting_below("Input", "", device_select(selects.map(|s| &s.input), cx)),
+            setting_below(
+                "Input",
+                "",
+                device_select("Input device", selects.map(|s| &s.input), cx),
+            ),
             setting_below(
                 "Input volume",
                 &hermes_client_core::audio::volume_label(v.input_volume as f32),
@@ -121,7 +126,11 @@ impl Shell {
             ),
         );
         let output = column(
-            setting_below("Output", "", device_select(selects.map(|s| &s.output), cx)),
+            setting_below(
+                "Output",
+                "",
+                device_select("Output device", selects.map(|s| &s.output), cx),
+            ),
             setting_below(
                 "Output volume",
                 &hermes_client_core::audio::volume_label(v.output_volume as f32),
@@ -188,7 +197,13 @@ impl Shell {
             .text_size(theme::secondary_size())
             .text_color(theme::text_secondary())
             .child("Automatic gain")
-            .child(self.voice_switch("gain", v.auto_gain, |v, on| v.auto_gain = on, cx));
+            .child(self.voice_switch(
+                "gain",
+                "Automatic gain",
+                v.auto_gain,
+                |v, on| v.auto_gain = on,
+                cx,
+            ));
         // Sensitivity does nothing with push-to-talk: the key decides.
         let (hint, slider) = if ptt_mode {
             (
@@ -238,6 +253,7 @@ impl Shell {
                             "Noise suppression's voice detection can't open it below the line.",
                             self.voice_switch(
                                 "vad-level-only",
+                                "Only loudness opens the microphone",
                                 level_only,
                                 |v, on| v.vad_level_only = on,
                                 cx,
@@ -310,6 +326,7 @@ impl Shell {
     fn voice_switch(
         &self,
         id: &'static str,
+        name: &'static str,
         on: bool,
         set: fn(&mut hermes_client_core::config::Voice, bool),
         cx: &mut Context<Self>,
@@ -322,6 +339,7 @@ impl Shell {
             move |this, _, cx| this.change_voice(cx, move |voice| set(voice, !on)),
             cx,
         )
+        .aria_label(name)
         .into_any_element()
     }
 
@@ -341,7 +359,13 @@ impl Shell {
                      in borderless or windowed mode, not in exclusive fullscreen, and clicks go \
                      through it."
                 },
-                self.voice_switch("overlay", v.overlay, |v, on| v.overlay = on, cx),
+                self.voice_switch(
+                    "overlay",
+                    "Call overlay",
+                    v.overlay,
+                    |v, on| v.overlay = on,
+                    cx,
+                ),
             ),
             setting_fit(
                 "Overlay opacity",
@@ -378,7 +402,8 @@ impl Shell {
                 "",
                 sized(
                     SLIDER_W,
-                    crate::ui::dropdown(&page.overlay_screen, DropWidth::Wide).w_full(),
+                    crate::ui::dropdown("Overlay screen", &page.overlay_screen, DropWidth::Wide)
+                        .w_full(),
                 ),
             ),
             setting_fit(
@@ -386,6 +411,7 @@ impl Shell {
                 "Off: avatars only.",
                 self.voice_switch(
                     "overlay-names",
+                    "Names in the overlay",
                     v.overlay_names,
                     |v, on| v.overlay_names = on,
                     cx,
@@ -396,6 +422,7 @@ impl Shell {
                 "Keeps them readable over bright games.",
                 self.voice_switch(
                     "overlay-shadow",
+                    "Shadow behind names and icons",
                     v.overlay_shadow,
                     |v, on| v.overlay_shadow = on,
                     cx,
@@ -428,12 +455,24 @@ impl Shell {
                     setting_fit(
                         "Rebuild lost sound",
                         "Sends a little extra, so a dropped packet can be recovered.",
-                        self.voice_switch("opus-fec", fec, |v, on| v.opus_fec = on, cx),
+                        self.voice_switch(
+                            "opus-fec",
+                            "Rebuild lost sound",
+                            fec,
+                            |v, on| v.opus_fec = on,
+                            cx,
+                        ),
                     ),
                     setting_fit(
                         "Send nothing during silence",
                         "Saves bandwidth.",
-                        self.voice_switch("opus-dtx", dtx, |v, on| v.opus_dtx = on, cx),
+                        self.voice_switch(
+                            "opus-dtx",
+                            "Send nothing during silence",
+                            dtx,
+                            |v, on| v.opus_dtx = on,
+                            cx,
+                        ),
                     ),
                 ]
             },
@@ -452,6 +491,7 @@ impl Shell {
                     },
                     self.voice_switch(
                         "noise",
+                        "Noise suppression",
                         v.noise_suppression,
                         |v, on| v.noise_suppression = on,
                         cx,
@@ -463,6 +503,7 @@ impl Shell {
                     themselves back. Not needed with headphones.",
                     self.voice_switch(
                         "echo",
+                        "Echo cancellation",
                         v.echo_cancellation,
                         |v, on| v.echo_cancellation = on,
                         cx,
@@ -471,7 +512,13 @@ impl Shell {
                 setting_fit(
                     "Lower other sound while someone speaks",
                     "Screen share sound, videos and audio files step back for voices.",
-                    self.voice_switch("ducking", v.ducking, |v, on| v.ducking = on, cx),
+                    self.voice_switch(
+                        "ducking",
+                        "Lower other sound while someone speaks",
+                        v.ducking,
+                        |v, on| v.ducking = on,
+                        cx,
+                    ),
                 ),
                 advanced,
             ],

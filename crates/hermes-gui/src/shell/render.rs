@@ -293,6 +293,17 @@ impl Render for Shell {
             .child(body)
             .children(self.surface_layers(window, cx))
             .child(self.redraw_waker(cx))
+            .child(crate::ui::announcer(
+                "menu-says",
+                match &self.menu {
+                    Some(_) => self.menu_reading.borrow().says.clone(),
+                    None => Default::default(),
+                },
+            ))
+            .child(crate::ui::announcer(
+                "news",
+                self.news_to_read(window).unwrap_or_default(),
+            ))
             .children(first_frame.then(|| self.first_paint_marker()));
         // Desktops that leave the title bar to the app (GNOME on Wayland) get Hermes' own.
         let shell = cx.entity().downgrade();

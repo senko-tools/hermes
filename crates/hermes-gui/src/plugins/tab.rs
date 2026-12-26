@@ -189,14 +189,17 @@ impl Shell {
                     })
                     .render(self, cx),
                 )
-                .child(crate::ui::switch(
-                    self,
-                    format!("plugin-on-{}", manifest.id),
-                    on,
-                    true,
-                    move |this, _, cx| this.switch_plugin(copy.clone(), cx),
-                    cx,
-                )),
+                .child(
+                    crate::ui::switch(
+                        self,
+                        format!("plugin-on-{}", manifest.id),
+                        on,
+                        true,
+                        move |this, _, cx| this.switch_plugin(copy.clone(), cx),
+                        cx,
+                    )
+                    .aria_label(manifest.name.clone()),
+                ),
         )
     }
 
@@ -368,7 +371,8 @@ impl Shell {
                             this.set_plugin_setting(&plugin, &key, (!on).into(), cx);
                         },
                         cx,
-                    ),
+                    )
+                    .aria_label(setting.label.clone()),
                 )
             }
             Kind::Choice => {

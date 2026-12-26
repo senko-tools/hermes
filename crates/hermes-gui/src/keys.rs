@@ -39,12 +39,47 @@ impl Shell {
             cx.notify();
             return;
         }
+        if key == "tab"
+            && m.shift
+            && !(m.control || m.alt || m.platform)
+            && self.in_composer(window, cx)
+        {
+            self.enter_messages(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.composer_key(key, plain, window, cx) {
             cx.stop_propagation();
             cx.notify();
             return;
         }
         if key == "escape" && plain && self.close_top(cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.menu.is_none() && !self.dialog_open() && self.walk_key(keystroke, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // In a menu Tab goes to the next entry, like the arrow, and not behind it.
+        if key == "tab" && !(m.control || m.alt || m.platform) && self.menu.is_some() {
+            let arrow = if m.shift { "up" } else { "down" };
+            window.defer(cx, move |window, cx| {
+                if let Ok(arrow) = gpui_kit::Keystroke::parse(arrow) {
+                    window.dispatch_keystroke(arrow, cx);
+                }
+            });
+            cx.stop_propagation();
+            return;
+        }
+        // In a dialog Tab stays among its controls.
+        if key == "tab"
+            && !(m.control || m.alt || m.platform)
+            && self.menu.is_none()
+            && crate::modal::tab_inside(m.shift, window, cx)
+        {
             cx.stop_propagation();
             cx.notify();
             return;
@@ -76,7 +111,10 @@ impl Shell {
                 .borrow()
                 .values()
                 .any(|focus| focus.is_focused(window));
-            if !typing || on_control {
+            let walking = self.chats.values().any(|v| v.walk.is_focused(window));
+            // What had the keyboard may be gone (a closed command bar): not a text field either.
+            let gone = window.context_stack().is_empty();
+            if !typing || on_control || walking || gone {
                 if m.shift {
                     window.focus_prev(cx);
                 } else {
@@ -179,6 +217,16 @@ impl Shell {
         true
     }
 
+    /// Whether the open chat's message box has the keyboard, with nothing over it.
+    fn in_composer(&self, window: &Window, cx: &Context<Self>) -> bool {
+        !self.dialog_open()
+            && self.menu.is_none()
+            && self
+                .active_chat()
+                .and_then(|key| self.chats.get(&key))
+                .is_some_and(|v| v.input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     /// The keys the open chat's message box treats specially while it has the keyboard.
     fn composer_key(
         &mut self,
@@ -250,6 +298,7 @@ impl Shell {
             KeyAction::PrevChannel => self.step_channel(-1, false, window, cx),
             KeyAction::NextUnread => self.step_channel(1, true, window, cx),
             KeyAction::PrevUnread => self.step_channel(-1, true, window, cx),
+            KeyAction::Messages => self.enter_messages(window, cx),
             KeyAction::ToggleMemberList => self.toggle_members(cx),
             KeyAction::ToggleSidebar => self.toggle_sidebar(cx),
             KeyAction::Settings => self.open_settings(window, cx),

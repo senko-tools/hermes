@@ -1,6 +1,7 @@
 //! The emoji picker: a search field, a row of group tabs and a grid of emoji, with the ones used
 //! last first. It writes an emoji into the message box, or reacts with it.
 
+use crate::ui::Named as _;
 use std::sync::OnceLock;
 
 use gpui_kit::component::RopeExt as _;
@@ -252,7 +253,7 @@ impl Shell {
                     .cursor_pointer()
                     .when(on, |d| d.bg(theme::selected()))
                     .hover_fill(self, theme::hover(), cx)
-                    .tooltip(crate::ui::tip(name))
+                    .tip(name)
                     // Dim at rest, full under the pointer or chosen, on the hover spring.
                     .child(div().child(self.emoji_face(&inst, face, 18.)).with_spring(
                         SharedString::from(format!("emoji-tab-{n}-face")),
@@ -317,7 +318,7 @@ impl Shell {
                                             .cursor_pointer()
                                             .text_size(px(22.))
                                             .hover_fill(this, theme::hover(), cx)
-                                            .tooltip(crate::ui::tip(format!(":{name}:")))
+                                            .tip(format!(":{name}:"))
                                             .child(this.emoji_face(&grid_inst, emoji, 26.))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.pick_emoji(pick.clone(), window, cx);
@@ -338,6 +339,7 @@ impl Shell {
             WIDTH,
             self.viewport,
             crate::modal::popup_card("emoji-picker", WIDTH)
+                .aria_label("Emoji")
                 .gap(px(8.))
                 .p(px(12.))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {

@@ -77,6 +77,15 @@ pub enum ProfileField {
 }
 
 impl ProfileField {
+    /// What it is, in a sentence.
+    fn words(self) -> &'static str {
+        match self {
+            ProfileField::Name => "name",
+            ProfileField::Status => "status",
+            ProfileField::Bio => "text about you",
+        }
+    }
+
     /// The longest it may be, in characters (the server's limits).
     fn max_chars(self) -> usize {
         match self {

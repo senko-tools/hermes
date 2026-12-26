@@ -1,6 +1,7 @@
 //! Joining and leaving voice, muting, and calls that ring.
 
 use super::*;
+use crate::ui::Named as _;
 
 /// An incoming call rings for at most this long.
 pub(super) const RING_FOR: Duration = Duration::from_secs(30);
@@ -257,6 +258,7 @@ impl Shell {
                     .font_weight(FontWeight::MEDIUM)
                     .child(format!("{caller} is calling{place}")),
             )
+            .words(format!("{caller} is calling{place}"))
             // The phone rings: a little shake, then a rest, over and over.
             .icon(icon(assets::PHONE, 18., theme::success()).with_animation(
                 "call-ring",
@@ -289,9 +291,7 @@ impl Shell {
                 crate::ui::Button::new("call-silence", "Silence")
                     .on_click(|this, _, cx| this.decline_call(true, cx))
                     .render(self, cx)
-                    .tooltip(crate::ui::tip(
-                        "Stops the ringing. The caller doesn't notice.",
-                    ))
+                    .tip("Stops the ringing. The caller doesn't notice.")
                     .occlude(),
             ),
         )

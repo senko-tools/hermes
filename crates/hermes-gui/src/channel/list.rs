@@ -90,6 +90,7 @@ impl Shell {
                         Severity::Success,
                         "Reconnected",
                     )
+                    .words("Reconnected")
                     .icon(icon(assets::LAN_CONNECT, 16., theme::success()))
                     .leaving(leaving),
                 );
@@ -104,8 +105,9 @@ impl Shell {
             Notice::new(
                 format!("connection-lost-{inst}"),
                 severity,
-                div().truncate().child(text),
+                div().truncate().child(text.clone()),
             )
+            .words(text)
             .icon(icon(assets::LAN_DISCONNECT, 16., color))
             .button(
                 crate::ui::Button::new("connection-retry", "Reconnect")
@@ -195,6 +197,8 @@ impl Shell {
                 .iter()
                 .position(|r| r.key() == RowKey::Message(target))
         {
+            // At the end it would snap back to the newest message.
+            view.list.pause_following_tail();
             view.list.scroll_to_reveal_item(ix);
             view.jump = None;
         }

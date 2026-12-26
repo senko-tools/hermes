@@ -1,6 +1,7 @@
 //! The header over the main panel and its buttons.
 
 use super::*;
+use crate::ui::Named as _;
 
 /// The hover group of the header's "Find anything" box.
 pub(super) const FIND_KEY: &str = "header-find";
@@ -30,6 +31,7 @@ impl Shell {
         let find_hot = self.is_hovered(FIND_KEY);
         let find = div()
             .id(FIND_KEY)
+            .named(gpui_kit::Role::Button, "Find anything")
             .flex()
             .items_center()
             .gap(px(6.))
@@ -66,6 +68,7 @@ impl Shell {
                 .unwrap_or_default(),
             )
             .on_click(cx.listener(|this, _, window, cx| this.open_command_bar(window, cx)));
+        let find = crate::ui::quiet_tab_stop(find, self, &FIND_KEY.into(), cx);
         controls.push(find.into_any_element());
         if let Some(button) = self.voice_header_button(cx) {
             controls.push(button);

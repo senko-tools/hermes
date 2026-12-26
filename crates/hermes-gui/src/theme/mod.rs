@@ -16,6 +16,7 @@ use hermes_client_core::proto::models::Status;
 use serde::Deserialize;
 
 mod kit;
+pub use kit::marked_text;
 mod load;
 mod motion;
 mod schema;

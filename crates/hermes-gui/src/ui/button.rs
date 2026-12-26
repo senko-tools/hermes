@@ -114,6 +114,7 @@ impl Button {
             action,
         } = self;
         let hover = enabled && hovered(shell, &id);
+        let shown = label.clone();
         let face = div()
             .flex()
             .items_center()
@@ -136,11 +137,13 @@ impl Button {
                         .border_1()
                         .border_color(theme::mix(bg, text, 0.14))
                         .text_color(text)
-                        .child(label.clone())
+                        .child(shown.clone())
                 },
             );
         let el = div()
             .id(id.clone())
+            .named(gpui_kit::Role::Button, label.clone())
+            .unavailable(!enabled)
             .flex_shrink_0()
             .h(if small { px(24.) } else { control_h() })
             .when(full_width, |d| d.w_full())

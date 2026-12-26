@@ -87,6 +87,7 @@ impl Shell {
                     },
                     cx,
                 )
+                .aria_label("Connect when Hermes starts")
             }),
         ]);
         rows

@@ -67,6 +67,7 @@ impl Shell {
             WIDTH,
             self.viewport,
             crate::modal::popup_card("sign-out", WIDTH)
+                .aria_label("Sign out")
                 .gap(px(10.))
                 .p(px(12.))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_sign_out(cx)))

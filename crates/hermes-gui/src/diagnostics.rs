@@ -284,7 +284,8 @@ impl Shell {
                             this.set_config(|c| c.general.developer_mode = !developer, cx);
                         },
                         cx,
-                    ),
+                    )
+                    .aria_label("Developer mode"),
                 ),
             ],
         );

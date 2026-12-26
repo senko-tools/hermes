@@ -1,6 +1,7 @@
 //! Changing my own card in place: its texts, pictures and status, with their pencils.
 
 use super::*;
+use crate::ui::Named as _;
 
 /// An input in place of a text of my card, without a box of its own, in the text's size and
 /// as tall as its lines: what is being changed stays where it was and looks the same.
@@ -329,6 +330,11 @@ impl Shell {
         let hot = self.is_hovered(&key);
         div()
             .id(key.clone())
+            .named(
+                gpui_kit::Role::Button,
+                format!("Change your {}", field.words()),
+            )
+            .map(|d| crate::ui::quiet_tab_stop(d, self, &key.clone(), cx))
             .on_hover(self.track_hover(key.clone(), cx))
             .flex()
             .items_center()
@@ -357,6 +363,15 @@ impl Shell {
     ) -> AnyElement {
         div()
             .id(SharedString::from(format!("profile-add-{field:?}")))
+            .named(gpui_kit::Role::Button, label)
+            .map(|d| {
+                crate::ui::quiet_tab_stop(
+                    d,
+                    self,
+                    &SharedString::from(format!("profile-add-{field:?}")),
+                    cx,
+                )
+            })
             .flex_shrink_0()
             .cursor_pointer()
             .text_size(theme::caption_size())

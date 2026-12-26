@@ -4,8 +4,8 @@
 use gpui_kit::AnimationExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, Bounds, Context, Div, Pixels, Point, SharedString, Size, anchored,
-    deferred, div,
+    Anchor, AnyElement, Bounds, Context, Div, FocusHandle, Pixels, Point, SharedString, Size,
+    Stateful, anchored, deferred, div,
 };
 
 use crate::menu_entries::{Action, Target};
@@ -13,19 +13,24 @@ use crate::shell::Shell;
 use crate::theme::{self, px};
 
 /// A heading for a dialog.
-pub fn heading(text: impl Into<SharedString>) -> Div {
-    div()
+pub fn heading(text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    TITLE.with(|t| _ = t.borrow_mut().get_or_insert(text.clone()));
+    let line = div()
         .text_size(theme::heading_size())
         .font_weight(gpui_kit::FontWeight::MEDIUM)
-        .child(text.into())
+        .child(text.clone());
+    crate::ui::headline(line, 1, text)
 }
 
 /// A paragraph for a dialog, in the secondary colour.
-pub fn paragraph(text: impl Into<SharedString>) -> Div {
-    div()
+pub fn paragraph(text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    let line = div()
         .text_size(theme::secondary_size())
         .text_color(theme::text_secondary())
-        .child(text.into())
+        .child(text.clone());
+    crate::ui::said(line, text)
 }
 
 /// An error line for a dialog.
@@ -62,6 +67,105 @@ pub fn closing(id: &str) -> bool {
 /// How far in a dialog or popup is at `t` of its animation: coming in, or going.
 fn shown(id: &str, t: f32) -> f32 {
     if closing(id) { 1. - t } else { t }
+}
+
+thread_local! {
+    /// The heading of the dialog being built: a card is made before the dialog around it.
+    static TITLE: std::cell::RefCell<Option<SharedString>> = Default::default();
+    /// Where the keyboard rests in each dialog and popup, made as they are first drawn.
+    static FOCUS: std::cell::RefCell<std::collections::HashMap<&'static str, FocusHandle>> =
+        Default::default();
+    /// Handles for [`FOCUS`]: a dialog is drawn where none can be made.
+    static SPARE: std::cell::RefCell<Vec<FocusHandle>> = Default::default();
+    /// What is drawn over the window now, the top one last, and what had the keyboard before.
+    static DRAWN: std::cell::RefCell<Vec<&'static str>> = Default::default();
+    static SHOWN: std::cell::RefCell<Vec<&'static str>> = Default::default();
+    static BEFORE: std::cell::RefCell<Option<FocusHandle>> = Default::default();
+}
+
+/// The keyboard focus of the dialog or popup `id`, which is being drawn.
+pub fn focus_of(id: &'static str) -> Option<FocusHandle> {
+    if !closing(id) {
+        DRAWN.with(|d| d.borrow_mut().push(id));
+    }
+    FOCUS.with(|f| {
+        let mut all = f.borrow_mut();
+        if !all.contains_key(id) {
+            all.insert(id, SPARE.with(|s| s.borrow_mut().pop())?);
+        }
+        all.get(id).cloned()
+    })
+}
+
+/// Called before the dialogs and popups are drawn.
+pub fn begin_layers(cx: &gpui_kit::App) {
+    DRAWN.with(|d| d.borrow_mut().clear());
+    TITLE.with(|t| *t.borrow_mut() = None);
+    SPARE.with(|s| {
+        let mut spare = s.borrow_mut();
+        while spare.len() < 4 {
+            spare.push(cx.focus_handle());
+        }
+    });
+}
+
+/// Called once they are drawn: one that opened and did not give the keyboard to a field of its
+/// own gets it, so a screen reader says what opened and Tab starts there. The last one to go
+/// gives it back to what had it before. `root`: the window's own focus, had when nothing else is.
+pub fn end_layers(root: &FocusHandle, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    let now = DRAWN.with(|d| d.borrow().clone());
+    let was = SHOWN.with(|s| std::mem::replace(&mut *s.borrow_mut(), now.clone()));
+    let focus = |id| FOCUS.with(|f| f.borrow().get(id).cloned());
+    let holder = window.focused(cx);
+    let in_a_layer = |h: &FocusHandle| was.iter().filter_map(&focus).any(|f| f.contains(h, window));
+    if was.is_empty() && now.is_empty() {
+        // Noted all along: once a dialog is drawn, a field of its own has the keyboard.
+        BEFORE.with(|b| *b.borrow_mut() = holder.clone());
+    }
+    match now.last() {
+        // Drawn last time too, so it is known by now whether the keyboard is inside it.
+        Some(top) if was.last() == Some(top) => {
+            if let Some(f) = focus(top)
+                && !holder.as_ref().is_some_and(|h| f.contains(h, window))
+            {
+                f.focus(window, cx);
+            }
+        }
+        Some(_) => window.refresh(),
+        None if !was.is_empty() => {
+            let before = BEFORE.with(|b| b.borrow_mut().take());
+            // Nothing has it, or what it was in just closed.
+            if holder.as_ref().is_none_or(|h| h == root || in_a_layer(h)) {
+                match before.filter(|b| !in_a_layer(b)) {
+                    Some(before) => before.focus(window, cx),
+                    None => window.blur(cx),
+                }
+            }
+        }
+        None => {}
+    }
+}
+
+/// Tab (or Shift+Tab, `back`) among the controls of the top dialog. `false`: none is open.
+pub fn tab_inside(back: bool, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) -> bool {
+    let top = SHOWN.with(|s| s.borrow().last().copied());
+    let Some(card) = top.and_then(|id| FOCUS.with(|f| f.borrow().get(id).cloned())) else {
+        return false;
+    };
+    // The controls behind it come up on the way round and are passed over.
+    for _ in 0..500 {
+        match back {
+            true => window.focus_prev(cx),
+            false => window.focus_next(cx),
+        }
+        match window.focused(cx) {
+            Some(now) if now != card && card.contains(&now, window) => return true,
+            None => break,
+            _ => {}
+        }
+    }
+    card.focus(window, cx);
+    true
 }
 
 /// The key its animation plays under: a new one when it starts going, so it plays again.
@@ -170,6 +274,7 @@ fn dialog_with(
     outside: Option<Outside>,
 ) -> AnyElement {
     let scrim = theme::scrim();
+    let title = TITLE.with(|t| t.borrow_mut().take());
     deferred(
         div()
             .id(id)
@@ -186,6 +291,13 @@ fn dialog_with(
             .child(
                 div()
                     .id("dialog-card")
+                    .role(gpui_kit::Role::Dialog)
+                    .when_some(title, |d, title| d.aria_label(title))
+                    .when_some(focus_of(id), |d, focus| d.track_focus(&focus))
+                    // A click beside its controls takes the keyboard from none of them.
+                    .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, _| {
+                        window.prevent_default();
+                    })
                     .occlude()
                     .relative()
                     .flex()
@@ -349,6 +461,11 @@ pub(crate) fn hug(from: PopupFrom, width: Pixels, viewport: Size<Pixels>, scale:
 pub fn popup_card(id: &'static str, width: f32) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id)
+        .role(gpui_kit::Role::Dialog)
+        .when_some(focus_of(id), |d, focus| d.track_focus(&focus))
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, _| {
+            window.prevent_default()
+        })
         .occlude()
         .flex()
         .flex_col()

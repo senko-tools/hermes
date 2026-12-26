@@ -27,6 +27,35 @@ pub struct OpenMenu {
     _dismiss: Subscription,
 }
 
+/// What a screen reader is told about the open menu: the kit marks an entry but says nothing.
+#[derive(Default)]
+pub struct MenuReading {
+    /// The entries drawn last: the name, the submenu it is in, and whether it is marked.
+    drawn: Vec<(SharedString, Option<SharedString>, bool)>,
+    /// Read out as it changes.
+    pub says: SharedString,
+}
+
+impl MenuReading {
+    /// What to say for what was drawn: the marked entry, or the submenu that opened. `None`:
+    /// nothing is marked.
+    fn marked(&self) -> Option<SharedString> {
+        let marked = self.drawn.iter().rev().find(|(.., on)| *on);
+        if let Some((name, ..)) = marked.filter(|(_, within, _)| within.is_some()) {
+            return Some(name.clone());
+        }
+        let submenu = self
+            .drawn
+            .iter()
+            .rev()
+            .find_map(|(_, within, _)| within.clone());
+        submenu
+            .map(|name| format!("{name}, submenu").into())
+            .or_else(|| marked.map(|(name, ..)| name.clone()))
+    }
+}
+
+type Reading = Rc<std::cell::RefCell<MenuReading>>;
 type RunLine = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 /// One entry of a built menu.
@@ -239,8 +268,19 @@ impl Shell {
         }
         self.menu_at = position;
         let shell = cx.entity().downgrade();
-        let view = build_menu(shell, lines, window, cx);
-        view.focus_handle(cx).focus(window, cx);
+        let reading = self.reader_on.get().then(|| {
+            *self.menu_reading.borrow_mut() = MenuReading::default();
+            self.menu_reading.clone()
+        });
+        let view = build_menu(shell, lines, reading, window, cx);
+        // Where the keyboard goes back to. One menu after another keeps the first one's.
+        let own = view.focus_handle(cx);
+        let before = match self.before_menu.take() {
+            Some((before, _)) if self.menu.is_some() => Some(before),
+            _ => window.focused(cx),
+        };
+        self.before_menu = before.map(|before| (before, own.clone()));
+        own.focus(window, cx);
         let dismiss = cx.subscribe_in(&view, window, |this, _, _: &DismissEvent, _, cx| {
             if let Some(open) = &this.menu
                 && !crate::modal::closing("menu")
@@ -402,10 +442,8 @@ impl Shell {
         lines
     }
 
-    fn menu_lines(&self, target: &Target) -> Vec<Line> {
-        if let Target::File(inst, channel, message, file) = target {
-            return self.file_lines(inst, *channel, *message, *file);
-        }
+    /// What the menu of `target` offers now.
+    pub(crate) fn entries_of(&self, target: &Target) -> Entries {
         let status = target
             .inst()
             .map_or(ConnStatus::Connected, |inst| self.core.status(inst));
@@ -439,15 +477,20 @@ impl Shell {
                 _ => None,
             },
         };
-        let entries = {
-            let store = self.core.store();
-            menu_entries::entries_with(
-                target,
-                &status,
-                target.inst().and_then(|i| store.instance(i)),
-                extra,
-            )
-        };
+        let store = self.core.store();
+        menu_entries::entries_with(
+            target,
+            &status,
+            target.inst().and_then(|i| store.instance(i)),
+            extra,
+        )
+    }
+
+    fn menu_lines(&self, target: &Target) -> Vec<Line> {
+        if let Target::File(inst, channel, message, file) = target {
+            return self.file_lines(inst, *channel, *message, *file);
+        }
+        let entries = self.entries_of(target);
         let mut lines = Vec::new();
         // Taken now: the left press on the entry clears the selection.
         if matches!(target, Target::Message(..))
@@ -555,6 +598,19 @@ impl Shell {
             run: Rc::new(|this, window, cx| this.open_add_instance(String::new(), window, cx)),
         });
         lines
+    }
+
+    /// Notes, once this frame is drawn, which entry of the menu is marked, to be read out.
+    pub(crate) fn read_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_reading.borrow_mut().drawn.clear();
+        cx.on_next_frame(window, |this, _, cx| {
+            let mut reading = this.menu_reading.borrow_mut();
+            let says = reading.marked().unwrap_or_default();
+            if reading.says != says {
+                reading.says = says;
+                cx.notify();
+            }
+        });
     }
 
     pub fn render_menu(&self) -> Option<AnyElement> {
@@ -677,11 +733,13 @@ fn action_line(target: &Target, entry: Entry, label: &'static str) -> Line {
 fn build_menu(
     shell: WeakEntity<Shell>,
     lines: Vec<Line>,
+    reading: Option<Reading>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<PopupMenu> {
     PopupMenu::build(window, cx, move |menu, window, cx| {
-        add_lines(menu, &shell, lines, window, cx)
+        let reading = reading.clone().map(|r| (r, None));
+        add_lines(menu, &shell, lines, reading, window, cx)
     })
 }
 
@@ -689,6 +747,7 @@ fn add_lines(
     mut menu: PopupMenu,
     shell: &WeakEntity<Shell>,
     lines: Vec<Line>,
+    reading: Option<(Reading, Option<SharedString>)>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
@@ -699,8 +758,10 @@ fn add_lines(
             Line::Move => menu,
             Line::Submenu { label, lines } => {
                 let shell = shell.clone();
+                let (reading, within) = (reading.clone(), label.clone());
                 menu.submenu(label, window, cx, move |menu, window, cx| {
-                    add_lines(menu, &shell, lines.clone(), window, cx)
+                    let reading = reading.clone().map(|(r, _)| (r, Some(within.clone())));
+                    add_lines(menu, &shell, lines.clone(), reading, window, cx)
                 })
             }
             Line::Item {
@@ -712,8 +773,21 @@ fn add_lines(
             } => {
                 let shell = shell.clone();
                 // The kit's plain items cannot set a cursor, so the row brings its own.
+                let reading = reading.clone();
                 let row = PopupMenuItem::element(move |_, _| {
-                    div()
+                    let name = label.clone();
+                    let mark = reading.clone().map(|(reading, within)| {
+                        gpui_kit::canvas(
+                            |_, _, _| {},
+                            move |_, (), window, _| {
+                                let on = window.text_style().color == crate::theme::marked_text();
+                                reading.borrow_mut().drawn.push((name, within, on));
+                            },
+                        )
+                        .absolute()
+                        .size_0()
+                    });
+                    let entry = div()
                         .flex()
                         .flex_1()
                         .self_stretch()
@@ -728,7 +802,13 @@ fn add_lines(
                                 .rounded_full()
                                 .bg(color)
                         }))
-                        .child(label.clone())
+                        .child(crate::ui::said(div(), label.clone()).child(label.clone()));
+                    div()
+                        .flex()
+                        .flex_1()
+                        .self_stretch()
+                        .children(mark)
+                        .child(entry)
                 });
                 menu.item(row.checked(checked).on_click(move |_, window, cx| {
                     let _ = shell.update(cx, |this, cx| {

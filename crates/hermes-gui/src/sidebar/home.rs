@@ -9,6 +9,7 @@ impl Shell {
         if instances.is_empty() {
             return vec![
                 crate::ui::list_row(self, "add-instance", false, theme::ROW_HEIGHT, cx)
+                    .aria_label("Add an account")
                     .child(icon(assets::PLUS, theme::ROW_ICON, theme::text_secondary()))
                     .child("Add an account")
                     .on_click(cx.listener(|this, _, window, cx| {

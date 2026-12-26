@@ -124,6 +124,7 @@ impl Shell {
             240.,
             self.viewport,
             crate::modal::popup_card("volume-menu", 240.)
+                .aria_label(format!("Volume of {}", menu.name))
                 .gap(px(8.))
                 .p(px(10.))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -136,13 +137,17 @@ impl Shell {
                         .child(menu.name.clone()),
                 )
                 .child(level("Volume", menu.volume))
-                .child(Slider::new(&menu.volume_slider).cursor_pointer())
-                .children(menu.share_volume.map(|v| level("Stream volume", v)))
-                .children(
-                    menu.share_slider
-                        .as_ref()
-                        .map(|s| Slider::new(s).cursor_pointer()),
+                .child(
+                    Slider::new(&menu.volume_slider)
+                        .cursor_pointer()
+                        .accessibility_label("Volume"),
                 )
+                .children(menu.share_volume.map(|v| level("Stream volume", v)))
+                .children(menu.share_slider.as_ref().map(|s| {
+                    Slider::new(s)
+                        .cursor_pointer()
+                        .accessibility_label("Stream volume")
+                }))
                 .child(
                     Checkbox::new("volume-mute")
                         .cursor_pointer()

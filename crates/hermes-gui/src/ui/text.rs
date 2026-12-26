@@ -55,12 +55,14 @@ pub fn text_link(
     cx: &Context<Shell>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let id = id.into();
+    let label = label.into();
     let link = div()
         .id(id.clone())
+        .named(gpui_kit::Role::Link, label.clone())
         .flex_shrink_0()
         .cursor_pointer()
         .text_color(theme::accent())
         .hover(|d| d.underline())
-        .child(label.into());
+        .child(label);
     tab_stop(link, shell, &id, cx)
 }

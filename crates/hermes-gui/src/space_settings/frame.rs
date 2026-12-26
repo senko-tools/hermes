@@ -2,7 +2,10 @@
 
 use super::*;
 
-pub(super) fn space_settings_list_row(title: gpui_kit::Div, detail: AnyElement) -> gpui_kit::Div {
+pub(super) fn space_settings_list_row(
+    title: impl IntoElement,
+    detail: AnyElement,
+) -> gpui_kit::Div {
     div()
         .flex()
         .flex_shrink_0()
@@ -39,7 +42,8 @@ pub(super) fn heading(text: String) -> AnyElement {
         .truncate()
         .text_size(theme::heading_size())
         .font_weight(FontWeight::MEDIUM)
-        .child(text)
+        .child(text.clone())
+        .map(|d| crate::ui::headline(d, 1, text))
         .into_any_element()
 }
 

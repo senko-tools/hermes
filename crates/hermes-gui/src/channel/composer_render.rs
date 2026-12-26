@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::HoverFill as _;
+use crate::ui::Named as _;
 
 impl Shell {
     /// On the chip of an encrypted picture: cover it, and say what it shows. Without encryption
@@ -31,7 +32,7 @@ impl Shell {
             div()
                 .id((id, local as usize))
                 .cursor_pointer()
-                .tooltip(crate::ui::tip(tip))
+                .tip(tip)
                 .child(icon(glyph, 14., on(lit)))
         };
         let tip = if sealed.spoiler {
@@ -78,12 +79,19 @@ impl Shell {
             let labels: Vec<_> = view.suggestions.iter().map(|s| s.label.clone()).collect();
             (labels, view.suggestion)
         });
+        // The keyboard stays in the message box, so the chosen one is read out.
+        let says = suggestions
+            .as_ref()
+            .and_then(|(labels, chosen)| labels.get(*chosen).cloned())
+            .unwrap_or_default();
         let suggestions = self.outgoing(&format!("suggestions-{}", key.1), suggestions);
         let popup = suggestions.map(|((labels, chosen), leaving)| {
             let rows = labels.into_iter().enumerate().map(|(n, label)| {
                 let accept = key.clone();
                 div()
                     .id(("suggestion", n))
+                    .named(gpui_kit::Role::ListItem, label.clone())
+                    .aria_selected(n == chosen)
                     .px(px(8.))
                     .py(px(5.))
                     .rounded(theme::radius_small())
@@ -120,6 +128,7 @@ impl Shell {
                 .border_color(theme::border())
                 .shadow_md()
                 .children(rows)
+                .child(crate::ui::announcer("suggestion-says", says))
                 // It rises out of the message box as it fades in, and sinks back.
                 .map(|d| {
                     crate::ui::in_out(d, "suggestions-in", leaving, theme::fade(), |d, t| {
@@ -230,6 +239,15 @@ impl Shell {
                     d.child(
                         div()
                             .id(("upload-retry", local as usize))
+                            .named(gpui_kit::Role::Button, "Try the upload again")
+                            .map(|d| {
+                                crate::ui::quiet_tab_stop(
+                                    d,
+                                    self,
+                                    &SharedString::from(format!("upload-retry-{local}")),
+                                    cx,
+                                )
+                            })
                             .cursor_pointer()
                             .text_color(theme::accent())
                             .child("Try again")
@@ -267,6 +285,8 @@ impl Shell {
                 .child(
                     div()
                         .id("send-not-yet")
+                        .named(gpui_kit::Role::Button, "Don't send yet")
+                        .map(|d| crate::ui::quiet_tab_stop(d, self, &"send-not-yet".into(), cx))
                         .cursor_pointer()
                         .text_color(theme::accent())
                         .child("Don't")
@@ -377,14 +397,14 @@ impl Shell {
                             .gap(px(4.))
                             .child(
                                 crate::ui::icon_button(self, "composer-attach", assets::ATTACH, cx)
-                                    .tooltip(crate::ui::tip(attach_tip.clone()))
+                                    .tip(attach_tip.clone())
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.pick_files(pick_key.clone(), cx);
                                     })),
                             )
                             .children(can_poll.then(|| {
                                 crate::ui::icon_button(self, "composer-poll", assets::POLL, cx)
-                                    .tooltip(crate::ui::tip("Make a poll"))
+                                    .tip("Make a poll")
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_form_poll(poll_key.clone(), window, cx);
                                     }))
@@ -394,11 +414,11 @@ impl Shell {
                             .child(
                                 crate::ui::icon_button(self, "composer-preview", assets::EYE, cx)
                                     .when(preview_on, |d| d.bg(theme::selected()))
-                                    .tooltip(crate::ui::tip(if preview_on {
+                                    .tip(if preview_on {
                                         "Hide the formatted preview"
                                     } else {
                                         "Show it formatted while you write"
-                                    }))
+                                    })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.set_config(
                                             |c| c.buffer.composer_preview = !preview_on,
@@ -409,7 +429,7 @@ impl Shell {
                             .child({
                                 let key = emoji_key.clone();
                                 crate::ui::icon_button(self, "composer-emoji", assets::EMOJI, cx)
-                                    .tooltip(crate::ui::tip("Emoji"))
+                                    .tip("Emoji")
                                     .on_click(cx.listener(
                                         move |this, event: &gpui_kit::ClickEvent, window, cx| {
                                             this.open_emoji_picker(
@@ -424,7 +444,7 @@ impl Shell {
                             .when(can_record, |d| {
                                 d.child(
                                     crate::ui::icon_button(self, "composer-voice", assets::MIC, cx)
-                                        .tooltip(crate::ui::tip("Record a voice message"))
+                                        .tip("Record a voice message")
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.start_voice_message(voice_key.clone(), cx);
                                         })),

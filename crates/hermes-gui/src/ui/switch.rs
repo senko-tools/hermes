@@ -3,7 +3,8 @@
 use super::*;
 
 /// An on/off setting: a pill track whose round knob slides across and whose track fills with
-/// the accent when on. The track lightens under the pointer.
+/// the accent when on. The track lightens under the pointer. The caller names it for screen
+/// readers (`.aria_label(..)`).
 pub fn switch(
     shell: &Shell,
     id: impl Into<SharedString>,
@@ -48,6 +49,9 @@ pub fn switch(
     let track = track.child(lift);
     let el = div()
         .id(id.clone())
+        .role(gpui_kit::Role::Switch)
+        .aria_toggled(on.into())
+        .unavailable(!enabled)
         .flex_shrink_0()
         .rounded_full()
         .child(track);

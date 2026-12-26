@@ -101,6 +101,24 @@ impl Shell {
                     notifications.quiet_let_calls
                 ),
                 setting_fit(
+                    "Read out new messages",
+                    "With a screen reader: what others write in the open chat, as it comes.",
+                    crate::ui::switch(
+                        self,
+                        "read-new-messages",
+                        self.config.general.read_new_messages,
+                        true,
+                        |this, _, cx| {
+                            this.set_config(
+                                |c| c.general.read_new_messages = !c.general.read_new_messages,
+                                cx,
+                            );
+                        },
+                        cx,
+                    )
+                    .aria_label("Read out new messages"),
+                ),
+                setting_fit(
                     "Words that notify me",
                     &if n.keywords.is_empty() {
                         "None".to_owned()
@@ -191,16 +209,19 @@ impl Shell {
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
-                        .child(crate::ui::switch(
-                            self,
-                            id,
-                            on,
-                            true,
-                            move |this, _, cx| {
-                                this.set_config(|c| *field(&mut c.notifications) = !on, cx);
-                            },
-                            cx,
-                        )),
+                        .child(
+                            crate::ui::switch(
+                                self,
+                                id,
+                                on,
+                                true,
+                                move |this, _, cx| {
+                                    this.set_config(|c| *field(&mut c.notifications) = !on, cx);
+                                },
+                                cx,
+                            )
+                            .aria_label(format!("{search_name}: {kind}")),
+                        ),
                 );
             }
             table = table.child(line);

@@ -30,6 +30,7 @@ impl Shell {
         let inst = inst.clone();
         let id = format!("reports-{space}");
         let row = crate::ui::list_row(self, id, false, theme::ROW_HEIGHT, cx)
+            .aria_label(text.clone())
             .text_size(theme::secondary_size())
             .text_color(theme::warning())
             .child(icon(assets::BELL, 16., theme::warning()))
@@ -227,6 +228,10 @@ impl Shell {
                     let inst = inst.clone();
                     div()
                         .id(SharedString::from(format!("category-add-{id}")))
+                        .named(
+                            gpui_kit::Role::Button,
+                            format!("Create a channel in {name}"),
+                        )
                         .flex()
                         .items_center()
                         .justify_center()
@@ -257,6 +262,11 @@ impl Shell {
                 let row_hot = self.is_hovered(&row_key);
                 let element = div()
                     .id(row_key.clone())
+                    .named(
+                        gpui_kit::Role::Button,
+                        rail::with_badge(name.clone(), badge),
+                    )
+                    .aria_expanded(!collapsed)
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -301,6 +311,7 @@ impl Shell {
                         cx.notify();
                     }));
                 let element = self.with_drag(element, drag, name, cx);
+                let element = crate::ui::quiet_tab_stop(element, self, &row_key, cx);
                 self.with_menu(element, target, cx).into_any_element()
             }
             channel @ Row::Channel { .. } => self.render_channel_row(channel, None, cx),
@@ -320,6 +331,7 @@ impl Shell {
             ),
             Row::NewDm { inst } => {
                 crate::ui::list_row(self, format!("new-dm-{inst}"), false, theme::ROW_HEIGHT, cx)
+                    .aria_label(format!("New message as {}", self.core.account_label(&inst)))
                     .text_size(theme::body_size())
                     .child(icon(assets::PLUS, 18., theme::text_tertiary()))
                     .child(if many {
@@ -345,6 +357,7 @@ impl Shell {
                 let avatar = self.dm_avatar(&inst, peer);
                 let (open_inst, accept_inst) = (inst.clone(), inst);
                 let element = crate::ui::list_row(self, format!("request-{id}"), selected, 44., cx)
+                    .aria_label(format!("Message request from {name}"))
                     .children(self.account_bar(&open_inst))
                     .child(avatar)
                     .child(div().flex_1().min_w_0().truncate().child(name))
@@ -404,6 +417,7 @@ impl Shell {
                     && !(badge.unread || badge.mentions > 0);
                 let element =
                     crate::ui::list_row(self, format!("dm-{inst}-{id}"), selected, 44., cx)
+                        .aria_label(rail::with_badge(name.clone(), badge))
                         .children(self.account_bar(&inst))
                         .when(badge.unread || badge.mentions > 0, |d| {
                             d.text_color(theme::text())
@@ -492,7 +506,16 @@ impl Shell {
         } else {
             0.
         };
+        let says = match kind {
+            ChannelKind::Voice => format!("{name}, voice channel"),
+            _ => name.clone(),
+        };
         let element = bare_row(row_key.clone(), selected, theme::ROW_HEIGHT)
+            .named(
+                gpui_kit::Role::ListItem,
+                rail::with_badge(says, if muted { Badge::default() } else { badge }),
+            )
+            .aria_selected(selected)
             .relative()
             .overflow_hidden()
             .text_color(theme::channel_text())
@@ -578,6 +601,7 @@ impl Shell {
             element
         };
         let element = self.with_drag(element, drag, name, cx);
+        let element = crate::ui::quiet_tab_stop(element, self, &row_key.into(), cx);
         self.with_menu(element, target, cx).into_any_element()
     }
 }

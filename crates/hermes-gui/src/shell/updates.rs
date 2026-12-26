@@ -157,6 +157,10 @@ impl Shell {
             );
         Some(
             Notice::new(format!("update-{}", update.version), Severity::Info, text)
+                .words(format!(
+                    "Hermes {} is available. See what's new",
+                    update.version
+                ))
                 .icon(icon(assets::DOWNLOAD, 16., theme::accent()))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.cancel_closing("update-notes");

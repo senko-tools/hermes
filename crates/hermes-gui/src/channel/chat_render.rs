@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::HoverFill as _;
+use crate::ui::Named as _;
 
 impl Shell {
     pub fn render_chat(
@@ -165,6 +166,11 @@ impl Shell {
             // The notices over the chat's top keep the "new messages" button below them.
             let below_notices = self.notices_bottom();
             div()
+                .id(SharedString::from(format!("messages-{channel}")))
+                .named(gpui_kit::Role::List, format!("Messages in {title}"))
+                .track_focus(&view.walk)
+                // A click here leaves the keyboard where it is, in the message box.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .relative()
                 .flex_1()
                 .min_h_0()
@@ -210,6 +216,7 @@ impl Shell {
                     d.child(
                         div()
                             .id("jump-present")
+                            .named(gpui_kit::Role::Button, jump_label.clone())
                             .absolute()
                             .bottom_0()
                             .right(px(16.))

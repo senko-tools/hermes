@@ -6,6 +6,7 @@
 //! The choice is `voice.share_screen`, saved when sharing starts: the last screen comes back
 //! selected, and the last window too while it is still open (its id does not outlive it).
 
+use crate::ui::Named as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -297,11 +298,16 @@ impl Shell {
                     .into_any_element()
             }
         };
-        div()
+        let card = div()
             .id(SharedString::from(format!(
                 "share-card-{n}-{}",
                 source.value
             )))
+            .named(
+                gpui_kit::Role::RadioButton,
+                format!("{}, {}", source.title, source.detail),
+            )
+            .aria_toggled(selected.into())
             .relative()
             .flex()
             .flex_col()
@@ -350,11 +356,11 @@ impl Shell {
                     .px(px(2.))
                     .min_w_0()
                     // Long names end in "…"; the whole of both shows here.
-                    .tooltip(crate::ui::tip(if source.detail.is_empty() {
+                    .tip(if source.detail.is_empty() {
                         source.title.to_string()
                     } else {
                         format!("{} · {}", source.title, source.detail)
-                    }))
+                    })
                     .child(
                         div()
                             .truncate()
@@ -402,8 +408,9 @@ impl Shell {
                     }
                     cx.notify();
                 }),
-            )
-            .into_any_element()
+            );
+        let key = SharedString::from(format!("share-card-{n}-{}", source.value));
+        crate::ui::quiet_tab_stop(card, self, &key, cx).into_any_element()
     }
 
     pub fn render_share_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -590,12 +597,12 @@ impl Shell {
                             voice.share_only_window_sound == only,
                             cx,
                         )
-                        .tooltip(crate::ui::tip(if only {
+                        .tip(if only {
                             "Only what the window's program plays. A browser is one program: all \
                              its tabs are heard."
                         } else {
                             "Everything your computer plays, except this call."
-                        }))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.set_config(|c| c.voice.share_only_window_sound = only, cx);
@@ -694,6 +701,7 @@ impl Shell {
         let scrim = theme::scrim();
         let card = div()
             .id("share-picker-card")
+            .named(gpui_kit::Role::Dialog, "Share your screen")
             .occlude()
             .relative()
             .flex()

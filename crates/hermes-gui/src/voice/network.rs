@@ -1,6 +1,7 @@
 //! How the connection is doing: samples, the spark line and the network popup's graphs.
 
 use super::*;
+use crate::ui::Named as _;
 
 /// How many seconds of the connection are kept for the network graphs.
 pub(super) const HISTORY: usize = 900;
@@ -349,6 +350,15 @@ impl Shell {
                 let selected = n == chosen;
                 div()
                     .id(("net-tile", n))
+                    .named(gpui_kit::Role::Button, graph.name)
+                    .map(|d| {
+                        crate::ui::quiet_tab_stop(
+                            d,
+                            self,
+                            &SharedString::from(format!("net-tile-{n}")),
+                            cx,
+                        )
+                    })
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -430,6 +440,7 @@ impl Shell {
             420.,
             self.viewport,
             crate::modal::popup_card("network", 420.)
+                .aria_label("Connection")
                 .gap(px(12.))
                 .max_h(self.viewport.height - px(16.))
                 .overflow_y_scroll()

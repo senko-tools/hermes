@@ -48,6 +48,7 @@ impl Shell {
                 Severity::Warning,
                 "Hermes closed unexpectedly last time. The report helps find out why.",
             )
+            .words("Hermes closed unexpectedly last time. The report helps find out why.")
             .button(
                 Button::new("crash-open")
                     .cursor_pointer()

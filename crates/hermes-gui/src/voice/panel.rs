@@ -1,6 +1,7 @@
 //! The voice panel over the user panel: where I am, my buttons, and the people in the room.
 
 use super::*;
+use crate::ui::Named as _;
 
 /// Taller than the voice panel ever is: it opens towards this.
 pub(super) const VOICE_PANEL_MAX: f32 = 200.;
@@ -46,6 +47,8 @@ impl Shell {
         let (room_inst, _) = (inst.clone(), ());
         let info = div()
             .id("voice-panel-info")
+            .named(gpui_kit::Role::Button, "Go to the call")
+            .map(|d| crate::ui::quiet_tab_stop(d, self, &"voice-panel-info".into(), cx))
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -155,6 +158,8 @@ impl Shell {
         // The connection line opens the network graph.
         let network = div()
             .id("voice-panel-network")
+            .named(gpui_kit::Role::Button, format!("Connection: {quality}"))
+            .map(|d| crate::ui::quiet_tab_stop(d, self, &"voice-panel-network".into(), cx))
             .flex()
             .items_center()
             .gap(px(6.))
@@ -528,6 +533,14 @@ impl Shell {
         };
         let element = div()
             .id(row_id)
+            .named(
+                gpui_kit::Role::ListItem,
+                match (deafened, muted) {
+                    (true, _) => format!("{name}, deafened"),
+                    (_, true) => format!("{name}, muted"),
+                    _ => name.clone(),
+                },
+            )
             .flex()
             .flex_shrink_0()
             .items_center()

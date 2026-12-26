@@ -7,6 +7,7 @@
 //! block can move that way ([`wheel_taker`]). Sideways needs Shift. The scrollbars can
 //! always be dragged or clicked.
 
+use crate::ui::Named as _;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -582,11 +583,7 @@ impl Shell {
                         cx,
                     )
                     .block_mouse_except_scroll()
-                    .tooltip(crate::ui::tip(if expanded {
-                        "Show less"
-                    } else {
-                        "Show all"
-                    }))
+                    .tip(if expanded { "Show less" } else { "Show all" })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

@@ -230,6 +230,11 @@ impl Shell {
             (true, false) => 0.45,
             (true, true) => 0.8,
         };
+        let says = match (bot, offline) {
+            (true, _) => format!("{name}, bot"),
+            (_, true) => format!("{name}, offline"),
+            _ => name.clone(),
+        };
         let content = div()
             .flex()
             .flex_1()
@@ -245,6 +250,7 @@ impl Shell {
                 |d, t: f32| d.opacity(t.clamp(0., 1.)),
             );
         let element = crate::ui::list_row(self, id, false, 44., cx)
+            .aria_label(says)
             .text_color(if offline {
                 theme::text_tertiary()
             } else {
@@ -335,7 +341,8 @@ fn heading(text: String) -> AnyElement {
         .px(px(8.))
         .text_size(theme::caption_size())
         .text_color(theme::text_tertiary())
-        .child(text)
+        .child(text.clone())
+        .map(|d| crate::ui::headline(d, 2, text))
         .into_any_element()
 }
 

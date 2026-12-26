@@ -10,6 +10,16 @@ pub(super) fn rail_tooltip(name: &str, in_voice: usize) -> String {
     }
 }
 
+/// `name`, with what waits there, for a screen reader.
+pub(super) fn with_badge(name: String, badge: Badge) -> String {
+    match (badge.mentions, badge.unread) {
+        (0, false) => name,
+        (0, true) => format!("{name}, unread"),
+        (1, _) => format!("{name}, 1 mention"),
+        (n, _) => format!("{name}, {n} mentions"),
+    }
+}
+
 /// The voice chip's size.
 pub(super) const VOICE_CHIP: f32 = 20.;
 
@@ -66,6 +76,7 @@ pub(super) fn voice_chip(
 pub(super) fn rail_icon(id: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id.into())
+        .role(gpui_kit::Role::Button)
         .relative()
         .flex()
         .flex_shrink_0()
@@ -378,6 +389,11 @@ impl Shell {
         let home_badge = self.home_badge();
         let home_selected = self.selected == Selected::Home;
         let home = rail_icon("home")
+            .aria_label(with_badge(
+                "Friends and direct messages".to_owned(),
+                home_badge,
+            ))
+            .aria_selected(home_selected)
             .child(icon(
                 assets::FEATHER,
                 28.,
@@ -396,6 +412,7 @@ impl Shell {
                 this.close_pages(cx);
                 this.open_friends(cx);
             }));
+        let home = crate::ui::quiet_tab_stop(home, self, &"rail-home".into(), cx);
         let home_hovered = self.is_hovered("rail-home");
         let home_unread = home_badge.unread || home_badge.mentions > 0;
         let home = div()
@@ -479,6 +496,8 @@ impl Shell {
                         theme::text()
                     })
                     .when(picture.is_none(), |d| d.child(initials(&name)))
+                    .aria_label(with_badge(tip.clone(), badge))
+                    .aria_selected(selected)
                     // Tooltips draw over everything: not while a menu is open over it.
                     .when(self.menu.is_none(), |d| d.tooltip(crate::ui::tip(tip)))
                     .on_hover(self.track_hover(format!("rail-{inst_key}-{id}"), cx))
@@ -487,6 +506,8 @@ impl Shell {
                         this.select_space(inst.clone(), id, window, cx);
                     }));
                 let element = self.with_menu(element, target, cx);
+                let tab_key = SharedString::from(format!("rail-{inst_key}-{id}"));
+                let element = crate::ui::quiet_tab_stop(element, self, &tab_key, cx);
                 let hovered = self.is_hovered(&format!("rail-{inst_key}-{id}"));
                 let unread = badge.unread || badge.mentions > 0;
                 // The badge goes over the picture, so it comes after it.
@@ -543,6 +564,7 @@ impl Shell {
             .collect();
 
         let add = rail_icon("rail-add")
+            .aria_label("Make or join a server")
             .on_hover(self.track_hover("rail-add", cx))
             .child(icon(assets::PLUS, 24., theme::accent()))
             .child(self.popup_trigger())
@@ -551,6 +573,7 @@ impl Shell {
                     this.open_menu_from_click(Target::Instances, event.position(), window, cx);
                 }),
             );
+        let add = crate::ui::quiet_tab_stop(add, self, &"rail-add".into(), cx);
         let add = rail_morph("rail-add", add, false, self.is_hovered("rail-add"), None);
 
         div()
@@ -573,6 +596,7 @@ impl Shell {
             .child(
                 div()
                     .id("rail-spaces")
+                    .named(gpui_kit::Role::Toolbar, "Servers")
                     .flex()
                     .flex_col()
                     .flex_1()

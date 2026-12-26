@@ -104,10 +104,13 @@ impl Shell {
             let (copy_inst, copy_code) = (inst.clone(), invite.code.clone());
             let (revoke_inst, revoke_code) = (inst.clone(), invite.code.clone());
             let row = space_settings_list_row(
-                div()
-                    .font_family(theme::mono_font())
-                    .text_size(theme::secondary_size())
-                    .child(invite.code.clone()),
+                crate::ui::said(
+                    div()
+                        .font_family(theme::mono_font())
+                        .text_size(theme::secondary_size())
+                        .child(invite.code.clone()),
+                    invite.code.clone(),
+                ),
                 muted(format!("{uses} · {expires} · by {creator}")),
             );
             entries.push(
@@ -180,12 +183,20 @@ impl Shell {
             let (channel, message) = (report.channel_id, report.message_id);
             let who = |user: Id| s.display_name(Some(space), user);
             let row = space_settings_list_row(
-                div().text_size(theme::secondary_size()).child(format!(
-                    "{} about {}: {}",
-                    who(report.reporter_id),
-                    who(report.author_id),
-                    report.reason
-                )),
+                crate::ui::said(
+                    div().text_size(theme::secondary_size()).child(format!(
+                        "{} about {}: {}",
+                        who(report.reporter_id),
+                        who(report.author_id),
+                        report.reason
+                    )),
+                    format!(
+                        "{} about {}: {}",
+                        who(report.reporter_id),
+                        who(report.author_id),
+                        report.reason
+                    ),
+                ),
                 muted(report.excerpt.clone()),
             );
             entries.push(
@@ -274,11 +285,14 @@ impl Shell {
             let user = ban.user.id;
             let unban_inst = inst.clone();
             let row = space_settings_list_row(
-                div().text_size(theme::secondary_size()).child(format!(
-                    "{} (@{})",
-                    ban.user.name(),
-                    ban.user.username
-                )),
+                crate::ui::said(
+                    div().text_size(theme::secondary_size()).child(format!(
+                        "{} (@{})",
+                        ban.user.name(),
+                        ban.user.username
+                    )),
+                    format!("{} (@{})", ban.user.name(), ban.user.username),
+                ),
                 muted(format!("{reason} · {when}{by} · {end}")),
             );
             entries.push(

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::HoverFill as _;
+use crate::ui::Named as _;
 
 pub(super) fn render_field(
     shell: &Shell,
@@ -182,6 +183,16 @@ fn calendar(
         picks.push(
             cell()
                 .id(("calendar-day", day as usize))
+                .named(gpui_kit::Role::Button, date.clone())
+                .map(|d| {
+                    crate::ui::quiet_tab_stop(
+                        d,
+                        shell,
+                        &SharedString::from(format!("calendar-day-{day}")),
+                        cx,
+                    )
+                })
+                .aria_selected(on)
                 .rounded(theme::radius_small())
                 .cursor_pointer()
                 .when(on, |d| d.bg(theme::selected()))

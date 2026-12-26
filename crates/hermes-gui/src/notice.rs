@@ -69,6 +69,8 @@ pub struct Notice {
     /// The whole card is a button. Its own buttons need `.occlude()`, so a click on them stays
     /// theirs.
     on_click: Option<OnClick>,
+    /// What it says, for a screen reader.
+    words: Option<SharedString>,
 }
 
 impl Notice {
@@ -83,6 +85,7 @@ impl Notice {
             countdown: None,
             leaving: false,
             on_click: None,
+            words: None,
         }
     }
 
@@ -98,6 +101,12 @@ impl Notice {
     /// In place of the severity's own icon.
     pub fn icon(mut self, icon: impl IntoElement) -> Self {
         self.icon = Some(icon.into_any_element());
+        self
+    }
+
+    /// What it says, for a screen reader: its text is drawn by whoever makes it.
+    pub fn words(mut self, words: impl Into<SharedString>) -> Self {
+        self.words = Some(words.into());
         self
     }
 
@@ -133,6 +142,7 @@ impl Notice {
             countdown,
             leaving,
             on_click,
+            words,
         } = self;
         let color = severity.color();
         let critical = severity == Severity::Critical;
@@ -156,6 +166,12 @@ impl Notice {
         };
         div()
             .id(key.clone())
+            .role(gpui_kit::Role::Alert)
+            .when_some(words, |d, words| {
+                d.aria_label(words).a11y_synthetic_children(|b| {
+                    b.parent_node().set_live(gpui_kit::accesskit::Live::Polite);
+                })
+            })
             .occlude()
             .relative()
             .flex()

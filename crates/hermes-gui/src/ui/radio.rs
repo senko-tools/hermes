@@ -22,6 +22,7 @@ pub fn radio_list(
         .gap(px(2.))
         .children(options.into_iter().enumerate().map(|(n, (title, hint))| {
             let key = SharedString::from(format!("{id}-{n}"));
+            let (name, about) = (title.clone(), hint.clone());
             let hover = hovered(shell, &key);
             let on = chosen == Some(n);
             let dot = div()
@@ -84,6 +85,9 @@ pub fn radio_list(
             pressable(
                 div()
                     .id(key.clone())
+                    .named(gpui_kit::Role::RadioButton, name)
+                    .when_some(about, |d, about| d.aria_description(about))
+                    .aria_toggled(on.into())
                     .rounded(theme::radius_small())
                     .child(face),
                 shell,

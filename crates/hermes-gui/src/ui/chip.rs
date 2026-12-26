@@ -13,7 +13,10 @@ pub fn chip(
     cx: &Context<Shell>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let id = id.into();
+    let label = label.into();
+    let name = label.clone();
     let hover = SharedString::from(format!("{id:?}-hover"));
+    let key = SharedString::from(format!("{id:?}"));
     let to = state(shell.is_hovered(&hover), chosen);
     let face = div()
         .id("face")
@@ -22,7 +25,7 @@ pub fn chip(
         .rounded_full()
         .border_1()
         .truncate()
-        .child(label.into())
+        .child(label)
         .with_spring(
             SharedString::from(format!("{id:?}-chosen")),
             spring(to),
@@ -38,13 +41,16 @@ pub fn chip(
                     .text_color(theme::mix(text, theme::on_accent(), fill))
             },
         );
-    div()
+    let chip = div()
         .id(id)
+        .named(gpui_kit::Role::Button, name)
+        .aria_toggled(chosen.into())
         .rounded_full()
         .cursor_pointer()
         .max_w_full()
         .overflow_hidden()
         .text_size(theme::secondary_size())
         .on_hover(shell.track_hover(hover, cx))
-        .child(face)
+        .child(face);
+    quiet_tab_stop(chip, shell, &key, cx)
 }

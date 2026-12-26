@@ -10,7 +10,11 @@ impl Shell {
             |(_, state)| {
                 div()
                     .w_full()
-                    .child(Slider::new(state).cursor_pointer())
+                    .child(
+                        Slider::new(state)
+                            .cursor_pointer()
+                            .accessibility_label(kind.name()),
+                    )
                     .into_any_element()
             },
         )
@@ -26,7 +30,9 @@ impl Shell {
                 let chosen = name == self.shown_theme();
                 let value = name.clone();
                 let key = format!("theme-card-{n}");
-                theme_card(n, name, loaded, chosen, self.is_hovered(&key))
+                let card = theme_card(n, name, loaded, chosen, self.is_hovered(&key));
+                let tab_key = SharedString::from(key.clone());
+                crate::ui::quiet_tab_stop(card, self, &tab_key, cx)
                     .on_hover(self.track_hover(key, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_theme(value.clone(), cx);
@@ -96,7 +102,8 @@ impl Shell {
                             this.reload_theme(cx);
                         },
                         cx,
-                    ),
+                    )
+                    .aria_label("Follow the system"),
                 ),
                 div()
                     .flex()
@@ -118,7 +125,7 @@ impl Shell {
                     setting_below(
                         "Font",
                         "Any font installed on this computer.",
-                        crate::ui::dropdown(&page.font, DropWidth::Wide).w_full(),
+                        crate::ui::dropdown("Font", &page.font, DropWidth::Wide).w_full(),
                     ),
                     setting_below(
                         "Font size",
@@ -134,7 +141,11 @@ impl Shell {
                             setting_fit(
                                 "Code font",
                                 "For code blocks.",
-                                crate::ui::dropdown(&page.mono_font, DropWidth::Medium),
+                                crate::ui::dropdown(
+                                    "Code font",
+                                    &page.mono_font,
+                                    DropWidth::Medium,
+                                ),
                             ),
                             setting_fit(
                                 "Size of titles",

@@ -348,7 +348,8 @@ impl Shell {
                             this.set_server_key_rules(history_key.clone(), policy, cx);
                         },
                         cx,
-                    ),
+                    )
+                    .aria_label("New members can read earlier messages"),
                 ),
             ],
         ));

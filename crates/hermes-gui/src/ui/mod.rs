@@ -19,6 +19,7 @@ mod dropdown;
 mod hover_fill;
 mod icon_button;
 mod list_row;
+mod names;
 mod nav;
 mod radio;
 mod segmented;
@@ -33,6 +34,7 @@ pub use dropdown::*;
 pub use hover_fill::{HoverFill, fade_on, fill_key, tint};
 pub use icon_button::*;
 pub use list_row::*;
+pub use names::*;
 pub use nav::*;
 pub use radio::*;
 pub use segmented::*;
@@ -173,6 +175,19 @@ fn tab_stop(
     };
     let on = shell.focus_shown.as_ref() == Some(key);
     focus_ring(el.track_focus(&focus), key, on, 0.)
+}
+
+/// [`tab_stop`] for what is clicked while writing (icon buttons, list rows, chips): Tab reaches
+/// it, but a click leaves the keyboard in the message box.
+pub fn quiet_tab_stop(
+    el: gpui_kit::Stateful<gpui_kit::Div>,
+    shell: &Shell,
+    key: &SharedString,
+    cx: &Context<Shell>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    tab_stop(el, shell, key, cx).on_mouse_down(gpui_kit::MouseButton::Left, |_, window, _| {
+        window.prevent_default();
+    })
 }
 
 /// Makes `el` a control: its pointer, hover, focus ring and what a click or Space/Enter does.

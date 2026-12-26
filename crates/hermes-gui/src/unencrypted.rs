@@ -3,6 +3,7 @@
 //! and opening one may show a popup (`privacy.warn_unencrypted`: every time, the first time for
 //! each chat, or never). The popup's choices and the setting are the same config value.
 
+use crate::ui::Named as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, SharedString, div};
 use hermes_client_core::InstanceId;
@@ -205,6 +206,10 @@ impl Shell {
                     .child(
                         div()
                             .id("unencrypted-never")
+                            .named(gpui_kit::Role::Button, "Don't show again")
+                            .map(|d| {
+                                crate::ui::quiet_tab_stop(d, self, &"unencrypted-never".into(), cx)
+                            })
                             .cursor_pointer()
                             .text_size(theme::caption_size())
                             .text_color(theme::text_tertiary())

@@ -1,6 +1,7 @@
 //! Opening a profile card, fetching what it shows, and drawing it.
 
 use super::*;
+use crate::ui::Named as _;
 
 impl Shell {
     /// A left click on someone (a voice row, a member, a name or picture in the chat): their
@@ -159,6 +160,7 @@ impl Shell {
             CARD_WIDTH,
             self.viewport,
             crate::modal::popup_card("profile-card", CARD_WIDTH)
+                .aria_label(f.in_words(card.bio.as_deref()))
                 .relative()
                 .overflow_hidden()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -329,6 +331,8 @@ impl Shell {
             let copied = h.clone();
             div()
                 .id("profile-handle")
+                .named(gpui_kit::Role::Button, "Copy the name")
+                .map(|d| crate::ui::quiet_tab_stop(d, self, &"profile-handle".into(), cx))
                 .self_start()
                 .flex()
                 .items_center()
@@ -622,6 +626,8 @@ impl Shell {
         let hot = self.is_hovered("profile-presence");
         div()
             .id("profile-presence")
+            .named(gpui_kit::Role::Button, "Change your status")
+            .map(|d| crate::ui::quiet_tab_stop(d, self, &"profile-presence".into(), cx))
             .occlude()
             .absolute()
             .bottom(px(-1.))
@@ -753,6 +759,33 @@ struct ProfileFacts {
 }
 
 impl ProfileFacts {
+    /// The card in words, for a screen reader: said when it opens.
+    fn in_words(&self, bio: Option<&str>) -> String {
+        let roles: Vec<&str> = self.roles.iter().map(|(name, _)| name.as_str()).collect();
+        let roles = (!roles.is_empty()).then(|| roles.join(", "));
+        let mut words = format!(
+            "Profile of {}, {}",
+            self.name,
+            crate::friends::status_text(self.presence)
+        );
+        for (title, text) in [
+            ("Bot of", self.bot_of.as_deref()),
+            ("Status", self.status.as_deref()),
+            ("About", bio.filter(|b| !b.is_empty())),
+            ("Reads", self.reads.as_deref()),
+            ("Member since", self.joined.as_deref()),
+            ("Last online", self.last_online.as_deref()),
+            ("Timed out until", self.timed_out.as_deref()),
+            ("In voice", self.in_voice.as_deref()),
+            ("Roles", roles.as_deref()),
+        ] {
+            if let Some(text) = text {
+                words.push_str(&format!(". {title}: {text}"));
+            }
+        }
+        words
+    }
+
     /// The input of `field`, while it is the one being changed.
     fn editing_of(&self, field: ProfileField) -> Option<FieldInput> {
         self.editing

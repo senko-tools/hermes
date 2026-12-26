@@ -1,6 +1,7 @@
 //! The Roles tab: the list of roles and the editor of one.
 
 use super::*;
+use crate::ui::Named as _;
 
 impl Shell {
     pub(super) fn tab_roles(
@@ -32,6 +33,7 @@ impl Shell {
                 let id = role.id;
                 let draggable = !role.is_everyone() && view::can_manage_role(s, space, role.id);
                 let element = list_row(self, format!("role-{id}"), false, cx)
+                    .aria_label(format!("{}, {count} member{}", role.name, plural(count)))
                     .h(px(40.))
                     .child(div().w(px(14.)).flex_shrink_0().when(draggable, |d| {
                         d.child(icon(assets::DRAG, 14., theme::text_tertiary()))
@@ -180,6 +182,19 @@ impl Shell {
                     let input = color_input.clone();
                     div()
                         .id(("swatch", n))
+                        .named(
+                            gpui_kit::Role::Button,
+                            format!("Colour {}", color_hex(color)),
+                        )
+                        .map(|d| {
+                            crate::ui::quiet_tab_stop(
+                                d,
+                                self,
+                                &SharedString::from(format!("swatch-{n}")),
+                                cx,
+                            )
+                        })
+                        .aria_toggled(chosen.into())
                         .size(px(20.))
                         .rounded(px(10.))
                         .bg(theme::rgb_u32(color))
@@ -241,6 +256,7 @@ impl Shell {
                         },
                         cx,
                     )
+                    .aria_label("Show separately")
                 },
             ));
             role_rows.push(setting_fit(
@@ -261,6 +277,7 @@ impl Shell {
                         },
                         cx,
                     )
+                    .aria_label("Mentionable")
                 },
             ));
             if editable {
@@ -315,7 +332,8 @@ impl Shell {
                                 cx.notify();
                             },
                             cx,
-                        ),
+                        )
+                        .aria_label(info.name),
                     )
                 })
                 .collect();

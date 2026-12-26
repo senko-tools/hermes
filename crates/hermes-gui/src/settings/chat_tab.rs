@@ -31,7 +31,8 @@ impl Shell {
                 true,
                 move |this, _, cx| this.set_config(|c| set(c, !on), cx),
                 cx,
-            ),
+            )
+            .aria_label(name),
         )
     }
 
@@ -66,7 +67,8 @@ impl Shell {
                 parent_on,
                 move |this, _, cx| this.set_config(|c| set(c, !on), cx),
                 cx,
-            ),
+            )
+            .aria_label(name),
         );
         div()
             .ml(px(CHILD_INDENT))

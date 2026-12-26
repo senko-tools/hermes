@@ -6,6 +6,7 @@
 //! One file per part: `rail`, `rows` (how a row looks), `home`, `channels`, `dragging`,
 //! `me_panel`, `connection`.
 
+use crate::ui::Named as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt as _, AnyElement, Context, Div, DragMoveEvent, FontWeight, SharedString, Stateful,
@@ -78,6 +79,7 @@ impl Shell {
                 let header_hot = self.is_hovered("space-header");
                 let element = div()
                     .id("space-header")
+                    .named(gpui_kit::Role::Button, format!("{name}, server menu"))
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -114,6 +116,7 @@ impl Shell {
                         },
                     ));
                 // Another server's name fades in with its channels.
+                let element = crate::ui::quiet_tab_stop(element, self, &"space-header".into(), cx);
                 self.with_menu(element, target, cx).with_animation(
                     key,
                     gpui_kit::Animation::new(theme::fade()).with_easing(gpui_kit::ease_out_quint()),
@@ -126,7 +129,9 @@ impl Shell {
     /// The scrolling rows of the sidebar, and the empty space under them.
     fn sidebar_rows(&self, rows: Vec<AnyElement>, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::AnimationExt as _;
-        let list = div().id("sidebar-rows");
+        let list = div()
+            .id("sidebar-rows")
+            .named(gpui_kit::Role::List, "Channels and conversations");
         // A dragged channel lands wherever it is let go over the list: gaps and margins too.
         let list = match &self.selected {
             Selected::Space(inst, space) => self.channel_list_drop(list, inst.clone(), *space, cx),
@@ -200,7 +205,8 @@ fn section_heading_owned(text: String) -> AnyElement {
         .py(px(6.))
         .text_size(theme::caption_size())
         .text_color(theme::text_tertiary())
-        .child(text)
+        .child(text.clone())
+        .map(|d| crate::ui::headline(d, 2, text))
         .into_any_element()
 }
 

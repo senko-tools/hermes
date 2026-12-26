@@ -2,6 +2,7 @@
 //! of a message, fetched by this device (`hermes_client_core::link_preview`), as a card with the
 //! site, the title (opening the link), a few lines of description and the page's picture.
 
+use crate::ui::Named as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, SharedString, div, img};
 use hermes_client_core::link_preview::{self, LinkPreview};
@@ -100,6 +101,15 @@ impl Shell {
         let title = preview.title.clone().map(|title| {
             div()
                 .id(SharedString::from(format!("link-title-{link}")))
+                .named(gpui_kit::Role::Link, title.clone())
+                .map(|d| {
+                    crate::ui::quiet_tab_stop(
+                        d,
+                        self,
+                        &SharedString::from(format!("link-title-{link}")),
+                        cx,
+                    )
+                })
                 .cursor_pointer()
                 .text_size(theme::body_size())
                 .font_weight(FontWeight::MEDIUM)

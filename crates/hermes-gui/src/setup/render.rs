@@ -680,7 +680,8 @@ impl Shell {
                         this.set_config(|c| c.notifications.enabled = !notify, cx);
                     },
                     cx,
-                ),
+                )
+                .aria_label("Notifications"),
             ),
         ];
         let dm_from = self

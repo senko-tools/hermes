@@ -14,6 +14,7 @@ pub enum KeyAction {
     PrevUnread,
     NextChannel,
     PrevChannel,
+    Messages,
     ToggleMemberList,
     ToggleSidebar,
     Search,
@@ -27,7 +28,7 @@ pub enum KeyAction {
 }
 
 /// Every action: config name, default combo and the name shown in the command bar.
-pub const ACTIONS: [(KeyAction, &str, &str, &str); 15] = [
+pub const ACTIONS: [(KeyAction, &str, &str, &str); 16] = [
     (
         KeyAction::CommandBar,
         "command_bar",
@@ -57,6 +58,12 @@ pub const ACTIONS: [(KeyAction, &str, &str, &str); 15] = [
         "prev_channel",
         "Alt+Up",
         "Previous channel",
+    ),
+    (
+        KeyAction::Messages,
+        "messages",
+        "Ctrl+Up",
+        "Walk through the messages",
     ),
     (
         KeyAction::ToggleMemberList,

@@ -45,6 +45,7 @@ impl Shell {
                 };
                 let category = c.kind == ChannelKind::Category;
                 let element = list_row(self, format!("settings-channel-{id}"), false, cx)
+                    .aria_label(c.name.clone())
                     .h(px(36.))
                     .when(c.depth > 0, |d| d.pl(px(28.)))
                     .child(icon(glyph, 16., theme::text_tertiary()))
@@ -318,11 +319,9 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .children(
-                    page.override_select
-                        .as_ref()
-                        .map(|(state, _)| crate::ui::dropdown(state, crate::ui::DropWidth::Medium)),
-                )
+                .children(page.override_select.as_ref().map(|(state, _)| {
+                    crate::ui::dropdown("Role", state, crate::ui::DropWidth::Medium)
+                }))
                 .when(access.is_some() && ov.is_some(), |d| {
                     d.child(crate::ui::button(
                         self,

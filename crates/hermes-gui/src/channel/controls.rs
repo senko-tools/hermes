@@ -1,6 +1,7 @@
 //! What can be pressed under a bot's message, and the note that a bot will get what is written.
 //! The bot only says what is there: Hermes draws it.
 
+use crate::ui::Named as _;
 use hermes_client_core::proto::bots::{ButtonStyle, Control};
 
 use super::message_parts::MessageDraw;
@@ -144,7 +145,7 @@ impl Shell {
                     }
                 })
                 .render(self, cx)
-                .tooltip(crate::ui::tip(url.clone()))
+                .tip(url.clone())
             }
             Control::Choice {
                 id, label: text, ..

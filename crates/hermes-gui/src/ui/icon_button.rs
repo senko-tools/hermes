@@ -69,6 +69,7 @@ pub fn icon_button_with(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let id = id.into();
     let hover = SharedString::from(format!("{id:?}-hover"));
+    let key = SharedString::from(format!("{id:?}"));
     let to = if shell.is_hovered(&hover) { 1. } else { 0. };
     // Its own layer, so a background the caller sets (a scrim over video) stays.
     let face = div()
@@ -91,15 +92,17 @@ pub fn icon_button_with(
                     )))
             },
         );
-    div()
+    let button = div()
         .id(id)
+        .role(gpui_kit::Role::Button)
         .relative()
         .flex_shrink_0()
         .size(px(28.))
         .rounded(theme::radius_small())
         .cursor_pointer()
         .on_hover(shell.track_hover(hover, cx))
-        .child(face)
+        .child(face);
+    quiet_tab_stop(button, shell, &key, cx)
 }
 
 /// [`icon_button`] that says what it does when hovered.
@@ -111,5 +114,7 @@ pub fn tip_button(
     cx: &Context<Shell>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     // Tooltips draw over everything: not while a menu is open.
-    icon_button(shell, id, glyph, cx).when(shell.menu.is_none(), |d| d.tooltip(crate::ui::tip(tip)))
+    icon_button(shell, id, glyph, cx)
+        .aria_label(tip)
+        .when(shell.menu.is_none(), |d| d.tooltip(crate::ui::tip(tip)))
 }

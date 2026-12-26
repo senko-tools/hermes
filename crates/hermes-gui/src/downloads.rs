@@ -256,8 +256,9 @@ impl Shell {
             this.drop_download(id, cx);
         })
         .render(self, cx);
-        let text = div().truncate().child(format!("Saved {name}"));
-        let mut notice = Notice::new(format!("saved-{id}"), Severity::Success, text);
+        let words = format!("Saved {name}");
+        let text = div().truncate().child(words.clone());
+        let mut notice = Notice::new(format!("saved-{id}"), Severity::Success, text).words(words);
         if let Some(open) = open {
             notice = notice.button(open);
         }

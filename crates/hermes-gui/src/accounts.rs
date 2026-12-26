@@ -2,6 +2,7 @@
 //! row, a server or the message box belongs to; a card lists the accounts (at Home), or the ones
 //! in a server several of them are in, where one is picked. With one account none of this shows.
 
+use crate::ui::Named as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, Rgba, SharedString, Window, div};
 use hermes_client_core::InstanceId;
@@ -135,7 +136,7 @@ impl Shell {
                     .id(id.clone())
                     .flex_shrink_0()
                     .child(self.account_mark(inst, 14.))
-                    .tooltip(crate::ui::tip(tip)),
+                    .tip(tip),
                 format!("{id}-in"),
                 hot,
             )
@@ -506,6 +507,7 @@ impl Shell {
             CARD_WIDTH,
             self.viewport,
             crate::modal::popup_card("accounts-card", CARD_WIDTH)
+                .aria_label("Accounts")
                 .gap(px(2.))
                 .p(px(6.))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_accounts_card(cx)))
@@ -597,6 +599,10 @@ impl Shell {
         }
         let button = div()
             .id(id)
+            .named(
+                gpui_kit::Role::Button,
+                format!("As {}", self.core.account_label(chosen)),
+            )
             .flex()
             .items_center()
             .gap(px(8.))
@@ -634,6 +640,7 @@ impl Shell {
                     );
                 }),
             );
+        let button = crate::ui::quiet_tab_stop(button, self, &id.into(), cx);
         Some(
             div()
                 .flex()

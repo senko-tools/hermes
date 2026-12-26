@@ -211,6 +211,9 @@ fn segmented_in(
                                 );
                             let el = div()
                                 .id(key.clone())
+                                .named(gpui_kit::Role::RadioButton, option.label.clone())
+                                .aria_toggled((chosen == Some(n)).into())
+                                .unavailable(action.is_none())
                                 .h_full()
                                 .when(stretch, |d| d.flex_1().min_w_0())
                                 .rounded(theme::radius_small())

@@ -1,6 +1,7 @@
 //! The round voice buttons (mute, deafen, share, leave) and how they look.
 
 use super::*;
+use crate::ui::Named as _;
 
 /// The colours of a voice button: its icon at rest and under the pointer, and while it is on.
 #[derive(Clone, Copy)]
@@ -242,6 +243,7 @@ impl Shell {
         let mark = warning.map(|input| {
             div()
                 .id(SharedString::from(format!("{id}-mark")))
+                .named(gpui_kit::Role::Button, "Hide this warning")
                 .absolute()
                 .top(px(1.))
                 .right(px(1.))
@@ -261,6 +263,7 @@ impl Shell {
         });
         let button = div()
             .id(id)
+            .named(gpui_kit::Role::Button, tip.clone())
             .flex_shrink_0()
             .h(px(32.))
             .when(!grows, |d| d.w(px(32.)))
@@ -268,34 +271,32 @@ impl Shell {
             .on_hover(self.track_hover(id, cx))
             .on_click(click)
             // Leave names itself as it grows; the others say what they do.
-            .when(!grows, |d| d.tooltip(crate::ui::tip(tip)))
-            .with_spring(
-                id,
-                SpringAnimation::new(crate::theme::paced(TOGGLE_SPRING)).to(on),
-                move |d, phase| {
-                    let t = phase.0.clamp(0., 1.);
-                    d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .h_full()
-                            .when(!grows, |d| d.w_full())
-                            .rounded(theme::row_radius())
-                            .with_spring(
-                                SharedString::from(format!("{id}-hover")),
-                                SpringAnimation::new(crate::theme::paced(
-                                    crate::hover::HOVER_SPRING,
-                                ))
+            .when(!grows, |d| d.tooltip(crate::ui::tip(tip)));
+        let button = crate::ui::quiet_tab_stop(button, self, &id.into(), cx).with_spring(
+            id,
+            SpringAnimation::new(crate::theme::paced(TOGGLE_SPRING)).to(on),
+            move |d, phase| {
+                let t = phase.0.clamp(0., 1.);
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h_full()
+                        .when(!grows, |d| d.w_full())
+                        .rounded(theme::row_radius())
+                        .with_spring(
+                            SharedString::from(format!("{id}-hover")),
+                            SpringAnimation::new(crate::theme::paced(crate::hover::HOVER_SPRING))
                                 .to(hovered),
-                                move |d, phase| {
-                                    let h = phase.0.clamp(0., 1.);
-                                    paint_voice_button(d, glyphs, look, hover, t, h)
-                                },
-                            ),
-                    )
-                },
-            );
+                            move |d, phase| {
+                                let h = phase.0.clamp(0., 1.);
+                                paint_voice_button(d, glyphs, look, hover, t, h)
+                            },
+                        ),
+                )
+            },
+        );
         match mark {
             // The mark sits over the button's corner, drawn after it so it stays on top.
             Some(mark) => div()

@@ -102,6 +102,11 @@ impl Shell {
             let id = SharedString::from(format!("notice-{inst}"));
             let target = Target::Instance(inst.clone());
             let element = crate::ui::list_row(self, id, false, theme::ROW_HEIGHT, cx)
+                .aria_label(if logged_out {
+                    format!("{text}: sign in")
+                } else {
+                    text.clone()
+                })
                 .text_size(theme::secondary_size())
                 .text_color(if logged_out {
                     theme::accent()
@@ -178,8 +183,9 @@ impl Shell {
         } else {
             glyph.into_any_element()
         };
-        div()
+        let button = div()
             .id("connection")
+            .role(gpui_kit::Role::Button)
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -190,7 +196,7 @@ impl Shell {
                 d.cursor_pointer().hover_fill(self, theme::hover(), cx)
             })
             .child(glyph)
-            .tooltip(crate::ui::tip(tip))
+            .tip(tip)
             .on_click(cx.listener(|this, _, _, cx| {
                 for inst in this.core.instance_ids() {
                     let status = this.core.status(&inst);
@@ -206,6 +212,7 @@ impl Shell {
                     }
                 }
                 cx.notify();
-            }))
+            }));
+        crate::ui::quiet_tab_stop(button, self, &"connection".into(), cx)
     }
 }

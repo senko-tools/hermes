@@ -56,6 +56,7 @@ mod scramble;
 pub mod thread;
 mod viewer;
 mod voice_message;
+mod walk;
 
 pub use code_block::CodeBlocks;
 pub use reactors::Reactors;
@@ -371,6 +372,11 @@ pub struct ChatView {
     pub unread_jump_done: bool,
     /// The row after the last one shown: the messages from there on are below the view.
     pub shown_end: usize,
+    /// The keyboard is on the messages, and on which of them (`walk.rs`).
+    pub walk: gpui_kit::FocusHandle,
+    pub walked: Option<Id>,
+    /// Where that message was painted: its menu opens there.
+    pub walked_at: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
     /// Messages selected to delete together (only ones I may delete).
     pub selected: BTreeSet<Id>,
     /// The message the last selecting click was on: Shift+click selects from there.

@@ -808,9 +808,11 @@ impl Shell {
             )
             .child(area)
             .child(
-                div()
-                    .w(px(area_w))
-                    .child(Slider::new(&crop.slider).cursor_pointer()),
+                div().w(px(area_w)).child(
+                    Slider::new(&crop.slider)
+                        .cursor_pointer()
+                        .accessibility_label("Zoom"),
+                ),
             )
             .child(
                 div()

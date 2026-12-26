@@ -135,6 +135,7 @@ impl Shell {
             crate::ui::error_text(self, format!("status-{serial}"), status.text.clone(), cx)
         };
         let notice = Notice::new(format!("status-{serial}"), severity, text)
+            .words(status.text.clone())
             .dismiss(
                 crate::ui::tip_button(self, "status-dismiss", assets::CLOSE, "Dismiss", cx)
                     .on_click(cx.listener(|this, _, _, cx| {

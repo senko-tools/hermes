@@ -1,6 +1,7 @@
 //! A voice channel's page: the grid of people and shares.
 
 use super::*;
+use crate::ui::Named as _;
 
 /// The shape (width / height) of tiles without a share in them, and of the grid's cells: that
 /// of most screens.
@@ -649,9 +650,25 @@ impl Shell {
                 ))
             },
         );
+        let says = [
+            (p.speaking, "speaking"),
+            (p.deafened, "deafened"),
+            (p.muted && !p.deafened, "muted"),
+            (sharing, "sharing the screen"),
+            (camera.is_some(), "camera on"),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .fold(p.name.to_string(), |all, (_, what)| {
+            format!("{all}, {what}")
+        });
         let (w, h) = tile;
         let tile = div()
             .id(SharedString::from(format!("tile-{user}")))
+            .named(gpui_kit::Role::Button, says)
+            .map(|d| {
+                crate::ui::quiet_tab_stop(d, self, &SharedString::from(format!("tile-{user}")), cx)
+            })
             .relative()
             .size_full()
             .rounded(radius)

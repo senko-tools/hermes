@@ -4,7 +4,8 @@ use super::*;
 
 /// A row of a list (DMs, requests, server settings' roles, channels and members): its background
 /// fades in under the pointer and fills in when selected, on one spring. The caller adds the
-/// contents and what a click does; it may change the corner radius and text size.
+/// contents and what a click does; it may change the corner radius and text size, and says the row's name
+/// (`.aria_label(..)`).
 pub fn list_row(
     shell: &Shell,
     id: impl Into<SharedString>,
@@ -30,8 +31,10 @@ pub fn list_row(
             ))
         },
     );
-    div()
-        .id(id)
+    let row = div()
+        .id(id.clone())
+        .role(gpui_kit::Role::ListItem)
+        .aria_selected(selected)
         .relative()
         .overflow_hidden()
         .flex()
@@ -49,5 +52,6 @@ pub fn list_row(
             theme::text_secondary()
         })
         .on_hover(shell.track_hover(hover, cx))
-        .child(fill)
+        .child(fill);
+    quiet_tab_stop(row, shell, &id, cx)
 }

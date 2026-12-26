@@ -76,6 +76,11 @@ impl Shell {
     pub fn begin_window_frame(&mut self, window: &mut Window) {
         let id = window_id(window);
         self.rendering.set(Some(id));
+        self.reader_on.set(window.is_a11y_active());
+        let before_menu = self.before_menu.as_ref().map(|(before, _)| before);
+        self.walking = (self.chats.iter())
+            .find(|(_, view)| view.walk.is_focused(window) || Some(&view.walk) == before_menu)
+            .map(|(key, _)| key.clone());
         // What draws now measures itself against this window; menus and popups against the
         // window they open in.
         self.scale = window.scale_factor();
@@ -168,7 +173,11 @@ impl Shell {
 
     /// What only the owner window draws over its content: the catchers of drags and scrolls,
     /// dialogs, popups and the menu.
-    pub fn surface_layers(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn surface_layers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         if !self.is_surface(window) {
             return Vec::new();
         }
@@ -176,7 +185,22 @@ impl Shell {
         layers.extend(self.media_scrub_catcher(cx));
         layers.extend(self.selection_catcher(cx));
         layers.extend(self.code_scroll_catcher(cx));
+        crate::modal::begin_layers(cx);
         layers.extend(self.render_modals(cx));
+        // A menu has the keyboard while it is open.
+        if self.menu.is_none() {
+            // The menu that closed gives it back, unless what it did took it.
+            if let Some((before, own)) = self.before_menu.take()
+                && window
+                    .focused(cx)
+                    .is_none_or(|now| now == self.root_focus || own.contains(&now, window))
+            {
+                before.focus(window, cx);
+            }
+            crate::modal::end_layers(&self.root_focus, window, cx);
+        } else if self.reader_on.get() {
+            self.read_menu(window, cx);
+        }
         layers.extend(self.render_menu());
         layers
     }

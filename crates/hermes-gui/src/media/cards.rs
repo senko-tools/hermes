@@ -4,6 +4,7 @@
 //! file plays. A paused file is let go once it is off screen for a while, or when the paused
 //! ones together hold more than [`CACHE_BYTES`]; it plays on from where it was when clicked.
 
+use crate::ui::Named as _;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -266,6 +267,10 @@ fn play_button(
     };
     div()
         .id(id)
+        .named(
+            gpui_kit::Role::Button,
+            if playing { "Pause" } else { "Play" },
+        )
         .flex()
         .flex_shrink_0()
         .items_center()
@@ -921,9 +926,11 @@ impl Shell {
         let height = if overlay { 28. } else { 22. };
         let speaker = if overlay {
             Self::overlay_button(id("volume-speaker"), glyph)
+                .named(gpui_kit::Role::Button, "Mute sound of files")
         } else {
             div()
                 .id(id("volume-speaker"))
+                .named(gpui_kit::Role::Button, "Mute sound of files")
                 .flex()
                 .flex_shrink_0()
                 .items_center()
@@ -1363,8 +1370,14 @@ impl Shell {
 
     /// A round button on a video, in white.
     fn overlay_button(id: SharedString, glyph: &'static str) -> gpui_kit::Stateful<Div> {
+        let name = match glyph {
+            media_icons::PAUSE => "Pause",
+            media_icons::PLAY => "Play",
+            _ => "Full window",
+        };
         div()
             .id(id)
+            .named(gpui_kit::Role::Button, name)
             .flex()
             .flex_shrink_0()
             .items_center()

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::HoverFill as _;
+use crate::ui::Named as _;
 
 impl Shell {
     pub(super) fn render_attachment(
@@ -22,6 +23,15 @@ impl Shell {
                 let (open_inst, attachment) = (inst.clone(), a.clone());
                 let picture = div()
                     .id(SharedString::from(format!("image-{}", a.id)))
+                    .named(gpui_kit::Role::Button, format!("Picture {}", a.filename))
+                    .map(|d| {
+                        crate::ui::quiet_tab_stop(
+                            d,
+                            self,
+                            &SharedString::from(format!("image-{}", a.id)),
+                            cx,
+                        )
+                    })
                     .relative()
                     .w(px(w))
                     .h(px(h))
@@ -76,7 +86,10 @@ impl Shell {
                         cx.stop_propagation();
                         this.open_image(open_inst.clone(), attachment.clone(), cx);
                     }))
-                    .when_some(alt, |d, alt| d.tooltip(crate::ui::tip(alt)));
+                    .when_some(alt, |d, alt| {
+                        d.aria_label(format!("Picture: {alt}"))
+                            .tooltip(crate::ui::tip(alt))
+                    });
                 return self
                     .with_file_menu(picture, inst, place, a.id, cx)
                     .into_any_element();
@@ -104,6 +117,15 @@ impl Shell {
             });
             let waiting = div()
                 .id(SharedString::from(format!("image-{}", a.id)))
+                .named(gpui_kit::Role::Button, format!("Picture {}", a.filename))
+                .map(|d| {
+                    crate::ui::quiet_tab_stop(
+                        d,
+                        self,
+                        &SharedString::from(format!("image-{}", a.id)),
+                        cx,
+                    )
+                })
                 .relative()
                 .flex()
                 .items_center()
@@ -199,6 +221,15 @@ impl Shell {
         let key = (inst.clone(), place.channel);
         div()
             .id(SharedString::from(format!("covered-{}", a.id)))
+            .named(gpui_kit::Role::Button, "Spoiler, show it")
+            .map(|d| {
+                crate::ui::quiet_tab_stop(
+                    d,
+                    self,
+                    &SharedString::from(format!("covered-{}", a.id)),
+                    cx,
+                )
+            })
             .flex()
             .flex_col()
             .items_center()

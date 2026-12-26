@@ -2,6 +2,7 @@
 //! video, Advanced), a search over every setting, and long groups that fold. Every change is
 //! written to `config.toml`.
 
+use crate::ui::Named as _;
 use std::cell::{Cell, RefCell};
 
 use gpui_kit::AnimationExt as _;
@@ -112,6 +113,7 @@ const KEY_GROUPS: [(&str, &[KeyAction]); 3] = [
             KeyAction::PrevUnread,
             KeyAction::NextChannel,
             KeyAction::PrevChannel,
+            KeyAction::Messages,
             KeyAction::MarkRead,
             KeyAction::ToggleMemberList,
             KeyAction::ToggleSidebar,
@@ -147,6 +149,29 @@ enum SliderKind {
     OverlayOpacity,
     ScrollSpeed,
     HintDelay,
+}
+
+impl SliderKind {
+    /// What it sets, for screen readers.
+    fn name(self) -> &'static str {
+        match self {
+            SliderKind::FontSize => "Font size",
+            SliderKind::UiScale => "UI scale",
+            SliderKind::GroupMinutes => "Minutes before the name shows again",
+            SliderKind::InputVolume => "Microphone volume",
+            SliderKind::OutputVolume => "Speaker volume",
+            SliderKind::Vad => "Voice level that opens the microphone",
+            SliderKind::VadHold => "How long the microphone stays open",
+            SliderKind::AgcTarget => "Loudness to aim for",
+            SliderKind::Ducking => "How much other sound is lowered",
+            SliderKind::ReleaseDelay => "Push-to-talk release delay",
+            SliderKind::SoundsVolume => "Sounds volume",
+            SliderKind::MediaVolume => "Media volume",
+            SliderKind::OverlayOpacity => "Overlay opacity",
+            SliderKind::ScrollSpeed => "Scroll speed",
+            SliderKind::HintDelay => "Description scroll delay",
+        }
+    }
 }
 
 /// How often the level meter can redraw the window at most. Every frame redraws the whole window,
@@ -571,11 +596,12 @@ fn nav_section(title: &str) -> AnyElement {
 // ---- parts, also used by the space settings ---------------------------------------------------
 
 pub fn muted(text: impl Into<SharedString>) -> AnyElement {
-    div()
+    let text = text.into();
+    let line = div()
         .text_size(theme::secondary_size())
         .text_color(theme::text_tertiary())
-        .child(text.into())
-        .into_any_element()
+        .child(text.clone());
+    crate::ui::said(line, text).into_any_element()
 }
 
 /// How wide a full-window page's navigation column is. Notices sit right of it (#61).
@@ -599,6 +625,7 @@ pub fn frame(
         .child(
             div()
                 .id("page-nav")
+                .named(gpui_kit::Role::TabList, "Pages")
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
@@ -665,11 +692,15 @@ pub fn page_body_with(
                 .flex_col()
                 .gap(px(4.))
                 .child(title_bar(
-                    div()
-                        .text_size(theme::heading_size())
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(SharedString::from(title.to_owned()))
-                        .into_any_element(),
+                    crate::ui::headline(
+                        div()
+                            .text_size(theme::heading_size())
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(SharedString::from(title.to_owned())),
+                        1,
+                        title.to_owned(),
+                    )
+                    .into_any_element(),
                     actions,
                 ))
                 .children(text.map(|t| muted(SharedString::from(t.to_owned()))))
@@ -771,12 +802,14 @@ fn section_header(title: &str, description: &str, actions: Option<AnyElement>) -
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.))
-                .child(
+                .child(crate::ui::headline(
                     div()
                         .text_size(theme::body_size())
                         .font_weight(FontWeight::MEDIUM)
                         .child(SharedString::from(title.to_owned())),
-                )
+                    2,
+                    title.to_owned(),
+                ))
                 .when(!description.is_empty(), |d| {
                     d.child(
                         div()
@@ -886,7 +919,10 @@ pub fn log_entry(what: String, details: String, when: String) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.))
-                .child(div().text_size(theme::body_size()).child(what))
+                .child(crate::ui::said(
+                    div().text_size(theme::body_size()).child(what.clone()),
+                    format!("{when}: {what}. {details}"),
+                ))
                 .when(!details.is_empty(), |d| {
                     d.child(
                         div()
@@ -1015,6 +1051,7 @@ fn setting_at_with(
                     .child(control),
             ),
     };
+    // The row says what its control is for; what is inside has names of its own.
     let row = match below {
         Some(below) => div()
             .flex()
@@ -1025,6 +1062,11 @@ fn setting_at_with(
             .child(div().w_full().child(below)),
         None => row,
     };
+    let row = div().child(
+        row.id(SharedString::from(format!("setting-{name}")))
+            .named(gpui_kit::Role::Group, name.to_owned())
+            .when(!hint.is_empty(), |d| d.aria_description(hint.to_owned())),
+    );
     glow_if_found(name, row)
 }
 
@@ -1222,6 +1264,8 @@ fn theme_card(
     };
     div()
         .id(("theme-card", n))
+        .named(gpui_kit::Role::RadioButton, format!("Theme {name}"))
+        .aria_toggled(chosen.into())
         .flex()
         .flex_col()
         .gap(px(6.))

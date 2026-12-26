@@ -348,7 +348,9 @@ impl Shell {
             let change = move |this: &mut Shell, _: &mut Window, cx: &mut Context<Shell>| {
                 this.change_server_setting(inst.clone(), row.key, (!on).into(), cx);
             };
-            crate::ui::switch(self, id, on, !locked, change, cx).into_any_element()
+            crate::ui::switch(self, id, on, !locked, change, cx)
+                .aria_label(row.name)
+                .into_any_element()
         } else if let Some(choices) = choices(row.key) {
             crate::ui::segmented(
                 self,

@@ -1,6 +1,7 @@
 //! The command bar (PLAN.md section 15.1, Ctrl+K): fuzzy search over channels, DMs, users and
 //! actions.
 
+use crate::ui::Named as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -380,6 +381,11 @@ impl Shell {
             rows.push({
                 div()
                     .id(("command", n))
+                    .named(
+                        gpui_kit::Role::ListItem,
+                        format!("{}, {}", entry.label, entry.detail),
+                    )
+                    .aria_selected(n == bar.selected)
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -423,6 +429,10 @@ impl Shell {
             });
         }
         let empty = rows.is_empty();
+        // The keyboard stays in the field, so the chosen row is read out.
+        let says = (bar.shown.get(bar.selected))
+            .and_then(|index| bar.entries.get(*index))
+            .map_or_else(String::new, |e| format!("{}, {}", e.label, e.detail));
         let leaving = crate::modal::closing("command-bar");
         Some(
             deferred(
@@ -445,6 +455,13 @@ impl Shell {
                     .child(
                         div()
                             .id("command-bar")
+                            .named(gpui_kit::Role::Dialog, "Find anything")
+                            .when_some(crate::modal::focus_of("command-bar"), |d, focus| {
+                                d.track_focus(&focus)
+                            })
+                            .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, _| {
+                                window.prevent_default();
+                            })
                             .occlude()
                             .flex()
                             .flex_col()
@@ -460,6 +477,7 @@ impl Shell {
                             .shadow_lg()
                             .on_click(|_, _, cx| cx.stop_propagation())
                             .child(crate::ui::TextField::new(&bar.input).render(self, cx))
+                            .child(crate::ui::announcer("command-says", says))
                             .child(
                                 div()
                                     .id("command-bar-rows")

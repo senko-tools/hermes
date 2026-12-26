@@ -6,6 +6,7 @@ use hermes_client_core::proto::e2ee::MessageLock;
 use super::message_parts::{MessageDraw, message_arrival};
 use super::*;
 use crate::ui::HoverFill as _;
+use crate::ui::Named as _;
 
 impl Shell {
     /// The moment stand-ins for unreadable messages are drawn as: now while they animate, else
@@ -250,8 +251,34 @@ impl Shell {
         let (top, bottom) = crate::rows::padding(m, self.config.buffer.compact);
         let (click_inst, press_inst) = (inst.clone(), inst.clone());
         let target = Target::Message(inst.clone(), channel, id);
+        let walked = view.is_some_and(|v| v.walked == Some(id))
+            && (self.walking.as_ref()).is_some_and(|(i, c)| i == inst && *c == channel);
+        let words = match self.reader_on.get() {
+            true => self.message_in_words(&d),
+            false => String::new(),
+        };
         let element = div()
             .id(SharedString::from(format!("message-{id}")))
+            .named(gpui_kit::Role::ListItem, words)
+            .when(walked, |d| {
+                // Its frame, over everything in the row; nothing moves.
+                d.aria_active_descendant().child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(theme::radius_small())
+                        .border_1()
+                        .border_color(theme::focus_ring())
+                        .children(view.map(|v| {
+                            let at = v.walked_at.clone();
+                            gpui_kit::canvas(
+                                move |bounds, _, _| at.set(Some(bounds)),
+                                |_, _, _, _| {},
+                            )
+                            .size_full()
+                        })),
+                )
+            })
             .on_hover(self.track_hover(d.row_key.clone(), cx))
             .relative()
             .flex()
@@ -411,6 +438,7 @@ impl Shell {
             .cursor_pointer()
             .hover_fill(self, theme::hover(), cx)
             .child("…")
+            .named(gpui_kit::Role::Button, "All emoji")
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
                     cx.stop_propagation();
@@ -434,6 +462,7 @@ impl Shell {
                 .cursor_pointer()
                 .hover_fill(self, theme::hover(), cx)
                 .child(self.emoji_face(&inst, &emoji, 20.))
+                .named(gpui_kit::Role::Button, emoji.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.react(inst.clone(), channel, message, emoji.clone(), true, cx);

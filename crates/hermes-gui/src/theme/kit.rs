@@ -78,7 +78,9 @@ pub fn apply_to_kit(cx: &mut gpui_kit::App) {
     theme.muted = raised().into();
     theme.muted_foreground = text_tertiary().into();
     theme.accent = selected().into();
-    theme.accent_foreground = text().into();
+    // The text of a menu's marked entry: the same to the eye, but not the same value, which is how
+    // `menu.rs` knows which one to read out.
+    theme.accent_foreground = marked_text();
     theme.border = border().into();
     theme.input = border().into();
     theme.ring = with(|a| a.theme.accent.focus.0).into();
@@ -111,4 +113,11 @@ pub fn apply_to_kit(cx: &mut gpui_kit::App) {
     theme.tokens.muted = token(raised());
     theme.tokens.accent = token(selected());
     KitTheme::sync_base(cx);
+}
+
+/// See `accent_foreground` above.
+pub fn marked_text() -> gpui_kit::Hsla {
+    let mut color: gpui_kit::Hsla = text().into();
+    color.a = 0.999;
+    color
 }

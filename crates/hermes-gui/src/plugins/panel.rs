@@ -154,14 +154,17 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(crate::ui::switch(
-                    self,
-                    format!("plugin-{id}"),
-                    *on,
-                    true,
-                    act(id, Value::Bool(!on)),
-                    cx,
-                ))
+                .child(
+                    crate::ui::switch(
+                        self,
+                        format!("plugin-{id}"),
+                        *on,
+                        true,
+                        act(id, Value::Bool(!on)),
+                        cx,
+                    )
+                    .aria_label(label.clone()),
+                )
                 .child(div().text_size(theme::body_size()).child(label.clone()))
                 .into_any_element(),
             Node::Input { id, .. } => match self.plugins.inputs.get(id) {

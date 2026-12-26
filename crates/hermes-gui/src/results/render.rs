@@ -1,6 +1,7 @@
 //! Drawing a list: its title, search aids, scopes and rows.
 
 use super::*;
+use crate::ui::Named as _;
 
 pub(super) struct ResultLine {
     pub(super) inst: InstanceId,
@@ -38,10 +39,12 @@ pub(super) fn result_row(
         font_weight: Some(FontWeight::BOLD),
         ..gpui_kit::HighlightStyle::default()
     };
+    let says = format!("{author}, {when}, {place}: {text}");
     let text = gpui_kit::StyledText::new(text)
         .with_highlights(marks.into_iter().map(move |range| (range, marked)));
-    div()
+    let row = div()
         .id(("result", n))
+        .named(gpui_kit::Role::ListItem, says)
         .flex()
         .flex_col()
         .flex_shrink_0()
@@ -87,8 +90,9 @@ pub(super) fn result_row(
                         .child(place),
                 ),
         )
-        .child(div().text_size(theme::secondary_size()).child(text))
-        .into_any_element()
+        .child(div().text_size(theme::secondary_size()).child(text));
+    let key = SharedString::from(format!("result-{n}"));
+    crate::ui::quiet_tab_stop(row, shell, &key, cx).into_any_element()
 }
 
 impl Shell {
@@ -461,6 +465,15 @@ impl Shell {
             row.push(
                 div()
                     .id(("search-suggest", n))
+                    .named(gpui_kit::Role::Button, label.clone())
+                    .map(|d| {
+                        crate::ui::quiet_tab_stop(
+                            d,
+                            self,
+                            &SharedString::from(format!("search-suggest-{n}")),
+                            cx,
+                        )
+                    })
                     .px(px(8.))
                     .py(px(2.))
                     .rounded(theme::radius_small())

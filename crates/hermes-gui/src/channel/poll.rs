@@ -1,5 +1,6 @@
 //! Polls: the card under the question, voting, and the form that makes one.
 
+use crate::ui::Named as _;
 use hermes_client_core::proto::api::NewPoll;
 use hermes_client_core::proto::e2ee::MessageLock;
 use hermes_client_core::proto::models::Poll;
@@ -113,12 +114,12 @@ impl Shell {
             .id(SharedString::from(format!("poll-about-{}", d.id)))
             .text_size(theme::caption_size())
             .text_color(theme::text_tertiary())
-            .tooltip(crate::ui::tip(if d.msg.lock == MessageLock::Sealed {
+            .tip(if d.msg.lock == MessageLock::Sealed {
                 "People here see only the numbers. The server also knows who chose which \
                  option, but not what the options say."
             } else {
                 "People here see only the numbers. The server also knows who chose what."
-            }))
+            })
             .child(line.join(" · "));
         Some(
             div()

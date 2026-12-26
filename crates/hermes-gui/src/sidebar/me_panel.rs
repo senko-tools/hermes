@@ -70,6 +70,7 @@ impl Shell {
         let subtitle = format!("{} accounts · {}", ids.len(), presence_label(presence));
         let me = div()
             .id("me")
+            .named(gpui_kit::Role::Button, format!("You, {subtitle}"))
             .flex()
             .flex_1()
             .min_w_0()
@@ -110,6 +111,7 @@ impl Shell {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_accounts_card(crate::accounts::CardFor::All, window, cx);
             }));
+        let me = crate::ui::quiet_tab_stop(me, self, &"me".into(), cx);
         self.with_menu(me, Target::AllMe, cx).into_any_element()
     }
 
@@ -149,6 +151,7 @@ impl Shell {
         let open = target.clone();
         let me = div()
             .id("me")
+            .named(gpui_kit::Role::Button, format!("{name}, you"))
             .relative()
             .flex()
             .flex_1()
@@ -216,6 +219,7 @@ impl Shell {
                     }
                 }),
             );
+        let me = crate::ui::quiet_tab_stop(me, self, &"me".into(), cx);
         self.with_menu(me, target, cx).into_any_element()
     }
 

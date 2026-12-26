@@ -100,14 +100,17 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(crate::ui::switch(
-                    self,
-                    id,
-                    on,
-                    true,
-                    move |this, _, cx| this.set_config(|c| set(c, !on), cx),
-                    cx,
-                ))
+                .child(
+                    crate::ui::switch(
+                        self,
+                        id,
+                        on,
+                        true,
+                        move |this, _, cx| this.set_config(|c| set(c, !on), cx),
+                        cx,
+                    )
+                    .aria_label(name),
+                )
                 .child(
                     div()
                         .text_size(theme::secondary_size())

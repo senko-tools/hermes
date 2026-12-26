@@ -462,6 +462,15 @@ pub struct Shell {
     pub cameras: HashMap<ChannelKey, Share>,
     /// Whose cameras I receive now.
     pub watched_cameras: HashSet<ChannelKey>,
+    /// A screen reader is listening to the window being drawn.
+    pub reader_on: std::cell::Cell<bool>,
+    /// The chat whose messages have the keyboard in the window being drawn, or had it before the
+    /// menu that is open.
+    pub walking: Option<ChannelKey>,
+    /// What had the keyboard before the menu, and what is read out about the menu.
+    /// The second is the menu's own.
+    pub before_menu: Option<(gpui_kit::FocusHandle, gpui_kit::FocusHandle)>,
+    pub menu_reading: std::rc::Rc<std::cell::RefCell<crate::menu::MenuReading>>,
     /// Whose cameras I don't want to see (until Hermes closes).
     pub hidden_cameras: HashSet<ChannelKey>,
     /// They show small enough for their low layer.

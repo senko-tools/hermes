@@ -1,5 +1,6 @@
 //! "New message": start a DM or group DM with people I know, and "Add people" to a group.
 
+use crate::ui::Named as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Subscription, Window, div};
@@ -179,6 +180,7 @@ impl Shell {
                 (avatar, u.name().to_owned(), u.handle())
             };
             let row = crate::ui::list_row(self, format!("people-{user}"), false, 40., cx)
+                .aria_label(format!("{name}, {handle}"))
                 .child(avatar)
                 .child(div().min_w_0().truncate().child(name))
                 .child(
@@ -208,7 +210,7 @@ impl Shell {
                     .map(|s| s.display_name(None, user))
                     .unwrap_or_default();
                 crate::ui::chip(self, format!("chosen-{user}"), name, true, cx)
-                    .tooltip(crate::ui::tip("Take out"))
+                    .tip("Take out")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_person(user, window, cx);
                     }))

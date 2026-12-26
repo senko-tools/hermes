@@ -308,7 +308,8 @@ impl Shell {
                     true,
                     move |this, _, cx| this.set_bot_public(public.clone(), id, !on, cx),
                     cx,
-                ),
+                )
+                .aria_label("Others can add it"),
             ))
             .into_any_element()
     }

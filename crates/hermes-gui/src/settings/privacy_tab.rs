@@ -81,6 +81,7 @@ impl Shell {
                         },
                         cx,
                     )
+                    .aria_label("Message requests")
                 },
             ),
             setting_fit(
@@ -104,6 +105,7 @@ impl Shell {
                         },
                         cx,
                     )
+                    .aria_label("Show when I was last online")
                 },
             ),
         ];
@@ -305,6 +307,7 @@ impl Shell {
                             },
                             cx,
                         )
+                        .aria_label("Close the microphone while muted")
                     },
                 ),
                 flag!(

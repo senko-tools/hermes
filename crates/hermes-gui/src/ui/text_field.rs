@@ -76,6 +76,9 @@ impl TextField {
         if self.large {
             input = input.large();
         }
+        if let Some(name) = self.label.clone() {
+            input = input.aria_label(name);
+        }
         if let Some(prefix) = self.prefix {
             input = input.prefix(prefix);
         }

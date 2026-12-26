@@ -73,6 +73,15 @@ impl Shell {
                 let (name, hint) = (f.name.clone(), f.hint.clone());
                 div()
                     .id(("settings-found", n))
+                    .named(gpui_kit::Role::Link, format!("{name}, {place}"))
+                    .map(|d| {
+                        crate::ui::quiet_tab_stop(
+                            d,
+                            self,
+                            &SharedString::from(format!("settings-found-{n}")),
+                            cx,
+                        )
+                    })
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -178,6 +187,8 @@ impl Shell {
             .cursor_pointer()
             .text_size(theme::secondary_size())
             .text_color(color)
+            .named(gpui_kit::Role::Button, label.to_owned())
+            .aria_expanded(open)
             .on_hover(self.track_hover(hover, cx))
             .child(crate::ui::chevron(
                 icon(assets::CHEVRON_DOWN, 14., color),

@@ -4,6 +4,7 @@
 //! hides while it runs and comes back when it is cancelled or fails. It downloads only what
 //! changed, or all of Hermes when that can't be had (see `hermes_client_core::updater`).
 
+use crate::ui::Named as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -166,6 +167,7 @@ impl Render for UpdaterView {
             let shell = shell.clone();
             div()
                 .id("update-cancel")
+                .named(gpui_kit::Role::Button, "Close")
                 .occlude()
                 .flex()
                 .items_center()

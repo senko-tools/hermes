@@ -2,6 +2,7 @@
 //! with, under tabs. Opening any of them opens the private messages in the main panel. The DMs
 //! themselves are in the sidebar while Friends is selected.
 
+use crate::ui::Named as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnimationExt as _, AnyElement, Context, FontWeight, SharedString, div};
 use hermes_client_core::proto::id::Id;
@@ -76,7 +77,7 @@ struct Line {
     status: Status,
 }
 
-fn status_text(status: Status) -> &'static str {
+pub fn status_text(status: Status) -> &'static str {
     match status {
         Status::Online => "Online",
         Status::Idle => "Idle",
@@ -406,8 +407,10 @@ impl Shell {
             self.is_hovered(&crate::ui::fill_key(&element_id.clone().into())),
             format!("person-mark-{inst}-{id}-{}", kind_key(kind)),
         );
+        let tab_key = element_id.clone();
         let element = div()
             .id(element_id)
+            .named(gpui_kit::Role::ListItem, format!("{name}, {detail}"))
             .relative()
             .flex()
             .flex_shrink_0()
@@ -462,6 +465,7 @@ impl Shell {
             .children(mark)
             .children(buttons)
             .children(bar);
+        let element = crate::ui::quiet_tab_stop(element, self, &tab_key, cx);
         self.with_menu(element, target, cx).into_any_element()
     }
 }

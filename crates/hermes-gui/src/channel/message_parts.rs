@@ -1,6 +1,7 @@
 //! The parts of a drawn message: reply line, header, text, files, reactions, gutter and the
 //! layers behind its row.
 
+use crate::ui::Named as _;
 use hermes_client_core::proto::e2ee::MessageLock;
 use hermes_client_core::proto::models::ReactionSummary;
 
@@ -56,6 +57,7 @@ impl Shell {
         Some(
             div()
                 .id(reply_key.clone())
+                .named(gpui_kit::Role::Link, "Go to the message it answers")
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -192,7 +194,7 @@ impl Shell {
             .text_color(theme::text_tertiary())
             .child(div().relative().child(time).child(time_record))
             .when(edited_here, |d| d.child("·").child(EDITED))
-            .tooltip(crate::ui::tip(time_tip));
+            .tip(time_tip);
         let lock = message_lock(d);
         if d.compact {
             // Time, small picture, name and text on one line.
@@ -399,6 +401,8 @@ impl Shell {
         );
         let chip = div()
             .id(emoji_id)
+            .named(gpui_kit::Role::Button, format!("{} {}", r.count, r.emoji))
+            .aria_toggled(mine.into())
             .flex()
             .items_center()
             .gap(px(6.))
@@ -469,7 +473,7 @@ impl Shell {
             let tip = time_tip(d.msg, self.utc_offset);
             let time = div()
                 .id(SharedString::from(format!("gutter-time-{}", d.id)))
-                .tooltip(crate::ui::tip(tip))
+                .tip(tip)
                 .pt(px(3.))
                 .text_size(theme::caption_size())
                 .text_color(rgba(0))
@@ -574,7 +578,7 @@ fn message_lock(d: &MessageDraw) -> Option<AnyElement> {
             // Why it cannot be read, under the pointer.
             let why = SharedString::from(msg.content.clone());
             mark.id(SharedString::from(format!("lock-{}", d.id)))
-                .tooltip(crate::ui::tip(why))
+                .tip(why)
                 .into_any_element()
         } else {
             mark.into_any_element()

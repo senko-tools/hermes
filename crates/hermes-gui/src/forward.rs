@@ -1,5 +1,6 @@
 //! Forwarding a message: to one or several chats, with its files and a comment.
 
+use crate::ui::Named as _;
 use std::path::PathBuf;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -247,6 +248,7 @@ impl Shell {
         let list: Vec<AnyElement> = (found.into_iter().take(SHOWN))
             .map(|(id, name, detail)| {
                 crate::ui::list_row(self, format!("forward-{id}"), false, 36., cx)
+                    .aria_label(format!("{name}, {detail}"))
                     .child(div().min_w_0().truncate().child(name))
                     .child(
                         div()
@@ -276,7 +278,7 @@ impl Shell {
                     cx,
                 );
                 Some(
-                    chip.tooltip(crate::ui::tip("Take out"))
+                    chip.tip("Take out")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.choose_chat(id, window, cx);
                         }))
