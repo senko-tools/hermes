@@ -166,6 +166,7 @@ async fn bots(load: Load) -> Result<(), String> {
                 topic: None,
                 bitrate: None,
                 user_limit: None,
+                overrides: Vec::new(),
             },
         )
         .await

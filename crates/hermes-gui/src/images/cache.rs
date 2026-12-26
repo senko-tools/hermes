@@ -30,6 +30,12 @@ pub(super) fn when_visible(work: impl FnOnce() + 'static) -> AnyElement {
     .into_any_element()
 }
 
+/// Avatars, icons, banners and emoji kept in memory. What was drawn lately stays past it.
+const PROFILES_BYTES: usize = 96 << 20;
+const PROFILE_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
+/// One that could not be loaded is tried again after this long.
+const PROFILE_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Thumbnails kept in memory.
 pub(super) const MAX_THUMBNAILS: usize = 400;
 
@@ -78,7 +84,7 @@ impl Images {
 
     pub fn profile_marker(&self, inst: &str, file: &AttachmentRef, max: u32) -> Option<AnyElement> {
         let key = (inst.to_owned(), file.id);
-        if self.avatars.contains_key(&key) {
+        if self.has_profile(&key) {
             return None;
         }
         let drawn = self.drawn.clone();
@@ -88,6 +94,71 @@ impl Images {
             let entry = drawn.profiles.entry(key).or_insert((filename, max));
             entry.1 = entry.1.max(max);
         }))
+    }
+
+    /// An avatar, icon, banner or emoji to draw now.
+    pub fn profile(&self, inst: &str, id: Id) -> Option<&Img> {
+        let key = (inst.to_owned(), id);
+        let found = self.avatars.get(&key)?;
+        self.profile_used
+            .borrow_mut()
+            .insert(key, std::time::Instant::now());
+        Some(found)
+    }
+
+    /// Whether it is here or on its way; one that failed counts until it is tried again.
+    pub(super) fn has_profile(&self, key: &ImageKey) -> bool {
+        match self.avatars.get(key) {
+            Some(Img::Failed) => {
+                let at = self.profile_failed.get(key);
+                at.is_some_and(|at| at.elapsed() < PROFILE_RETRY)
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// It could not be loaded, and is not due to be tried again.
+    pub fn known_gone(&self, inst: &str, id: Id) -> bool {
+        let key = (inst.to_owned(), id);
+        matches!(self.avatars.get(&key), Some(Img::Failed)) && self.has_profile(&key)
+    }
+
+    /// Lets go of what was not drawn for longest, down to the budget.
+    pub(super) fn trim_profiles(&mut self, budget: usize, kept: std::time::Duration) {
+        let mut bytes: usize = self.avatars.values().map(Img::bytes).sum();
+        if bytes <= budget {
+            return;
+        }
+        let used = self.profile_used.take();
+        let mut old: Vec<_> = (self.avatars.keys())
+            .map(|key| (used.get(key).copied(), key.clone()))
+            .filter(|(at, _)| at.is_none_or(|at| at.elapsed() >= kept))
+            .collect();
+        old.sort();
+        for (_, key) in old {
+            if bytes <= budget {
+                break;
+            }
+            if matches!(self.avatars.get(&key), Some(Img::Ready(_)))
+                && let Some(picture) = self.avatars.remove(&key)
+            {
+                bytes -= picture.bytes();
+                self.retire(picture);
+            }
+        }
+        let here = &self.avatars;
+        let used = used.into_iter().filter(|(k, _)| here.contains_key(k));
+        self.profile_used.replace(used.collect());
+    }
+
+    pub(super) fn trim_profiles_now(&mut self) {
+        // Adding them up is work, and little changes from one frame to the next.
+        let now = std::time::Instant::now();
+        if (self.profiles_trimmed).is_none_or(|at| now - at >= std::time::Duration::from_secs(5)) {
+            self.profiles_trimmed = Some(now);
+            self.trim_profiles(PROFILES_BYTES, PROFILE_KEPT);
+        }
     }
 
     /// At the start of each draw: frees the GPU copies of pictures nothing draws any more

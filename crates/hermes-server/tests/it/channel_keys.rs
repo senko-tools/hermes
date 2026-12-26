@@ -33,6 +33,10 @@ fn key(epoch: u32, user: &str, device: &str, sender: &str) -> Value {
     })
 }
 
+const D: &str = "0000000000000000000000000000000d";
+const A: &str = "0000000000000000000000000000000a";
+const B: &str = "0000000000000000000000000000000b";
+
 async fn publish_device(server: &TestServer, token: &str, device: &str) {
     server
         .put(
@@ -131,8 +135,9 @@ async fn epochs_are_numbered_one_after_another() {
     let server = server("keys-epochs").await;
     let (owner, owner_id, space) = server.owner().await;
     let general = server.channel_id(&space, "general");
+    publish_device(&server, &owner, D).await;
     let path = format!("/channels/{general}/keys/epochs");
-    let body = |epoch| json!({ "epoch": epoch, "keys": [key(epoch, &owner_id, "d", &owner_id)] });
+    let body = |epoch| json!({ "epoch": epoch, "keys": [key(epoch, &owner_id, D, &owner_id)] });
 
     server
         .post(&path, Some(&owner), body(2))
@@ -143,7 +148,7 @@ async fn epochs_are_numbered_one_after_another() {
         .post(&path, Some(&owner), body(1))
         .await
         .err(409, "CONFLICT");
-    let keys = keys_of(&server, &owner, &general, "d").await;
+    let keys = keys_of(&server, &owner, &general, D).await;
     assert_eq!(keys["current_epoch"], 1);
     assert_eq!(keys["keys"].as_array().unwrap().len(), 1);
     assert!(
@@ -161,12 +166,14 @@ async fn keys_only_go_to_those_who_can_read_and_from_the_sender() {
     let (alice, alice_id) = server.member(&owner, &space, "alice").await;
     let (_, stranger_id) = server.register("stranger", None).await;
     let general = server.channel_id(&space, "general");
+    publish_device(&server, &owner, D).await;
+    publish_device(&server, &alice, A).await;
     start_epoch(
         &server,
         &owner,
         &general,
         1,
-        json!([key(1, &owner_id, "d", &owner_id)]),
+        json!([key(1, &owner_id, D, &owner_id)]),
     )
     .await;
     let path = format!("/channels/{general}/keys");
@@ -184,7 +191,7 @@ async fn keys_only_go_to_those_who_can_read_and_from_the_sender() {
         .put(
             &path,
             Some(&alice),
-            json!({ "keys": [key(1, &alice_id, "a", &owner_id)] }),
+            json!({ "keys": [key(1, &alice_id, A, &owner_id)] }),
         )
         .await
         .err(400, "VALIDATION_FAILED");
@@ -193,7 +200,7 @@ async fn keys_only_go_to_those_who_can_read_and_from_the_sender() {
         .put(
             &path,
             Some(&owner),
-            json!({ "keys": [key(9, &alice_id, "a", &owner_id)] }),
+            json!({ "keys": [key(9, &alice_id, A, &owner_id)] }),
         )
         .await
         .err(400, "VALIDATION_FAILED");
@@ -202,12 +209,12 @@ async fn keys_only_go_to_those_who_can_read_and_from_the_sender() {
         .put(
             &path,
             Some(&owner),
-            json!({ "keys": [key(1, &alice_id, "a", &owner_id)] }),
+            json!({ "keys": [key(1, &alice_id, A, &owner_id)] }),
         )
         .await
         .ok();
     assert_eq!(
-        keys_of(&server, &alice, &general, "a").await["keys"][0]["epoch"],
+        keys_of(&server, &alice, &general, A).await["keys"][0]["epoch"],
         1
     );
 
@@ -285,12 +292,14 @@ async fn approved_channels_take_keys_only_from_those_who_may_approve() {
     let (alice, alice_id) = server.member(&owner, &space, "alice").await;
     let (bob, bob_id) = server.member(&owner, &space, "bob").await;
     let general = server.channel_id(&space, "general");
+    publish_device(&server, &owner, D).await;
+    publish_device(&server, &bob, B).await;
     start_epoch(
         &server,
         &owner,
         &general,
         1,
-        json!([key(1, &owner_id, "d", &owner_id)]),
+        json!([key(1, &owner_id, D, &owner_id)]),
     )
     .await;
     server
@@ -306,7 +315,7 @@ async fn approved_channels_take_keys_only_from_those_who_may_approve() {
         .put(
             &path,
             Some(&alice),
-            json!({ "keys": [key(1, &bob_id, "b", &alice_id)] }),
+            json!({ "keys": [key(1, &bob_id, B, &alice_id)] }),
         )
         .await
         .err(403, "MISSING_PERMISSION");
@@ -319,12 +328,12 @@ async fn approved_channels_take_keys_only_from_those_who_may_approve() {
         .put(
             &path,
             Some(&alice),
-            json!({ "keys": [key(1, &bob_id, "b", &alice_id)] }),
+            json!({ "keys": [key(1, &bob_id, B, &alice_id)] }),
         )
         .await
         .ok();
     assert_eq!(
-        keys_of(&server, &bob, &general, "b").await["keys"]
+        keys_of(&server, &bob, &general, B).await["keys"]
             .as_array()
             .unwrap()
             .len(),
@@ -336,21 +345,23 @@ async fn approved_channels_take_keys_only_from_those_who_may_approve() {
 async fn the_key_has_to_be_replaced_when_a_holder_leaves() {
     let server = server("keys-rotate").await;
     let (owner, owner_id, space) = server.owner().await;
-    let (_, alice_id) = server.member(&owner, &space, "alice").await;
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
     let general = server.channel_id(&space, "general");
+    publish_device(&server, &owner, D).await;
+    publish_device(&server, &alice, A).await;
     start_epoch(
         &server,
         &owner,
         &general,
         1,
         json!([
-            key(1, &owner_id, "d", &owner_id),
-            key(1, &alice_id, "a", &owner_id)
+            key(1, &owner_id, D, &owner_id),
+            key(1, &alice_id, A, &owner_id)
         ]),
     )
     .await;
     assert_eq!(
-        keys_of(&server, &owner, &general, "d").await["rotate_needed"],
+        keys_of(&server, &owner, &general, D).await["rotate_needed"],
         false
     );
     let members = server
@@ -364,21 +375,37 @@ async fn the_key_has_to_be_replaced_when_a_holder_leaves() {
         .await
         .ok();
     assert_eq!(
-        keys_of(&server, &owner, &general, "d").await["rotate_needed"],
+        keys_of(&server, &owner, &general, D).await["rotate_needed"],
         true
     );
+    // Nothing more goes out under a key that somebody who left still has.
+    let path = format!("/channels/{general}/messages");
+    let send = |epoch| json!({ "nonce": common::nonce(), "e2ee": envelope(Some(epoch)) });
+    let late = server.post(&path, Some(&owner), send(1)).await;
+    late.err(409, "CONFLICT");
     start_epoch(
         &server,
         &owner,
         &general,
         2,
-        json!([key(2, &owner_id, "d", &owner_id)]),
+        json!([key(2, &owner_id, D, &owner_id)]),
     )
     .await;
     assert_eq!(
-        keys_of(&server, &owner, &general, "d").await["rotate_needed"],
+        keys_of(&server, &owner, &general, D).await["rotate_needed"],
         false
     );
+    server.post(&path, Some(&owner), send(2)).await.ok();
+
+    // A key for a device that is gone is not kept: it would call for the next one at once.
+    let body = json!({ "epoch": 3, "keys": [
+        key(3, &owner_id, D, &owner_id), key(3, &owner_id, B, &owner_id)
+    ]});
+    let epochs = format!("/channels/{general}/keys/epochs");
+    server.post(&epochs, Some(&owner), body).await.ok();
+    let gone = keys_of(&server, &owner, &general, B).await;
+    assert_eq!(gone["keys"].as_array().unwrap().len(), 0);
+    assert_eq!(gone["rotate_needed"], false);
 }
 
 #[tokio::test]
@@ -736,4 +763,36 @@ async fn a_request_turned_down_is_said_and_waits_until_it_is_asked_again() {
     assert!(event["d"]["asked_at"].as_i64().unwrap() > 0);
     let state = keys_of(&server, &alice, &general, device).await;
     assert!(state.get("declined").is_none(), "{state}");
+}
+
+/// Where devices are let in by hand, one that was not can't let itself in by starting the next key.
+#[tokio::test]
+async fn an_approved_channels_next_key_comes_from_who_holds_this_one() {
+    let server = server("keys-next").await;
+    let (owner, owner_id, space) = server.owner().await;
+    let (alice, alice_id) = server.member(&owner, &space, "alice").await;
+    let (bob, bob_id) = server.member(&owner, &space, "bob").await;
+    let general = server.channel_id(&space, "general");
+    for (who, device) in [(&owner, D), (&alice, A), (&bob, B)] {
+        publish_device(&server, who, device).await;
+    }
+    let policy = json!({ "handover": "approved", "new_members_read_history": true });
+    let rules = format!("/spaces/{space}/key-policy");
+    server.put(&rules, Some(&owner), policy).await.ok();
+    let first = json!([
+        key(1, &owner_id, D, &owner_id),
+        key(1, &alice_id, A, &owner_id)
+    ]);
+    start_epoch(&server, &owner, &general, 1, first).await;
+
+    let epochs = format!("/channels/{general}/keys/epochs");
+    let next =
+        |epoch, by: &str, device| json!({ "epoch": epoch, "keys": [key(epoch, by, device, by)] });
+    let refused = server.post(&epochs, Some(&bob), next(2, &bob_id, B)).await;
+    refused.err(403, "MISSING_PERMISSION");
+    // Alice was let in; the owner may approve anyone and so start anew without the key.
+    let made = server.post(&epochs, Some(&alice), next(2, &alice_id, A));
+    made.await.ok();
+    let made = server.post(&epochs, Some(&owner), next(3, &owner_id, D));
+    made.await.ok();
 }

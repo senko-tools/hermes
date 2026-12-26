@@ -1,5 +1,7 @@
 //! Queries that load everything the state cache holds (PLAN.md section 4: "State cache").
 
+use std::collections::HashMap;
+
 use hermes_proto::id::Id;
 use hermes_proto::models::{
     AttachmentRef, Channel, ChannelKind, Override, PrivacySettings, Role, Space, User, split_handle,
@@ -28,6 +30,8 @@ pub struct MemberRow {
     pub nickname: Option<String>,
     pub joined_at: i64,
     pub timeout_until: Option<i64>,
+    pub voice_mute: bool,
+    pub voice_deaf: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +221,17 @@ async fn roles(pool: &SqlitePool) -> Result<Vec<Role>, sqlx::Error> {
 }
 
 async fn members(pool: &SqlitePool) -> Result<Vec<MemberRow>, sqlx::Error> {
+    let held: Vec<(i64, i64, bool, bool)> = sqlx::query_as(
+        "SELECT space_id, user_id, voice_mute, voice_deaf FROM space_members
+         WHERE voice_mute = 1 OR voice_deaf = 1",
+    )
+    .fetch_all(pool)
+    .await?;
+    let held: HashMap<(i64, i64), (bool, bool)> = held
+        .into_iter()
+        .map(|(space, user, mute, deaf)| ((space, user), (mute, deaf)))
+        .collect();
+    let voice = |space, user| held.get(&(space, user)).copied().unwrap_or_default();
     let rows = sqlx::query!(
         "SELECT space_id, user_id, nickname, joined_at, timeout_until FROM space_members"
     )
@@ -230,6 +245,8 @@ async fn members(pool: &SqlitePool) -> Result<Vec<MemberRow>, sqlx::Error> {
             nickname: r.nickname,
             joined_at: r.joined_at,
             timeout_until: r.timeout_until,
+            voice_mute: voice(r.space_id, r.user_id).0,
+            voice_deaf: voice(r.space_id, r.user_id).1,
         })
         .collect())
 }

@@ -152,14 +152,24 @@ impl Shell {
         policy: KeyPolicy,
         cx: &mut Context<Self>,
     ) {
-        if let Some(page) = self.space_pages.get_mut(&key) {
-            page.keys.policy = Remote::Ready(policy);
-        }
+        let Some(page) = self.space_pages.get_mut(&key) else {
+            return;
+        };
+        let before = std::mem::replace(&mut page.keys.policy, Remote::Ready(policy));
         let core = self.core.clone();
-        let (inst, space) = key;
-        self.run_status(cx, async move {
-            core.set_space_key_policy(&inst, space, policy).await?;
-            Ok("Encryption rules saved".to_owned())
+        let (inst, space) = key.clone();
+        let save = async move { core.set_space_key_policy(&inst, space, policy).await };
+        self.run(cx, save, move |this, saved, _, cx| match saved {
+            Ok(_) => this.info("Encryption rules saved", cx),
+            Err(err) => {
+                // What the switches show is what counts on the server.
+                if let Some(page) = this.space_pages.get_mut(&key)
+                    && matches!(&page.keys.policy, Remote::Ready(shown) if *shown == policy)
+                {
+                    page.keys.policy = before;
+                }
+                this.error(err.to_string(), cx);
+            }
         });
         cx.notify();
     }
@@ -171,14 +181,26 @@ impl Shell {
         policy: KeyPolicyOverride,
         cx: &mut Context<Self>,
     ) {
-        if let Some(page) = self.space_pages.get_mut(&key) {
-            page.keys.channels.insert(channel, policy);
-        }
+        let Some(page) = self.space_pages.get_mut(&key) else {
+            return;
+        };
+        let before = page.keys.channels.insert(channel, policy);
         let core = self.core.clone();
-        let inst = key.0;
-        self.run_status(cx, async move {
-            core.set_channel_key_policy(&inst, channel, policy).await?;
-            Ok("Encryption rules saved".to_owned())
+        let inst = key.0.clone();
+        let save = async move { core.set_channel_key_policy(&inst, channel, policy).await };
+        self.run(cx, save, move |this, saved, _, cx| match saved {
+            Ok(_) => this.info("Encryption rules saved", cx),
+            Err(err) => {
+                if let Some(page) = this.space_pages.get_mut(&key)
+                    && page.keys.channels.get(&channel) == Some(&policy)
+                {
+                    match before {
+                        Some(before) => page.keys.channels.insert(channel, before),
+                        None => page.keys.channels.remove(&channel),
+                    };
+                }
+                this.error(err.to_string(), cx);
+            }
         });
         cx.notify();
     }

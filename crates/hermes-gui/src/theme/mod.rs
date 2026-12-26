@@ -296,6 +296,11 @@ pub fn scale() -> f32 {
     with(|a| a.scale)
 }
 
+/// Text in `window` follows the UI scale: every window has a size of its own for it.
+pub fn scale_text(window: &mut gpui_kit::Window) {
+    window.set_rem_size(gpui_kit::px(16. * scale()));
+}
+
 pub fn font() -> SharedString {
     with(|a| a.family.clone())
 }

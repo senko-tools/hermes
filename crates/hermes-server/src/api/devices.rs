@@ -17,6 +17,7 @@ use super::{ApiResult, Error, Json};
 use crate::auth::Auth;
 use crate::db;
 use crate::gateway::bus::Audience;
+use crate::ratelimit::Action;
 use crate::state::AppState;
 use crate::time::now_ms;
 
@@ -72,6 +73,9 @@ pub async fn register(
         return Err(Error::bad_request(
             "This account has too many devices: sign out the ones you no longer use in Settings, Account, Signed-in devices",
         ));
+    }
+    if req.account {
+        state.throttle(auth.user_id, Action::AccountKey)?;
     }
     let now = now_ms();
     let mut tx = state.db.write.begin().await?;

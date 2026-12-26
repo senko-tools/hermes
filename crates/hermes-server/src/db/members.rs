@@ -195,3 +195,24 @@ pub async fn soft_delete_messages_since(
         .map(|r| (Id::from_i64(r.id), Id::from_i64(r.channel_id)))
         .collect())
 }
+
+/// What a moderator did to their microphone and sound; `None` leaves it as it is.
+pub async fn set_voice_held(
+    e: impl SqliteExecutor<'_>,
+    space_id: Id,
+    user_id: Id,
+    mute: Option<bool>,
+    deaf: Option<bool>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE space_members SET voice_mute = COALESCE(?, voice_mute),
+           voice_deaf = COALESCE(?, voice_deaf) WHERE space_id = ? AND user_id = ?",
+    )
+    .bind(mute)
+    .bind(deaf)
+    .bind(space_id.to_i64())
+    .bind(user_id.to_i64())
+    .execute(e)
+    .await?;
+    Ok(())
+}

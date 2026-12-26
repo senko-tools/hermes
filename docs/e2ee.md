@@ -73,7 +73,8 @@ the channel's current key, and the sending device signs everything as in a DM.
 
 Whoever writes first makes key 1. When someone who holds the current key can no longer read the channel (they left,
 were removed, lost the permission, or a device was revoked), the next person to write makes a new one for those who
-remain. A device that lacks a channel's keys asks for them; each key handed over is sealed for that one device and
+remain. The server refuses messages under the old key from the moment somebody loses it, so nothing goes out while an
+app has not heard of it yet. A device that lacks a channel's keys asks for them; each key handed over is sealed for that one device and
 signed by the device handing it over. They are kept in a key ring on disk, encrypted with a key from the OS
 credential store. The server keeps the sealed copies and the requests, so the two devices never have to be online
 at the same time: a request waits for a device that has the keys, and the sealed keys wait for the one that asked.
@@ -84,6 +85,8 @@ at the same time: a request waits for a device that has the keys, and the sealed
 - Each handover carries a **proof** made with the channel key over the device it is for. In an *Approved* channel the
   next key goes only to devices with such a proof, because a server could make up a device, but not a proof. (For
   handovers from clients before this, a device this client has long known counts.)
+- The next key of an *Approved* channel comes from someone who holds this one, or from a member with Manage Server who
+  starts anew. Server and apps both hold to it: a device nobody approved could otherwise let itself in that way.
 - Whoever makes a key signs a **check**, a hash of it. A device handed a key that does not fit, or does not open,
   turns it down, and then only another device can hand over that one again.
 
@@ -106,10 +109,13 @@ marked "not encrypted". A server may turn the requirement off with `privacy.requ
 
 A bot has one device, like a person, but its program has no channel's key unless somebody let it read that channel. Its owner's device signs the
 bot's keys (`vouch`), and an app sends a bot nothing unless the owner's known device did: a key the server made up gets
-nothing.
+nothing. If the owner signed with a device that is new to me, the app asks me first, as the server could have made up
+that device, too.
 
 - **To the bot:** a command, with its options, is sealed to the bot's key and signed by the sender's device. The server
-  passes it on and stores nothing. It says when it was made and has an ID, so the bot does not act on it twice.
+  passes it on and stores nothing. It says when it was made and has an ID, so the bot does not act on it twice, also not
+  after a restart (it keeps the IDs of the last three hours). Times are the server's, so a wrong clock does no harm; an
+  app whose clock is more than 5 minutes off says so.
 - **From the bot, to a channel:** the bot writes into a channel it can't read through its **letterbox**. That is an X25519
   key pair derived from the channel's current key: whoever has the channel's key can make both halves, and the bot is
   given the public one, inside the sealed command. The bot seals its answer to it and signs it with its own key, so

@@ -90,6 +90,16 @@ impl Shell {
                             .text_color(theme::accent())
                             .child(format!("Reads {channels}"))
                     }))
+                    .children(crate::form::no_key_line(s, here).map(|channels| {
+                        div()
+                            .text_size(theme::secondary_size())
+                            .text_color(theme::warning())
+                            .child(format!(
+                                "Did not get the newest key of {channels}, so it reads nothing \
+                                 new there. Under Reading, turn the channel off, save, and turn \
+                                 it on again."
+                            ))
+                    }))
                     .when(!less.is_empty(), |d| {
                         d.child(
                             div()

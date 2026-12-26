@@ -285,6 +285,24 @@ pub async fn counts(
     .collect()
 }
 
+/// The last message of the given channels, as the database has it.
+pub async fn last_message_ids(
+    e: impl SqliteExecutor<'_>,
+    channel_ids: &[Id],
+) -> Result<Vec<(Id, Option<Id>)>, sqlx::Error> {
+    let rows: Vec<(i64, Option<i64>)> = sqlx::query_as(
+        "SELECT id, last_message_id FROM channels
+         WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(id_list(channel_ids))
+    .fetch_all(e)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, last)| (Id::from_i64(id), last.map(Id::from_i64)))
+        .collect())
+}
+
 /// `(id, author_id, content, deleted)` of the given messages, for reply excerpts.
 pub async fn reply_refs(
     e: impl SqliteExecutor<'_>,

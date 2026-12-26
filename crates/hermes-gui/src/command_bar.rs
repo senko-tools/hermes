@@ -699,18 +699,7 @@ pub fn entries(
         section: Section::Actions,
     });
     for (action, _, _, title) in ACTIONS {
-        // Split panes come later.
-        if matches!(
-            action,
-            KeyAction::CommandBar
-                | KeyAction::MarkRead
-                | KeyAction::FocusNextPane
-                | KeyAction::FocusPrevPane
-                | KeyAction::SplitRight
-                | KeyAction::SplitDown
-                | KeyAction::ClosePane
-                | KeyAction::MaximizePane
-        ) {
+        if matches!(action, KeyAction::CommandBar | KeyAction::MarkRead) {
             continue;
         }
         out.push(Entry {

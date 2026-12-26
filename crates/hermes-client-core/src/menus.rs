@@ -110,6 +110,8 @@ pub enum Action {
     ChannelPermissions,
     /// A new key for an encrypted channel nobody online can hand the current one over in (#95).
     RestartChannelKey,
+    /// A new device of someone whose bot I use is really theirs.
+    TrustDevices,
     CopyChannelId,
     DeleteChannel,
     RenameGroup,
@@ -248,6 +250,7 @@ impl Action {
             Action::EditChannel => "Edit channel…",
             Action::ChannelPermissions => "Permissions…",
             Action::RestartChannelKey => "Start a new key",
+            Action::TrustDevices => "Trust it",
             Action::CopyChannelId => "Copy channel ID",
             Action::DeleteChannel => "Delete channel",
             Action::RenameGroup => "Rename group…",

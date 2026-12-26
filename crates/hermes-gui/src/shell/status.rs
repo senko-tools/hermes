@@ -51,6 +51,23 @@ impl Shell {
         self.show_status(text, Level::Error, cx);
     }
 
+    /// A bot could not be used. When its owner has a new device, asks about that instead.
+    pub fn bot_error(
+        &mut self,
+        inst: &str,
+        err: &hermes_client_core::CoreError,
+        cx: &mut Context<Self>,
+    ) {
+        match err {
+            hermes_client_core::CoreError::NewOwnerDevice { owner, .. } => {
+                let target = crate::menu_entries::Target::Member(inst.to_owned(), None, *owner);
+                self.confirm = Some((target, crate::menu_entries::Action::TrustDevices));
+                cx.notify();
+            }
+            err => self.error(err.to_string(), cx),
+        }
+    }
+
     /// Puts text on the clipboard; `what` names it for the status line.
     pub fn copy(&mut self, text: String, what: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));

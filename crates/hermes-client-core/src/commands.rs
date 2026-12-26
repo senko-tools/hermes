@@ -32,7 +32,9 @@ pub enum CommandError {
 impl std::fmt::Display for CommandError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CommandError::Unknown(c) => write!(f, "unknown command /{c} (try /help)"),
+            CommandError::Unknown(c) => {
+                write!(f, "There is no command /{c}. Type / to see them all.")
+            }
             CommandError::MissingArgument(usage) => write!(f, "usage: {usage}"),
             CommandError::InvalidStatus(s) => {
                 write!(

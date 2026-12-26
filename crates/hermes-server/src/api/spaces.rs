@@ -177,11 +177,17 @@ pub async fn delete(
     let mut tx = state.db.write.begin().await?;
     db::spaces::delete_space(&mut tx, space_id).await?;
     tx.commit().await?;
-    state.cache_mut().remove_space(space_id);
+    let bots = {
+        let mut cache = state.cache_mut();
+        let bots = cache.bots_of(space_id);
+        cache.remove_space(space_id);
+        bots
+    };
     state.publish(
         ServerEvent::SpaceDelete { id: space_id },
         Audience::Users(members),
     );
+    state.publish(ServerEvent::BotUpdate {}, Audience::Users(bots));
     state.voice.revalidate(&state);
     Ok(StatusCode::NO_CONTENT)
 }

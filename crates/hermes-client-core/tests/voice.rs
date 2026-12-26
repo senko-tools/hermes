@@ -372,6 +372,7 @@ async fn switching_and_being_disconnected() {
                 topic: None,
                 bitrate: None,
                 user_limit: None,
+                overrides: Vec::new(),
             },
         )
         .await
@@ -446,6 +447,7 @@ async fn switching_and_being_disconnected() {
                 topic: None,
                 bitrate: None,
                 user_limit: Some(1),
+                overrides: Vec::new(),
             },
         )
         .await

@@ -131,7 +131,7 @@ Spaces and channels you cannot see answer `NOT_FOUND`; missing permissions on vi
 | `PATCH /voice/@me` `{self_mute?, self_deaf?}` | 204 | no-op when not in voice |
 | `POST /spaces/{id}/emojis` `{name, picture_id}` | `CustomEmoji {id, name}` | `MANAGE_SPACE`; at most 200, pictures up to 512 kB, names of 2 to 24 `a-z 0-9 _`. The ID is the picture's |
 | `PATCH`/`DELETE /spaces/{id}/emojis/{eid}` `{name}` | `CustomEmoji` / 204 | `MANAGE_SPACE` |
-| `PATCH /spaces/{id}/voice-states/{uid}` `{server_mute?, server_deaf?, channel_id?}` | 204 | `MUTE_MEMBERS` / `DEAFEN_MEMBERS` / `MOVE_MEMBERS` in the user's channel; `channel_id: null` disconnects |
+| `PATCH /spaces/{id}/voice-states/{uid}` `{server_mute?, server_deaf?, channel_id?}` | 204 | `MUTE_MEMBERS` / `DEAFEN_MEMBERS` / `MOVE_MEMBERS` in the user's channel; `channel_id: null` disconnects. A mute or deafen lasts until it is taken back, also when they rejoin |
 | `POST /channels/{id}/call/ring` `{user_ids?}` | 204 | DMs only; rings recipients not in the call |
 
 `cert_sha256` is the voice certificate's SHA-256 as upper-case hex pairs joined with `:`.
@@ -397,7 +397,7 @@ others answer `403`. Its gateway sends it calls, its direct messages, changes of
 | `GET`/`POST /users/@me/bots`, `PATCH`/`DELETE /users/@me/bots/{id}` | my bots |
 | `PUT /users/@me/bots/{id}/key` `{device}` | the bot's keys, vouched for by my device; gives a new `token` and ends the bot's sessions |
 | `GET /bots/{id or name}` | a bot, before adding it. 404 unless it is mine, public, or somewhere I can see it |
-| `GET /spaces/{id}/bots`, `PUT`/`DELETE /spaces/{id}/bots/{bot}` | the bots of a server; changing them needs `MANAGE_SPACE`. `PUT {permissions, hears: {joins, moderation}}` makes whoever sends it the one the bot is held to |
+| `GET /spaces/{id}/bots`, `PUT`/`DELETE /spaces/{id}/bots/{bot}` | the bots of a server; `lacks_key` lists the channels a bot was let in to but has no current key of. Changing them needs `MANAGE_SPACE`. `PUT {permissions, hears: {joins, moderation}}` makes whoever sends it the one the bot is held to |
 | `PUT /channels/{id}/letterbox` | a member's app says what the letterbox of the current key is, signed |
 | `POST /channels/{id}/bots/{bot}/calls` `{call, sealed}` | a command, a press or a mention, sealed to the bot; `400` when it is not running |
 | `PUT`/`DELETE /channels/{id}/bots/{bot}/reading` | lets a bot read a channel, or no longer; needs `MANAGE_SPACE`. `PUT` takes what `POST …/keys/epochs` does, with a key for the bot, and starts that epoch |
@@ -433,7 +433,7 @@ Encrypted server channels, see `docs/e2ee.md`. The types are in `hermes_proto::e
 | `GET /channels/{id}/keys?device=` | current epoch, whether it must be replaced, the rules, this device's sealed keys, and the `checks` they must fit |
 | `PUT /channels/{id}/keys` | hands keys of existing epochs to devices (`MANAGE_SPACE` if the channel is approved) |
 | `GET /channels/{id}/keys/members` | who can read the channel, who holds its current key, and the `handovers` that let each device in |
-| `POST /channels/{id}/keys/epochs` | starts the next epoch; `409 CONFLICT` if someone else got there first |
+| `POST /channels/{id}/keys/epochs` | starts the next epoch; `409 CONFLICT` if someone else got there first. In an approved channel only for someone with a key of the current epoch, or with `MANAGE_SPACE`. Keys for devices that do not exist are left out |
 | `POST /channels/{id}/keys/requests` | this device lacks keys of the channel: `held` are the epochs it has, `rejected` those it was handed wrong keys for |
 | `POST /channels/{id}/keys/requests/decline` | turns a device's request down (*Manage server*): `{ user_id, device }`. The device gets `channel_key_declined` and `declined` in `GET …/keys`; its request is listed again only after it asks with `again: true` |
 | `POST /users/@me/key-requests` | asks for all keys this device lacks, in channels that share their past (feature `key_safety`) |
@@ -443,6 +443,6 @@ Encrypted server channels, see `docs/e2ee.md`. The types are in `hermes_proto::e
 | `GET`/`PUT /channels/{id}/key-policy` | what a channel changes of them; the owner or an administrator |
 
 Gateway events: `channel_key_request`, `channel_keys_delivered`, `channel_key_declined`, `channel_key_epoch`. A message in a channel carries
-`e2ee` with an `epoch`, which must be the current one (else `409 CONFLICT`), and `mentions`, since the server cannot
+`e2ee` with an `epoch`, which must be the current one, and not held by someone who can't read there any more (else `409 CONFLICT`), and `mentions`, since the server cannot
 read them from the text. A reaction on an encrypted message is sealed (`e2-` and hex). `GET /users/{id}` has
 `last_online_at`. `ready.instance.limits.channels_encrypted` says whether channels have to be encrypted.

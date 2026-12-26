@@ -14,7 +14,7 @@ use super::{ApiResult, Error, Json, Path, perms, validate};
 use crate::auth::Auth;
 use crate::db;
 use crate::ratelimit::Action;
-use crate::state::AppState;
+use crate::state::{AppState, Cache};
 use crate::time::now_ms;
 
 const REPORTS_SHOWN: i64 = 200;
@@ -67,9 +67,20 @@ pub async fn list(
         auth.user_id,
         Permissions::MANAGE_MESSAGES,
     )?;
-    Ok(Json(
-        db::moderation::reports(&state.db.read, Some(space_id), REPORTS_SHOWN).await?,
-    ))
+    let mut reports =
+        db::moderation::reports(&state.db.read, Some(space_id), REPORTS_SHOWN).await?;
+    let cache = state.cache();
+    reports.retain(|r| for_them(&cache, r.channel_id, auth.user_id));
+    Ok(Json(reports))
+}
+
+/// A report quotes what was written, so it is for those who may read there. The channel may be
+/// gone by now: its reports are for every moderator, as nobody could deal with them otherwise.
+fn for_them(cache: &Cache, channel: Id, moderator: Id) -> bool {
+    !cache.channels.contains_key(&channel)
+        || cache
+            .channel_permissions(channel, moderator)
+            .contains(Permissions::VIEW_CHANNEL)
 }
 
 /// `MANAGE_MESSAGES`: dealt with.
@@ -84,7 +95,10 @@ pub async fn resolve(
         auth.user_id,
         Permissions::MANAGE_MESSAGES,
     )?;
-    if !db::moderation::delete_report(&state.db.write, Some(space_id), report).await? {
+    let about = db::moderation::report_channel(&state.db.read, space_id, report).await?;
+    if !about.is_some_and(|channel| for_them(&state.cache(), channel, auth.user_id))
+        || !db::moderation::delete_report(&state.db.write, Some(space_id), report).await?
+    {
         return Err(Error::not_found("report"));
     }
     Ok(StatusCode::NO_CONTENT)

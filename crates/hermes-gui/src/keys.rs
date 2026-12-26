@@ -250,13 +250,6 @@ impl Shell {
             KeyAction::PrevChannel => self.step_channel(-1, false, window, cx),
             KeyAction::NextUnread => self.step_channel(1, true, window, cx),
             KeyAction::PrevUnread => self.step_channel(-1, true, window, cx),
-            // Split panes come later.
-            KeyAction::FocusNextPane
-            | KeyAction::FocusPrevPane
-            | KeyAction::SplitRight
-            | KeyAction::SplitDown
-            | KeyAction::ClosePane
-            | KeyAction::MaximizePane => {}
             KeyAction::ToggleMemberList => self.toggle_members(cx),
             KeyAction::ToggleSidebar => self.toggle_sidebar(cx),
             KeyAction::Settings => self.open_settings(window, cx),

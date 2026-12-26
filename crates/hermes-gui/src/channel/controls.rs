@@ -195,10 +195,13 @@ impl Shell {
         let core = self.core.clone();
         self.run(
             cx,
-            async move { core.press_bot(&inst, channel, message, &id, choice).await },
+            async move {
+                let pressed = core.press_bot(&inst, channel, message, &id, choice).await;
+                pressed.map_err(|err| (inst, err))
+            },
             |this, result, _, cx| {
-                if let Err(err) = result {
-                    this.error(err.to_string(), cx);
+                if let Err((inst, err)) = result {
+                    this.bot_error(&inst, &err, cx);
                 }
             },
         );
@@ -224,6 +227,10 @@ impl Shell {
         }
         let store = self.core.store();
         let s = store.instance(&key.0)?;
+        // Looking everyone up for a text is work, and this is asked for with every frame.
+        if !s.has_bots(key.1) {
+            return None;
+        }
         let markup = view::resolve_mentions(s, key.1, text);
         let mut bots = hermes_client_core::bots::named_bots(s, key.1, &markup);
         // Those that read the channel get everything, which is said there.

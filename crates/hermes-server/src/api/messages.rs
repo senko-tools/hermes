@@ -279,6 +279,13 @@ async fn check_epoch(
             "This channel has a newer key",
         ));
     }
+    // Someone who left still has this key: the sender makes the next one first.
+    if super::channel_keys::must_rotate(state, channel_id, current).await? {
+        return Err(Error::new(
+            ErrorCode::Conflict,
+            "This channel needs a new key",
+        ));
+    }
     Ok(())
 }
 

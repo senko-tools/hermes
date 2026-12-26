@@ -39,7 +39,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn close_space_info(&mut self, cx: &mut Context<Self>) {
+    pub fn close_space_info(&mut self, cx: &mut Context<Self>) {
         self.close_later(POPUP, |s| s.space_info = None, cx);
         cx.notify();
     }

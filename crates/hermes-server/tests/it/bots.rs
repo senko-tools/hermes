@@ -185,7 +185,6 @@ async fn a_bot_is_told_and_shown_nothing_of_a_server() {
     assert_eq!(ready["user"]["bot"], json!(owner_id));
     assert_eq!(ready["spaces"], json!([]));
     assert_eq!(ready["presences"].as_array().map_or(0, Vec::len), 0);
-    // Messages, joins, presence, typing, new channels, voice: none of it reaches the bot.
     let secret = server.send_message(&owner, &general, "secret").await;
     let (alice, _) = server.member(&owner, &space, "alice").await;
     let (alice_ws, _) = server.identify(&alice).await;
@@ -196,16 +195,18 @@ async fn a_bot_is_told_and_shown_nothing_of_a_server() {
             json!({}),
         )
         .await;
-    server
-        .post(
-            &format!("/spaces/{space}/channels"),
-            Some(&owner),
-            json!({ "kind": "text", "name": "hidden" }),
-        )
-        .await
-        .ok();
+    // Messages, joins, presence, typing, voice: none of it reaches the bot.
     let heard = tokio::time::timeout(std::time::Duration::from_millis(300), ws.recv()).await;
     assert!(heard.is_err(), "a bot was told {heard:?}");
+    // Of a new channel only that it may look at its list again.
+    let path = format!("/spaces/{space}/channels");
+    let hidden = json!({ "kind": "text", "name": "hidden" });
+    server.post(&path, Some(&owner), hidden).await.ok();
+    let heard = ws.recv().await;
+    assert_eq!(
+        (&heard["op"], &heard["d"]),
+        (&json!("bot_update"), &json!({}))
+    );
     drop(alice_ws);
     // Not even through what it answers to.
     first_key(&server, &owner, &owner_id, &general).await;

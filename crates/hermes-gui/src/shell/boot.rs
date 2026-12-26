@@ -140,6 +140,7 @@ impl Shell {
             update_notes_open: false,
             update_check: UpdateCheck::Idle,
             time_codes_open: false,
+            form_serial: 0,
             space_info: None,
             newer_server_dismissed: false,
             crash_report: None,
@@ -237,7 +238,7 @@ impl Shell {
         this.show_members = this.config.sidebar.show_members;
         this.sidebar_visible = this.config.sidebar.visible;
         this.apply_motion(cx);
-        window.set_rem_size(gpui_kit::px(16. * crate::theme::scale()));
+        crate::theme::scale_text(window);
         this.start_theme_watcher(cx);
         this.start_idle_watch(cx);
         this.start_plugins(cx);

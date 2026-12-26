@@ -59,7 +59,7 @@ impl Shell {
     pub fn avatar(&self, inst: &str, user: Option<&User>, size: f32) -> AnyElement {
         let picture = user
             .and_then(|u| u.avatar.as_ref())
-            .and_then(|a| self.images.avatars.get(&(inst.to_owned(), a.id)));
+            .and_then(|a| self.images.profile(inst, a.id));
         if let Some(Img::Ready(picture)) = picture {
             return img(picture.shown(self.animating()))
                 .flex_shrink_0()

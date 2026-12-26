@@ -80,6 +80,21 @@ pub async fn reports(
         .collect())
 }
 
+/// The channel a report of that server is about.
+pub async fn report_channel(
+    e: impl SqliteExecutor<'_>,
+    space_id: Id,
+    report: Id,
+) -> Result<Option<Id>, sqlx::Error> {
+    let found: Option<i64> =
+        sqlx::query_scalar("SELECT channel_id FROM reports WHERE id = ? AND space_id = ?")
+            .bind(report.to_i64())
+            .bind(space_id.to_i64())
+            .fetch_optional(e)
+            .await?;
+    Ok(found.map(Id::from_i64))
+}
+
 /// Deletes a report of that server, or with `None` of a DM. `false`: there was none.
 pub async fn delete_report(
     e: impl SqliteExecutor<'_>,

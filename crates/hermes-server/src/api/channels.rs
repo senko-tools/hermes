@@ -13,7 +13,7 @@ use hermes_proto::api::{
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
 use hermes_proto::models::{AuditAction, Channel, ChannelKind, Override};
-use hermes_proto::permissions::Permissions;
+use hermes_proto::permissions::{self, Permissions};
 use serde_json::{Map, Value, json};
 
 use super::validate::{self, Fields};
@@ -141,6 +141,16 @@ pub async fn create(
             overrides = parent.overrides.clone();
         }
         fields.finish()?;
+        if !req.overrides.is_empty() {
+            let access =
+                perms::require_space(&cache, space_id, auth.user_id, Permissions::MANAGE_ROLES)?;
+            for o in &req.overrides {
+                check_override_role(&cache, space_id, auth.user_id, o.role_id)?;
+                check_override(o.allow, o.deny, access.perms)?;
+                overrides.retain(|kept| kept.role_id != o.role_id);
+                overrides.push(*o);
+            }
+        }
         let Some(name) = name else {
             unreachable!("finish() returned Ok, so every field is valid");
         };
@@ -149,7 +159,7 @@ pub async fn create(
             .map(|c| c.position)
             .max()
             .map_or(0, |p| p.saturating_add(1));
-        Channel {
+        let channel = Channel {
             id: state.ids.next(),
             space_id: Some(space_id),
             kind: req.kind,
@@ -165,7 +175,16 @@ pub async fn create(
             owner_id: None,
             last_message_id: None,
             request: false,
+        };
+        let access = perms::space(&cache, space_id, auth.user_id)?;
+        let (space, me) = (&access.space.space, &access.actor);
+        let mine = permissions::compute(space, &access.space.roles, me, Some(&channel));
+        if !req.overrides.is_empty() && !mine.contains(Permissions::VIEW_CHANNEL) {
+            return Err(Error::bad_request(
+                "You would not see this channel yourself: let in one of your own roles, too",
+            ));
         }
+        channel
     };
 
     let mut tx = state.db.write.begin().await?;
@@ -191,6 +210,7 @@ pub async fn create(
         ServerEvent::ChannelCreate(channel.clone()),
         Audience::Channel(channel.id),
     );
+    super::bots::look_again(&state, space_id);
     Ok(Json(channel))
 }
 
@@ -235,6 +255,21 @@ fn check_override_role(cache: &Cache, space_id: Id, user_id: Id, role_id: Id) ->
     } else {
         Err(access.hierarchy_error("roles"))
     }
+}
+
+/// `allow` and `deny` share nothing, and nobody hands out what they don't have.
+fn check_override(allow: Permissions, deny: Permissions, have: Permissions) -> ApiResult<()> {
+    if allow.intersects(deny) {
+        return Err(validate::field_error(
+            "deny",
+            "must not contain bits that are in allow",
+        ));
+    }
+    let bits = allow | deny;
+    if !have.contains(bits) {
+        return Err(perms::missing(bits.difference(have), "channel"));
+    }
+    Ok(())
 }
 
 /// `MANAGE_CHANNELS` in the channel.
@@ -405,10 +440,7 @@ pub async fn delete(
     tx.commit().await?;
     let children: Vec<Channel> = {
         let mut cache = state.cache_mut();
-        cache.channels.remove(&channel_id);
-        cache.channels.retain(|_, c| {
-            c.channel.kind != ChannelKind::Thread || c.channel.parent_id != Some(channel_id)
-        });
+        cache.remove_channel(channel_id);
         let mut children = Vec::new();
         for child in cache.channels.values_mut() {
             if child.channel.parent_id == Some(channel_id) {
@@ -539,16 +571,7 @@ pub async fn put_override(
         let (_, space_id, have) =
             manageable(&cache, channel_id, auth.user_id, Permissions::MANAGE_ROLES)?;
         check_override_role(&cache, space_id, auth.user_id, role_id)?;
-        if req.allow.intersects(req.deny) {
-            return Err(validate::field_error(
-                "deny",
-                "must not contain bits that are in allow",
-            ));
-        }
-        let bits = req.allow | req.deny;
-        if !have.contains(bits) {
-            return Err(perms::missing(bits.difference(have), "channel"));
-        }
+        check_override(req.allow, req.deny, have)?;
         (space_id, Visible::of_space(&cache, space_id))
     };
 

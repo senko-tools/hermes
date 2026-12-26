@@ -554,6 +554,12 @@ impl Shell {
                     .map(|c| hermes_client_core::view::dm_name(s, c)))
                     .unwrap_or_else(|| "this group".into())
             ),
+            (Target::Member(_, _, user), Action::TrustDevices) => format!(
+                "{}, who runs this bot, has a new device, and it says the bot's key is theirs. \
+                 Usually they just signed in somewhere else. If they did not, someone could read \
+                 what you send the bot: ask them another way first.",
+                s.map_or_else(String::new, |s| s.display_name(None, *user))
+            ),
             (Target::Channel(..), Action::RestartChannelKey) => {
                 "Everyone in the channel can write again. Messages written with the old key stay \
                  unreadable on devices that never had it; devices that hold it still read them. \

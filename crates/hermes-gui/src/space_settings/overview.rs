@@ -21,12 +21,14 @@ impl Shell {
                 .profile_marker(&inst, file, crate::images::AVATAR_PIXELS)
         });
         // Read from the image cache, not through the store again (it is held here).
-        let picture = st.space.icon.as_ref().and_then(|icon| {
-            match self.images.avatars.get(&(inst.clone(), icon.id)) {
-                Some(crate::images::Img::Ready(image)) => Some(image.shown(self.animating())),
-                _ => None,
-            }
-        });
+        let picture =
+            st.space
+                .icon
+                .as_ref()
+                .and_then(|icon| match self.images.profile(&inst, icon.id) {
+                    Some(crate::images::Img::Ready(image)) => Some(image.shown(self.animating())),
+                    _ => None,
+                });
         const ICON: f32 = 88.;
         let initial = st
             .space

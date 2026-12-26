@@ -914,6 +914,11 @@ pub struct CreateChannelRequest {
     /// Voice only; absent or 0 = unlimited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_limit: Option<u32>,
+    /// Who may do what in it, from the start: a private channel is never open to everyone, not
+    /// even for a moment. Needs `MANAGE_ROLES`. They replace what the category says for the same
+    /// role. Older servers do not know this: the answer shows whether it was heard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<crate::models::Override>,
 }
 
 /// `PATCH /channels/{id}`.

@@ -107,6 +107,18 @@ impl Picture {
         }
     }
 
+    /// The memory it takes.
+    pub(super) fn bytes(&self) -> usize {
+        let of = |image: &Arc<RenderImage>| -> usize {
+            let frames = 0..image.frame_count();
+            frames
+                .filter_map(|n| image.as_bytes(n))
+                .map(<[u8]>::len)
+                .sum()
+        };
+        self.gpu_images().iter().map(of).sum()
+    }
+
     /// Everything of it that may be on the GPU.
     pub(super) fn gpu_images(&self) -> Vec<Arc<RenderImage>> {
         let mut out = vec![self.still.clone()];

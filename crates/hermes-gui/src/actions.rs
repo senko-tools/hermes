@@ -279,6 +279,10 @@ impl Shell {
                     cx,
                 );
             }
+            (Target::Member(inst, _, user), Action::TrustDevices) => {
+                self.core.acknowledge_user(&inst, user);
+                self.info("Trusted. You can use the bot again now", cx);
+            }
             (Target::Channel(inst, channel), Action::RestartChannelKey) => {
                 let core = self.core.clone();
                 self.run_status(cx, async move {

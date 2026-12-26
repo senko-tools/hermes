@@ -708,6 +708,10 @@ impl Shell {
         self.set_config(|c| c.font.ui_scale = scale, cx);
         self.reload_theme(cx);
         window.set_rem_size(gpui_kit::px(16. * scale as f32));
+        let me = window.window_handle();
+        for other in cx.windows().into_iter().filter(|w| *w != me) {
+            let _ = other.update(cx, |_, window, _| crate::theme::scale_text(window));
+        }
         self.remeasure_chats();
         cx.notify();
     }

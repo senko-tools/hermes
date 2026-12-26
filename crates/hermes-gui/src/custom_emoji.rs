@@ -40,9 +40,9 @@ enum Face {
 
 impl Shell {
     fn emoji_picture(&self, inst: &str, id: Id) -> Face {
-        match self.images.avatars.get(&(inst.to_owned(), id)) {
+        match self.images.profile(inst, id) {
             Some(Img::Ready(picture)) => Face::Picture(picture.shown(self.animating())),
-            Some(Img::Failed) => Face::Gone,
+            Some(Img::Failed) if self.images.known_gone(inst, id) => Face::Gone,
             _ => {
                 // By this name the original is fetched: a thumbnail would not move.
                 let file = AttachmentRef {
@@ -56,10 +56,7 @@ impl Shell {
 
     /// Whether the emoji's picture is known to be gone: its name is written instead.
     pub fn emoji_gone(&self, inst: &str, id: Id) -> bool {
-        matches!(
-            self.images.avatars.get(&(inst.to_owned(), id)),
-            Some(Img::Failed)
-        )
+        self.images.known_gone(inst, id)
     }
 
     /// An emoji by itself, `side` large: a server's own as its picture, any other as text.

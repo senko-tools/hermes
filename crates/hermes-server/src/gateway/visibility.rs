@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hermes_proto::gateway::ServerEvent;
+use hermes_proto::gateway::{ServerEvent, VoiceStateUpdate};
 use hermes_proto::id::Id;
 use hermes_proto::permissions::Permissions;
 
@@ -67,7 +67,11 @@ pub fn publish_changes(state: &AppState, space_id: Id, before: &Visible) -> Visi
             for channel_id in now.difference(old) {
                 if let Some(c) = cache.channels.get(channel_id) {
                     let threads = cache.recent_threads(std::slice::from_ref(&c.channel));
-                    created.push((user_id, c.channel.clone(), threads));
+                    let voice: Vec<_> = (cache.voice_states.values())
+                        .filter(|v| v.channel_id == *channel_id)
+                        .copied()
+                        .collect();
+                    created.push((user_id, c.channel.clone(), threads, voice));
                 }
             }
             for &channel_id in old.difference(now) {
@@ -76,12 +80,19 @@ pub fn publish_changes(state: &AppState, space_id: Id, before: &Visible) -> Visi
         }
         (after, created, deleted)
     };
-    for (user_id, channel, threads) in created {
+    for (user_id, channel, threads, voice) in created {
         state.publish(ServerEvent::ChannelCreate(channel), Audience::User(user_id));
         for thread in threads {
             state.publish(ServerEvent::ThreadUpdate(thread), Audience::User(user_id));
         }
+        for there in voice {
+            state.publish(
+                ServerEvent::VoiceStateUpdate(VoiceStateUpdate::Joined(there)),
+                Audience::User(user_id),
+            );
+        }
     }
+    crate::api::bots::look_again(state, space_id);
     for (user_id, id) in deleted {
         state.publish(
             ServerEvent::ChannelDelete { id, space_id },

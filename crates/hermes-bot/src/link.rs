@@ -109,8 +109,76 @@ pub enum Opened {
     },
 }
 
-/// The calls answered already, and when each was made, oldest first.
-type Seen = (HashSet<String>, VecDeque<(i64, String)>);
+/// What was answered already, and when, oldest first. Kept in the bot's folder: after a restart
+/// the server must not be able to send it all once more.
+struct Seen {
+    all: HashSet<String>,
+    order: VecDeque<(i64, String)>,
+    path: PathBuf,
+    file: std::fs::File,
+    /// Lines in the file; written anew when most of them are too old to matter.
+    lines: usize,
+}
+
+/// How long something is remembered: longer than it would be taken for new.
+const SEEN_FOR_MS: i64 = 3 * 60 * 60 * 1000;
+
+impl Seen {
+    fn load(path: PathBuf, now: i64) -> std::io::Result<Seen> {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e),
+        };
+        let order: VecDeque<(i64, String)> = (text.lines())
+            // The last line of a crash may be cut off.
+            .filter_map(|line| line.split_once(' '))
+            .filter_map(|(at, id)| Some((at.parse().ok()?, id.to_owned())))
+            .filter(|(at, _)| now - at <= SEEN_FOR_MS)
+            .collect();
+        let file = Self::write(&path, &order)?;
+        Ok(Seen {
+            all: order.iter().map(|(_, id)| id.clone()).collect(),
+            lines: order.len(),
+            order,
+            path,
+            file,
+        })
+    }
+
+    fn write(path: &Path, order: &VecDeque<(i64, String)>) -> std::io::Result<std::fs::File> {
+        let text: String = order
+            .iter()
+            .map(|(at, id)| format!("{at} {id}\n"))
+            .collect();
+        let options = WriteOptions {
+            durable: false,
+            private: true,
+        };
+        write_atomic_with(path, text.as_bytes(), options)?;
+        std::fs::OpenOptions::new().append(true).open(path)
+    }
+
+    /// Whether `id` was not here before. Noted before anything is done about it.
+    fn first_time(&mut self, id: &str, now: i64) -> std::io::Result<bool> {
+        while let Some((_, old)) = self.order.pop_front_if(|(at, _)| now - *at > SEEN_FOR_MS) {
+            self.all.remove(&old);
+        }
+        if !self.all.insert(id.to_owned()) {
+            return Ok(false);
+        }
+        self.order.push_back((now, id.to_owned()));
+        if self.lines > 1000 && self.lines > 2 * self.order.len() {
+            self.file = Self::write(&self.path, &self.order)?;
+            self.lines = self.order.len();
+        } else {
+            use std::io::Write as _;
+            self.file.write_all(format!("{now} {id}\n").as_bytes())?;
+            self.lines += 1;
+        }
+        Ok(true)
+    }
+}
 
 /// What is written: its text and what can be pressed under it.
 #[derive(Debug, Clone, Default)]
@@ -124,7 +192,7 @@ pub struct Link {
     pub me: Id,
     identity: Identity,
     directory: Mutex<Directory>,
-    /// The calls seen lately, so that none is done twice.
+    /// The calls and messages seen lately, so that nothing is done twice.
     seen: Mutex<Seen>,
     /// The newest letterbox seen of each channel. The server cannot go back to an older one,
     /// whose key somebody who left may have. Kept in the bot's folder.
@@ -170,7 +238,10 @@ impl Link {
             identity: Identity::from_secret(&key.secret)
                 .ok_or("the bot key is damaged: make a new one in Settings, Bots")?,
             directory: Mutex::new(Directory::load(Some(data.join("devices.json")))),
-            seen: Mutex::default(),
+            seen: Mutex::new(
+                Seen::load(data.join("seen.txt"), now_ms())
+                    .map_err(|e| format!("seen.txt: {e}"))?,
+            ),
             letterboxes: Mutex::new(kept(&path)?),
             letterboxes_path: path,
             keys: Mutex::default(),
@@ -228,21 +299,13 @@ impl Link {
         Ok(devices)
     }
 
-    /// Whether this call was not here before.
-    fn first_time(&self, call: &str, now: i64) -> bool {
-        let mut seen = lock(&self.seen);
-        while let Some((at, _)) = seen.1.front()
-            && now - at > 2 * CLOCK_MS
-        {
-            if let Some((_, old)) = seen.1.pop_front() {
-                seen.0.remove(&old);
-            }
+    /// Refuses what was here before.
+    fn only_once(&self, id: &str) -> Result<()> {
+        match lock(&self.seen).first_time(id, now_ms()) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("it was here before".into()),
+            Err(err) => Err(format!("it could not be noted in seen.txt: {err}")),
         }
-        if !seen.0.insert(call.to_owned()) {
-            return false;
-        }
-        seen.1.push_back((now, call.to_owned()));
-        true
     }
 
     pub async fn open_call(&self, event: &BotCallEvent) -> Result<Opened> {
@@ -258,7 +321,7 @@ impl Link {
             &event.sealed,
         )
         .map_err(words)?;
-        let now = now_ms();
+        let now = self.rest.now_ms();
         if body.call != event.call {
             return Err("the server gave it another number".into());
         }
@@ -268,9 +331,7 @@ impl Link {
                     .into(),
             );
         }
-        if !self.first_time(&body.call, now) {
-            return Err("it was here before".into());
-        }
+        self.only_once(&body.call)?;
         let place =
             |letterbox| Place::new(event.channel_id, user, Some(event.call.clone()), letterbox);
         match (body.what, body.letterbox) {
@@ -316,6 +377,8 @@ impl Link {
         if e2ee::replayed(&inner, message.id, message.edited_at) {
             return Err("it does not match where the server put it".into());
         }
+        // The same words under another number are the same message sent again by the server.
+        self.only_once(&envelope.sig)?;
         Ok((
             inner.content,
             Place::new(message.channel_id, user, None, None),
@@ -531,7 +594,9 @@ impl Link {
     /// `None` when the bot was not allowed to write there: only whoever asked has the answer then.
     pub async fn post(&self, place: &Place, what: Writing) -> Result<Option<Message>> {
         let text = what.text.clone();
-        let sent = self.write(place, inner(what, None)).await?;
+        let sent = self
+            .write(place, inner(what, None, self.rest.now_ms()))
+            .await?;
         if sent.is_none() {
             if place.call.is_none() {
                 return Err("the bot is not allowed to write there".into());
@@ -542,7 +607,10 @@ impl Link {
     }
 
     pub async fn edit(&self, place: &Place, message: Id, what: Writing) -> Result<()> {
-        match self.write(place, inner(what, Some(message))).await? {
+        match self
+            .write(place, inner(what, Some(message), self.rest.now_ms()))
+            .await?
+        {
             Some(_) => Ok(()),
             None => Err("the bot is not allowed to write there".into()),
         }
@@ -571,7 +639,7 @@ impl Link {
         };
         let body = ReplyBody {
             call: call.clone(),
-            at: now_ms(),
+            at: self.rest.now_ms(),
             what,
         };
         let sealed = e2ee::seal_bot_mail(
@@ -647,14 +715,36 @@ fn find_channel<'a>(all: &'a BotSelf, wanted: &str) -> Result<&'a BotChannel> {
     }
 }
 
-fn inner(what: Writing, edits: Option<Id>) -> Inner {
+fn inner(what: Writing, edits: Option<Id>, sent_at: i64) -> Inner {
     Inner {
         content: what.text,
         controls: what.controls,
-        sent_at: Some(now_ms()),
+        sent_at: Some(sent_at),
         edits,
         ..Inner::default()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn what_was_answered_is_known_after_a_restart() {
+    let dir = std::env::temp_dir().join(format!("hermes-bot-seen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("seen.txt");
+    let mut seen = Seen::load(path.clone(), 1000).unwrap();
+    assert!(seen.first_time("one", 1000).unwrap());
+    assert!(!seen.first_time("one", 1001).unwrap());
+    drop(seen);
+    let mut seen = Seen::load(path.clone(), 2000).unwrap();
+    assert!(!seen.first_time("one", 2000).unwrap());
+    // Forgotten once its time says itself that it is old, and the file does not grow for ever.
+    for n in 0..5000 {
+        let at = n * SEEN_FOR_MS / 100;
+        assert!(seen.first_time(&format!("n{n}"), 3000 + at).unwrap());
+    }
+    assert!(seen.lines < 1200, "{}", seen.lines);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Waits before another try, if one can help and is not too far off.

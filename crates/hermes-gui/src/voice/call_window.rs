@@ -181,6 +181,7 @@ fn open_call_window(shell: WeakEntity<Shell>, key: ChannelKey, title: String, cx
     let main = shell.clone();
     let bar_title = title;
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        crate::theme::scale_text(window);
         let id = window.window_handle();
         cx.new(|cx| {
             crate::window_place::remember(config_dir, "call", window, cx);

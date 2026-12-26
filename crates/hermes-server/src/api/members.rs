@@ -253,6 +253,9 @@ pub(crate) fn publish_removal(state: &AppState, space_id: Id, user_id: Id) {
         ServerEvent::SpaceDelete { id: space_id },
         Audience::User(user_id),
     );
+    if state.cache().bots.contains_key(&user_id) {
+        state.publish(ServerEvent::BotUpdate {}, Audience::User(user_id));
+    }
     state.voice.revalidate(state);
     bots::happened(state, space_id, user_id, Happened::Left);
 }

@@ -341,6 +341,8 @@ pub struct Shell {
     pub update_check: UpdateCheck,
     /// The time and date codes popup is open (`time_codes`).
     pub time_codes_open: bool,
+    /// Counts the forms sent off.
+    pub form_serial: u64,
     /// The server whose "Server info" popup is open (`space_info`).
     pub space_info: Option<(InstanceId, Id)>,
     /// The updater's window, while it is open.

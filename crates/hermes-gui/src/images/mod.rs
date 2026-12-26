@@ -32,6 +32,15 @@ pub enum Img {
     Failed,
 }
 
+impl Img {
+    fn bytes(&self) -> usize {
+        match self {
+            Img::Ready(picture) => picture.bytes(),
+            Img::Loading | Img::Failed => 0,
+        }
+    }
+}
+
 mod stream;
 mod svg_anim;
 pub use stream::advance_all as advance_streams;
@@ -67,6 +76,10 @@ pub struct Images {
     /// When each thumbnail arrived: one that just did fades in, one shown again does not.
     pub thumb_arrived: HashMap<(InstanceId, Id), std::time::Instant>,
     pub avatars: HashMap<(InstanceId, Id), Img>,
+    /// When each of them was last drawn, and when loading one failed.
+    profile_used: RefCell<HashMap<(InstanceId, Id), std::time::Instant>>,
+    profile_failed: HashMap<(InstanceId, Id), std::time::Instant>,
+    profiles_trimmed: Option<std::time::Instant>,
     /// The thumbnails in the order they were asked for: the oldest go first.
     thumb_order: std::collections::VecDeque<(InstanceId, Id)>,
     /// Pictures no longer used, to be freed the next time the window draws.
@@ -110,6 +123,35 @@ pub(crate) mod tests {
             encoder.encode_frames(frames).unwrap();
         }
         bytes
+    }
+
+    /// Avatars seen long ago go first; one on screen stays, and one that failed is asked for
+    /// again after a while.
+    #[test]
+    fn avatars_have_a_budget() {
+        let mut images = Images::default();
+        let key = |n: u64| ("h".to_owned(), Id(n));
+        for n in 0..4 {
+            let picture = decode_preview(&gif(1, 64), Some(64)).unwrap();
+            images.avatars.insert(key(n), Img::Ready(picture));
+        }
+        let one = images.avatars[&key(0)].bytes();
+        assert_eq!(one, 64 * 64 * 4);
+        for n in [1, 2, 3, 0] {
+            assert!(images.profile("h", Id(n)).is_some());
+        }
+        let kept = std::time::Duration::from_secs(60);
+        images.trim_profiles(one * 2, kept);
+        assert_eq!(images.avatars.len(), 4, "all of them were just drawn");
+        images.trim_profiles(one * 2, std::time::Duration::ZERO);
+        assert!(images.avatars.contains_key(&key(3)) && images.avatars.contains_key(&key(0)));
+        assert_eq!((images.avatars.len(), images.retired.len()), (2, 2));
+
+        images.avatars.insert(key(9), Img::Failed);
+        images.profile_failed.insert(key(9), Instant::now());
+        assert!(images.has_profile(&key(9)));
+        images.profile_failed.clear();
+        assert!(!images.has_profile(&key(9)));
     }
 
     #[test]

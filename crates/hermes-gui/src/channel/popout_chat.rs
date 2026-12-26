@@ -424,6 +424,7 @@ fn open_chat_window(shell: WeakEntity<Shell>, key: ChannelKey, title: String, cx
     let main = shell.clone();
     let window_key = key.clone();
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        crate::theme::scale_text(window);
         let handle = window.window_handle();
         cx.new(|cx| {
             crate::window_place::remember(config_dir, place, window, cx);

@@ -40,9 +40,55 @@ pub fn channel_name(name: &str, voice: bool) -> String {
     out.trim_matches('-').to_owned()
 }
 
+/// Quiet hours as they are kept (`22:00`), or what is wrong with them. Both empty: none.
+fn quiet_hours(from: &str, to: &str) -> Result<(String, String), String> {
+    if from.trim().is_empty() && to.trim().is_empty() {
+        return Ok(Default::default());
+    }
+    let read = |text: &str| {
+        let minute = hermes_client_core::notify::minute_of_day(text).ok_or_else(|| {
+            if text.trim().is_empty() {
+                "Both times are needed, or none.".to_owned()
+            } else {
+                format!("\u{201c}{text}\u{201d} is not a time. Write it like 22:00 or 10pm.")
+            }
+        })?;
+        Ok::<_, String>((minute, format!("{:02}:{:02}", minute / 60, minute % 60)))
+    };
+    let ((start, from), (end, to)) = (read(from)?, read(to)?);
+    if start == end {
+        return Err("The two times are the same, so nothing would be quiet.".into());
+    }
+    Ok((from, to))
+}
+
+#[cfg(test)]
+#[test]
+fn quiet_hours_are_kept_as_clock_times() {
+    let kept = |from: &str, to: &str| Ok((from.to_owned(), to.to_owned()));
+    assert_eq!(quiet_hours("10pm", "7"), kept("22:00", "07:00"));
+    assert_eq!(quiet_hours(" ", ""), kept("", ""));
+    assert!(quiet_hours("late", "7:00").is_err());
+    assert!(quiet_hours("22:00", "").is_err());
+    assert!(quiet_hours("7", "07:00").is_err());
+}
+
 impl Shell {
     pub(super) fn form_done(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
+        let waits = self.form.as_ref().is_none_or(|f| f.busy);
+        self.form_answer(waits, result, cx);
+    }
+
+    /// `mine`: the open form is the one this answers. A form closed while it was busy may be
+    /// followed by another, which has nothing to do with the answer.
+    fn form_answer(&mut self, mine: bool, result: Result<String, String>, cx: &mut Context<Self>) {
         match result {
+            Ok(text) if !mine => {
+                if !text.is_empty() {
+                    self.info(text, cx);
+                }
+            }
+            Err(err) if !mine => self.error(err, cx),
             Ok(text) => {
                 self.close_later("form", |s| s.form = None, cx);
                 if !text.is_empty() {
@@ -70,11 +116,15 @@ impl Shell {
         }
         // Before, not after: some forms are done at once and close themselves.
         self.cancel_closing("form");
+        self.form_serial += 1;
         let result = self.start_submit(&form, window, cx);
         self.form = Some(form);
         let form = self.form.as_mut().expect("just put back");
         match result {
-            Ok(()) => form.busy = true,
+            Ok(()) => {
+                form.busy = true;
+                form.serial = self.form_serial;
+            }
             Err(problem) => form.error = Some(problem),
         }
         cx.notify();
@@ -423,6 +473,7 @@ impl Shell {
                                 topic: None,
                                 bitrate: None,
                                 user_limit: None,
+                                overrides: Vec::new(),
                             },
                         )
                         .await?;
@@ -446,44 +497,29 @@ impl Shell {
                 // The roles ticked for a private channel: the checkboxes are the roles as the
                 // form listed them, which roles added, removed or moved since cannot shift.
                 let allowed = ticked_roles(form, &roles);
+                let (none, view) = (Permissions::empty(), Permissions::VIEW_CHANNEL);
+                let rule = |role_id, allow, deny| hermes_client_core::proto::models::Override {
+                    role_id,
+                    allow,
+                    deny,
+                };
+                let mut overrides = Vec::new();
+                if private {
+                    // @everyone has the space's ID.
+                    overrides.push(rule(space, none, view));
+                    overrides.extend(allowed.into_iter().map(|role| rule(role, view, none)));
+                }
                 self.form_call(cx, async move {
-                    let rest = core.rest(&inst)?;
-                    let channel = rest
-                        .create_channel(
-                            space,
-                            &CreateChannelRequest {
-                                kind,
-                                name: name.clone(),
-                                parent_id: parent,
-                                topic: None,
-                                bitrate: None,
-                                user_limit: None,
-                            },
-                        )
-                        .await?;
-                    if private {
-                        // @everyone has the space's ID.
-                        rest.set_override(
-                            channel.id,
-                            space,
-                            &OverrideRequest {
-                                allow: Permissions::empty(),
-                                deny: Permissions::VIEW_CHANNEL,
-                            },
-                        )
-                        .await?;
-                        for role in allowed {
-                            rest.set_override(
-                                channel.id,
-                                role,
-                                &OverrideRequest {
-                                    allow: Permissions::VIEW_CHANNEL,
-                                    deny: Permissions::empty(),
-                                },
-                            )
-                            .await?;
-                        }
-                    }
+                    let request = CreateChannelRequest {
+                        kind,
+                        name: name.clone(),
+                        parent_id: parent,
+                        topic: None,
+                        bitrate: None,
+                        user_limit: None,
+                        overrides,
+                    };
+                    core.create_channel(&inst, space, &request).await?;
                     Ok(format!(
                         "Created {}{name}",
                         if kind == ChannelKind::Voice { "" } else { "#" }
@@ -973,6 +1009,7 @@ impl Shell {
             }
             Purpose::QuietHours => {
                 let (from, to) = (form.value(0, cx), form.value(1, cx));
+                let (from, to) = quiet_hours(&from, &to)?;
                 self.set_config(
                     |c| {
                         c.notifications.quiet_from = from;
@@ -1029,8 +1066,10 @@ impl Shell {
         cx: &mut Context<Self>,
         work: impl std::future::Future<Output = Result<String, CoreError>> + Send + 'static,
     ) {
-        self.run(cx, work, |this, result, _, cx| {
-            this.form_done(result.map_err(|e| e.to_string()), cx);
+        let serial = self.form_serial;
+        self.run(cx, work, move |this, result, _, cx| {
+            let mine = (this.form.as_ref()).is_none_or(|f| f.busy && f.serial == serial);
+            this.form_answer(mine, result.map_err(|e| e.to_string()), cx);
         });
     }
 }

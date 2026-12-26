@@ -23,6 +23,7 @@ use crate::auth::Auth;
 use crate::db;
 use crate::db::bots::BotReadsRow;
 use crate::gateway::bus::Audience;
+use crate::ratelimit::Action;
 use crate::state::{AppState, Cache};
 use crate::time::now_ms;
 
@@ -114,6 +115,38 @@ fn publish_delivered(state: &AppState, channel: Id, keys: &[SealedChannelKey]) {
     }
 }
 
+/// Whether someone who holds a key can no longer read the channel, by its [`holders`].
+///
+/// [`holders`]: db::channel_keys::holders
+fn outdated(state: &AppState, channel: Id, holders: &[(Id, bool)]) -> bool {
+    let cache = state.cache();
+    holders.iter().any(|(user, live)| {
+        !live
+            || !cache
+                .channel_permissions(channel, *user)
+                .contains(Permissions::VIEW_CHANNEL)
+    })
+}
+
+/// Whether the channel's current key has to be replaced before anything is written with it.
+pub(super) async fn must_rotate(state: &AppState, channel: Id, epoch: u32) -> ApiResult<bool> {
+    let holders = db::channel_keys::holders(&state.db.read, channel, epoch).await?;
+    Ok(outdated(state, channel, &holders))
+}
+
+/// Leaves out the keys for devices that are not there (any more): nothing could open them, and
+/// one kept for a removed device would call for the next key at once.
+async fn for_live_devices(state: &AppState, keys: &mut Vec<SealedChannelKey>) -> ApiResult<()> {
+    let users: HashSet<Id> = keys.iter().map(|k| k.user_id).collect();
+    let users: Vec<Id> = users.into_iter().collect();
+    let devices = db::devices::of_users(&state.db.read, &users).await?;
+    keys.retain(|k| {
+        (devices.get(&k.user_id))
+            .is_some_and(|all| all.iter().any(|d| d.device_id == k.device && !d.revoked))
+    });
+    Ok(())
+}
+
 /// The current epoch, this device's keys, the rules, and whether the key has to be replaced.
 pub async fn get(
     State(state): State<Arc<AppState>>,
@@ -128,15 +161,7 @@ pub async fn get(
             .await?;
     let policy = db::channel_keys::policy(&state.db.read, channel, space).await?;
     let holders = db::channel_keys::holders(&state.db.read, channel, current_epoch).await?;
-    let rotate_needed = {
-        let cache = state.cache();
-        holders.iter().any(|(user, live)| {
-            !live
-                || !cache
-                    .channel_permissions(channel, *user)
-                    .contains(Permissions::VIEW_CHANNEL)
-        })
-    };
+    let rotate_needed = outdated(&state, channel, &holders);
     let checks = db::channel_keys::checks(&state.db.read, channel).await?;
     let (me, device) = (auth.user_id, query.device.as_str());
     let declined = db::channel_keys::is_declined(&state.db.read, channel, me, device).await?;
@@ -190,6 +215,7 @@ pub async fn start_epoch(
     Path(channel): Path<Id>,
     Json(req): Json<StartEpochRequest>,
 ) -> ApiResult<StatusCode> {
+    state.throttle(auth.user_id, Action::ChannelKey)?;
     begin(&state, auth.user_id, channel, req, None).await
 }
 
@@ -198,10 +224,10 @@ pub(super) async fn begin(
     state: &AppState,
     user: Id,
     channel: Id,
-    req: StartEpochRequest,
+    mut req: StartEpochRequest,
     reader: Option<Id>,
 ) -> ApiResult<StatusCode> {
-    let space = {
+    let (space, manages) = {
         let cache = state.cache();
         let space = space_of(&cache, channel, user)?;
         // Replacing the key stops everyone's sends for a moment, so reading is not enough.
@@ -210,7 +236,7 @@ pub(super) async fn begin(
             return Err(Error::forbidden("You cannot replace this channel's key"));
         }
         check_keys(&cache, channel, user, &req.keys, reader)?;
-        space
+        (space, perms.contains(Permissions::MANAGE_SPACE))
     };
     if let Some(check) = &req.check
         && (check.user_id != user
@@ -230,6 +256,19 @@ pub(super) async fn begin(
     let policy = db::channel_keys::policy(&state.db.read, channel, space).await?;
     if req.keys.iter().any(|k| k.epoch != req.epoch) {
         return Err(validate::field_error("keys", "must all be of this epoch"));
+    }
+    for_live_devices(state, &mut req.keys).await?;
+    // Where people are let in by hand, nobody may let themselves in with a key of their own.
+    let current = req.epoch.saturating_sub(1);
+    let holders = db::channel_keys::holders(&state.db.read, channel, current).await?;
+    if policy.handover == KeyHandover::Approved
+        && current > 0
+        && !manages
+        && !holders.iter().any(|(holder, _)| *holder == user)
+    {
+        return Err(Error::forbidden(
+            "Someone has to give you this channel's key first",
+        ));
     }
     let mut tx = state.db.write.begin().await?;
     let check = req.check.as_ref();
@@ -273,6 +312,17 @@ pub(super) async fn begin(
         super::bots::bots_changed(state, space, Some(row.bot_id));
     }
     publish_delivered(state, channel, &req.keys);
+    // A bot that read along and has no key now: its page says so.
+    let left_out = {
+        let cache = state.cache();
+        (holders.iter()).any(|(user, _)| {
+            cache.bot_reads.contains_key(&(channel, *user))
+                && !req.keys.iter().any(|k| k.user_id == *user)
+        })
+    };
+    if left_out {
+        super::bots::bots_changed(state, space, None);
+    }
     let bots = state.cache().bots_of(space);
     state.publish(ServerEvent::BotUpdate {}, Audience::Users(bots));
     state.publish(
@@ -305,6 +355,7 @@ pub async fn deliver(
         });
         space
     };
+    for_live_devices(&state, &mut req.keys).await?;
     let policy = db::channel_keys::policy(&state.db.read, channel, space).await?;
     if policy.handover == KeyHandover::Approved
         && !for_own_account(&state, auth.user_id, &req.keys).await?

@@ -408,6 +408,7 @@ fn space_bot(
         effective: cache.bot_space_rights(space, bot),
         hears: there.hears,
         reads,
+        lacks_key: Vec::new(),
     })
 }
 
@@ -429,7 +430,17 @@ pub async fn list(
     let mut out = Vec::with_capacity(ids.len());
     for bot in ids {
         let (about, _) = db::users::bio_and_last_online(&state.db.read, bot).await?;
-        out.extend(space_bot(&state.cache(), space, bot, about, auth.user_id));
+        let found = space_bot(&state.cache(), space, bot, about, auth.user_id);
+        let Some(mut found) = found else { continue };
+        for channel in &found.reads {
+            let pool = &state.db.read;
+            let current = db::channel_keys::current_epoch(pool, *channel).await?;
+            let holders = db::channel_keys::holders(pool, *channel, current).await?;
+            if !holders.iter().any(|(user, live)| *user == bot && *live) {
+                found.lacks_key.push(*channel);
+            }
+        }
+        out.push(found);
     }
     Ok(Json(out))
 }
@@ -651,6 +662,14 @@ fn tell(
         ServerEvent::BotEvent(Box::new(event)),
         Audience::Users(bots),
     );
+}
+
+/// Tells the bots of a space that its channels, or what they may do there, may have changed.
+pub fn look_again(state: &AppState, space: Id) {
+    let bots = state.cache().bots_of(space);
+    if !bots.is_empty() {
+        state.publish(ServerEvent::BotUpdate {}, Audience::Users(bots));
+    }
 }
 
 /// Tells the members, and `bot` or every bot there, to look again.

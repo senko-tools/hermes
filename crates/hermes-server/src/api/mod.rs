@@ -11,7 +11,7 @@ mod channel_keys;
 mod channels;
 pub mod conn_limit;
 pub mod devices;
-mod dms;
+pub mod dms;
 mod email;
 mod emojis;
 mod friends;

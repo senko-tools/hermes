@@ -336,6 +336,10 @@ pub struct SpaceBot {
     /// The channels it reads, of those whoever asks can see.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<Id>,
+    /// Those of `reads` whose current key it was not given: it reads nothing new there until it
+    /// is let in again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lacks_key: Vec<Id>,
 }
 
 /// What a bot is told of a server, beyond what people send it.

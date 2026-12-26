@@ -74,6 +74,12 @@ impl Core {
                     .await;
             });
         }
+        let (core, inst) = (self.clone(), inst.to_owned());
+        tokio::task::spawn_blocking(move || {
+            if let Some(keys) = core.account_keys(&inst) {
+                core.search_again(&inst, &keys, None);
+            }
+        });
     }
 
     // ---- device links -------------------------------------------------------------------------

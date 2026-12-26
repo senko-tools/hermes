@@ -406,13 +406,9 @@ pub async fn add_recipient(
     let mut conn = state.db.write.acquire().await?;
     db::dms::add_recipient(&mut conn, channel_id, user_id, request).await?;
     drop(conn);
-    if let Some(c) = state.cache_mut().channels.get_mut(&channel_id) {
-        c.recipient_ids.push(user_id);
-        c.recipient_ids.sort();
-        if request && let Err(at) = c.requests.binary_search(&user_id) {
-            c.requests.insert(at, user_id);
-        }
-    }
+    state
+        .cache_mut()
+        .add_recipient(channel_id, user_id, request);
     publish_each(&state, channel_id, &[user_id], ServerEvent::DmCreate);
     publish_each(&state, channel_id, &recipients, ServerEvent::DmUpdate);
     Ok(StatusCode::NO_CONTENT)
@@ -437,7 +433,7 @@ pub async fn leave(state: Arc<AppState>, auth: Auth, channel_id: Id) -> ApiResul
 /// lowest ID becomes the owner; when the last recipient leaves, the group DM is deleted.
 async fn remove(state: &AppState, actor: Id, channel_id: Id, user_id: Id) -> ApiResult<StatusCode> {
     let _writes = state.writes.lock().await;
-    let (remaining, new_owner) = {
+    {
         let cache = state.cache();
         let (channel, recipients) = group_dm(&cache, channel_id, actor)?;
         if user_id != actor && channel.owner_id != Some(actor) {
@@ -448,7 +444,25 @@ async fn remove(state: &AppState, actor: Id, channel_id: Id, user_id: Id) -> Api
         if !recipients.contains(&user_id) {
             return Err(Error::not_found("recipient"));
         }
-        let remaining: Vec<Id> = recipients.into_iter().filter(|&id| id != user_id).collect();
+    }
+    take_out(state, channel_id, user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes someone out of a group DM: it goes on with another owner, or ends with the last one.
+/// The caller holds [`AppState::writes`].
+pub(crate) async fn take_out(
+    state: &AppState,
+    channel_id: Id,
+    user_id: Id,
+) -> Result<(), sqlx::Error> {
+    let (remaining, new_owner) = {
+        let cache = state.cache();
+        let Some(group) = cache.channels.get(&channel_id) else {
+            return Ok(());
+        };
+        let (channel, recipients) = (&group.channel, group.recipient_ids.iter().copied());
+        let remaining: Vec<Id> = recipients.filter(|&id| id != user_id).collect();
         let new_owner = if channel.owner_id == Some(user_id) {
             remaining.first().copied()
         } else {
@@ -470,12 +484,12 @@ async fn remove(state: &AppState, actor: Id, channel_id: Id, user_id: Id) -> Api
     {
         let mut cache = state.cache_mut();
         if remaining.is_empty() {
-            cache.channels.remove(&channel_id);
-        } else if let Some(c) = cache.channels.get_mut(&channel_id) {
-            c.recipient_ids.retain(|&id| id != user_id);
-            c.closed.retain(|&id| id != user_id);
-            c.requests.retain(|&id| id != user_id);
-            if new_owner.is_some() {
+            cache.remove_channel(channel_id);
+        } else {
+            cache.remove_recipient(channel_id, user_id);
+            if new_owner.is_some()
+                && let Some(c) = cache.channels.get_mut(&channel_id)
+            {
                 c.channel.owner_id = new_owner;
             }
         }
@@ -486,7 +500,7 @@ async fn remove(state: &AppState, actor: Id, channel_id: Id, user_id: Id) -> Api
     );
     publish_each(state, channel_id, &remaining, ServerEvent::DmUpdate);
     state.voice.revalidate(state);
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 /// `PATCH /channels/{id}` on a DM: any recipient may rename a group DM. Group DMs have only a

@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 
 use super::{ApiResult, Error, Json, Path, audit, perms, user_ref};
 use crate::auth::Auth;
+use crate::db;
 use crate::state::AppState;
 
 fn disabled() -> Error {
@@ -240,7 +241,17 @@ pub async fn update_state(
         }
         None => {}
     }
+    if req.server_mute.is_some() || req.server_deaf.is_some() {
+        let (mute, deaf) = (req.server_mute, req.server_deaf);
+        db::members::set_voice_held(&mut *tx, space_id, user_id, mute, deaf).await?;
+    }
     tx.commit().await?;
+    if let Some(member) = (state.cache_mut().spaces.get_mut(&space_id))
+        .and_then(|space| space.members.get_mut(&user_id))
+    {
+        member.voice_mute = req.server_mute.unwrap_or(member.voice_mute);
+        member.voice_deaf = req.server_deaf.unwrap_or(member.voice_deaf);
+    }
 
     let voice = &state.voice;
     voice.set_server_state(&state, user_id, req.server_mute, req.server_deaf);

@@ -15,7 +15,7 @@ use hermes_proto::permissions::Permissions;
 use crate::db;
 use crate::db::messages::MessageRow;
 use crate::gateway::bus::Audience;
-use crate::state::{AppState, Cache};
+use crate::state::{AppState, Cache, ChannelState};
 use crate::time::SECOND_MS;
 use hermes_proto::e2ee::{Envelope, MessageLock};
 
@@ -24,27 +24,85 @@ use hermes_proto::e2ee::{Envelope, MessageLock};
 /// drop an unread mark left by a deleted message. A DM goes to each recipient who has it open,
 /// as they see it.
 pub async fn publish_last_messages(state: &AppState, changes: &[(Id, Option<Id>)]) {
+    // Somebody may write while this runs, and nothing but the cache would know that their message
+    // is the last: what changed there since it was looked at is looked at again.
+    let mut left: Vec<Id> = changes.iter().map(|c| c.0).collect();
+    for _ in 0..5 {
+        if left.is_empty() {
+            return;
+        }
+        let before = noted(&state.cache(), &left);
+        let now = db::messages::last_message_ids(&state.db.read, &left).await;
+        let now = match now {
+            Ok(now) => now,
+            Err(err) => {
+                tracing::warn!("could not look up the last messages: {err}");
+                return;
+            }
+        };
+        left = take_last_messages(state, &now, &before).await;
+    }
+}
+
+type Noted = HashMap<Id, (Option<Id>, u32)>;
+
+fn noted(cache: &Cache, channels: &[Id]) -> Noted {
+    let of = |id: &Id| Some((*id, cache.channels.get(id)?));
+    let all = channels.iter().filter_map(of);
+    all.map(|(id, c)| (id, (c.channel.last_message_id, c.messages)))
+        .collect()
+}
+
+/// After old messages went: every thread's count as it is now.
+pub async fn recount_threads(state: &AppState) {
+    let threads: Vec<(Id, Option<Id>)> = {
+        let cache = state.cache();
+        let all = cache.channels.values().map(|c| &c.channel);
+        all.filter(|c| c.kind == ChannelKind::Thread)
+            .map(|c| (c.id, c.last_message_id))
+            .collect()
+    };
+    publish_last_messages(state, &threads).await;
+}
+
+/// Returns the channels that changed meanwhile, for which nothing was done.
+async fn take_last_messages(
+    state: &AppState,
+    changes: &[(Id, Option<Id>)],
+    before: &Noted,
+) -> Vec<Id> {
+    let mut again = Vec::new();
+    let same = |id: Id, c: &ChannelState| {
+        before.get(&id) == Some(&(c.channel.last_message_id, c.messages))
+    };
     let threads: Vec<Id> = {
         let cache = state.cache();
         let is_thread = |id: &Id| cache.thread(*id).is_some();
         changes.iter().map(|c| c.0).filter(is_thread).collect()
     };
     if !threads.is_empty() {
+        let mut changed = Vec::new();
         match db::messages::counts(&state.db.read, &threads).await {
             Ok(counts) => {
                 let mut cache = state.cache_mut();
                 for id in &threads {
                     let count = counts.iter().find(|(c, _)| c == id).map_or(0, |c| c.1);
                     let last = changes.iter().find(|(c, _)| c == id).and_then(|c| c.1);
-                    if let Some(thread) = cache.channels.get_mut(id) {
+                    let Some(thread) = cache.channels.get_mut(id) else {
+                        continue;
+                    };
+                    if !same(*id, thread) {
+                        again.push(*id);
+                    } else if (thread.channel.last_message_id, thread.messages) != (last, count) {
                         thread.messages = count;
                         thread.channel.last_message_id = last;
+                        changed.push(*id);
                     }
                 }
             }
             Err(err) => tracing::warn!("could not count the messages of threads: {err}"),
         }
-        for &id in &threads {
+        for id in changed {
             publish_thread(state, id);
         }
     }
@@ -57,6 +115,10 @@ pub async fn publish_last_messages(state: &AppState, changes: &[(Id, Option<Id>)
                 continue;
             };
             if cached.channel.last_message_id == last || threads.contains(&channel_id) {
+                continue;
+            }
+            if !same(channel_id, cached) {
+                again.push(channel_id);
                 continue;
             }
             cached.channel.last_message_id = last;
@@ -83,6 +145,7 @@ pub async fn publish_last_messages(state: &AppState, changes: &[(Id, Option<Id>)
     for (event, audience) in events {
         state.publish(event, audience);
     }
+    again
 }
 
 /// Tells those who see it how many messages a thread has now. Nothing for other channels.

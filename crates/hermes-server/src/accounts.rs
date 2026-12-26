@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use hermes_proto::gateway::ServerEvent;
 use hermes_proto::id::Id;
+use hermes_proto::models::ChannelKind;
 use sqlx::Row as _;
 
 use crate::db;
@@ -244,6 +245,14 @@ pub async fn purge(
     }
     crate::api::devices::devices_changed(state, user_id).await?;
     let sessions = sign_out_everywhere(state, user_id).await?;
+    let groups: Vec<Id> = {
+        let cache = state.cache();
+        let group = |id: &Id| cache.channels[id].channel.kind == ChannelKind::GroupDm;
+        cache.dm_ids(user_id).filter(group).collect()
+    };
+    for group in groups {
+        crate::api::dms::take_out(state, group, user_id).await?;
+    }
 
     let id = user_id.to_i64();
     let name = format!("deleted-{user_id}");
@@ -262,7 +271,7 @@ pub async fn purge(
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
     }
     sqlx::query(
-        "UPDATE users SET username = ?, display_name = NULL, status_text = NULL, avatar_id = NULL,
+        "UPDATE users SET username = ?, display_name = NULL, status_text = NULL, bio = '', avatar_id = NULL,
            banner_id = NULL, email = NULL, password_hash = '!', password_kdf = NULL, disabled = 1, totp_secret = NULL,
            totp_pending = NULL, last_online_at = NULL, deletion_requested_at = NULL,
            delete_messages_on_purge = 0

@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use hermes_proto::api::{
@@ -248,6 +249,26 @@ pub struct Rest {
     http: reqwest::Client,
     base: Arc<str>,
     token: Option<Arc<str>>,
+    /// How far the server's clock is ahead of this computer's, in ms, as of its last answer.
+    ahead: Arc<AtomicI64>,
+}
+
+/// A clock is taken to be wrong from here on.
+pub const CLOCK_WRONG_MS: i64 = 5 * 60 * 1000;
+
+/// Unix ms of an HTTP `Date` (`Sun, 06 Nov 1994 08:49:37 GMT`).
+fn http_date(text: &str) -> Option<i64> {
+    const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    let mut parts = text.split_once(", ")?.1.split(' ');
+    let day: i64 = parts.next()?.parse().ok()?;
+    let month = MONTHS.find(parts.next()?)? as i64 / 3 + 1;
+    let year: i64 = parts.next()?.parse().ok()?;
+    let mut clock = parts.next()?.splitn(3, ':').map(|n| n.parse::<i64>().ok());
+    let (h, m, s) = (clock.next()??, clock.next()??, clock.next()??);
+    // Days since 1970, with the year starting in March.
+    let (y, m2) = (year - i64::from(month <= 2), (month + 9) % 12);
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (m2 * 306 + 5) / 10 + day - 1 - 719_468;
+    Some((((days * 24 + h) * 60 + m) * 60 + s) * 1000)
 }
 
 impl Rest {
@@ -268,6 +289,7 @@ impl Rest {
             http,
             base: format!("{}/api/v1", host.url()).into(),
             token: None,
+            ahead: Arc::default(),
         })
     }
 
@@ -293,6 +315,7 @@ impl Rest {
             http,
             base: format!("{}/api/v1", host.url()).into(),
             token: None,
+            ahead: Arc::default(),
         })
     }
 
@@ -302,6 +325,19 @@ impl Rest {
             token: Some(token.into()),
             ..self.clone()
         }
+    }
+
+    /// How far the server's clock is ahead of this computer's, when that is far enough for one of
+    /// them to be wrong.
+    pub fn clock_off(&self) -> Option<i64> {
+        let ahead = self.ahead.load(Ordering::Relaxed);
+        (ahead.abs() > CLOCK_WRONG_MS).then_some(ahead)
+    }
+
+    /// The time to write into what is encrypted. Others compare it with the server's: by a clock
+    /// that is wrong here, they would take a message for an old one sent again.
+    pub fn now_ms(&self) -> i64 {
+        now_ms() + self.clock_off().unwrap_or(0)
     }
 
     pub fn token(&self) -> Option<&str> {
@@ -319,7 +355,7 @@ impl Rest {
         req
     }
 
-    async fn send(req: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+    async fn send(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let (http, req) = req.build_split();
         let req = req.map_err(network)?;
         // The name is looked up before reqwest's connect timeout starts, which a slow DNS server
@@ -350,6 +386,10 @@ impl Rest {
             }
             Err(err) => return Err(network(err)),
         };
+        let date = res.headers().get(reqwest::header::DATE);
+        if let Some(at) = date.and_then(|d| d.to_str().ok()).and_then(http_date) {
+            self.ahead.store(at - now_ms(), Ordering::Relaxed);
+        }
         if res.status().is_success() {
             return Ok(res);
         }
@@ -361,8 +401,8 @@ impl Rest {
         }
     }
 
-    async fn json<T: DeserializeOwned>(req: reqwest::RequestBuilder) -> Result<T> {
-        let res = Self::send(req).await?;
+    async fn json<T: DeserializeOwned>(&self, req: reqwest::RequestBuilder) -> Result<T> {
+        let res = self.send(req).await?;
         let bytes = read_capped(res, MAX_JSON_BYTES).await?;
         serde_json::from_slice(&bytes).map_err(|e| Error::Decode(e.to_string()))
     }
@@ -377,7 +417,7 @@ impl Rest {
         if let Some(body) = body {
             req = req.json(body);
         }
-        Self::json(req).await
+        self.json(req).await
     }
 
     async fn empty<B: Serialize>(
@@ -390,7 +430,7 @@ impl Rest {
         if let Some(body) = body {
             req = req.json(body);
         }
-        let res = Self::send(req).await?;
+        let res = self.send(req).await?;
         debug_assert!(res.status() == StatusCode::NO_CONTENT || res.status().is_success());
         Ok(())
     }
@@ -1513,7 +1553,7 @@ impl Rest {
                 .header("x-width", width.to_string())
                 .header("x-height", height.to_string());
         }
-        Self::json(req.body(bytes)).await
+        self.json(req.body(bytes)).await
     }
 
     /// Sends a video's poster (a picture of it), as its uploader.
@@ -1522,7 +1562,7 @@ impl Rest {
             .request(Method::PUT, &format!("/attachments/{attachment}/thumb"))
             .timeout(UPLOAD_TIMEOUT)
             .body(picture);
-        Self::send(req).await.map(|_| ())
+        self.send(req).await.map(|_| ())
     }
 
     pub async fn download(&self, attachment: Id, filename: &str) -> Result<Vec<u8>> {
@@ -1532,7 +1572,7 @@ impl Rest {
                 &format!("/attachments/{attachment}/{}", encode(filename)),
             )
             .timeout(UPLOAD_TIMEOUT);
-        let res = Self::send(req).await?;
+        let res = self.send(req).await?;
         read_capped(res, MAX_FILE_BYTES).await
     }
 
@@ -1551,7 +1591,7 @@ impl Rest {
             )
             .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
             .timeout(UPLOAD_TIMEOUT);
-        let res = Self::send(req).await?;
+        let res = self.send(req).await?;
         if res.status() != reqwest::StatusCode::PARTIAL_CONTENT {
             return Err(Error::Decode(format!(
                 "the server sent HTTP {} for a part of a file",
@@ -1562,9 +1602,9 @@ impl Rest {
     }
 
     pub async fn thumbnail(&self, attachment: Id) -> Result<Vec<u8>> {
-        let res =
-            Self::send(self.request(Method::GET, &format!("/attachments/{attachment}/thumb")))
-                .await?;
+        let res = self
+            .send(self.request(Method::GET, &format!("/attachments/{attachment}/thumb")))
+            .await?;
         read_capped(res, MAX_THUMBNAIL_BYTES).await
     }
 
@@ -1676,9 +1716,30 @@ impl Rest {
     }
 }
 
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_servers_clock_is_read_and_followed_when_this_one_is_wrong() {
+        let at = |text| http_date(text);
+        assert_eq!(at("Sun, 06 Nov 1994 08:49:37 GMT"), Some(784_111_777_000));
+        assert_eq!(at("Thu, 29 Feb 2024 00:00:00 GMT"), Some(1_709_164_800_000));
+        assert_eq!(at("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(at("yesterday"), None);
+        let host = HostPort::parse("127.0.0.1:1").unwrap();
+        let rest = Rest::new(&host, Trust::Ca).unwrap();
+        rest.ahead.store(-60_000, Ordering::Relaxed);
+        assert_eq!(rest.clock_off(), None, "a minute is not wrong");
+        rest.ahead.store(-7_200_000, Ordering::Relaxed);
+        assert!((now_ms() - 7_200_000 - rest.now_ms()).abs() < 1000);
+    }
 
     #[test]
     fn encoding() {

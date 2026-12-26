@@ -215,11 +215,11 @@ Windows keeps them still too).
   [settings-app.md](settings-app.md). Restart Hermes after editing it.
 - **About:** version, *Check for updates*, logs and debug info for bug reports.
 
-## Panes
+## Several chats at once
 
-`Ctrl+\` splits the chat to the right, and `Ctrl+Shift+\` splits it downwards. `Ctrl+Tab` moves
-between panes, `Ctrl+Shift+F` maximizes one and `Ctrl+W` closes it. `Ctrl+B` hides the
-sidebar and `Ctrl+U` hides the member list.
+A share can be popped out into a window of its own. With *Settings → Window → Experimental: more
+windows* a call and any chat can have one, too (in the chat's menu, or with a middle click).
+`Ctrl+B` hides the sidebar and `Ctrl+U` hides the member list.
 
 ## When something goes wrong
 

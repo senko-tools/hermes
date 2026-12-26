@@ -73,6 +73,13 @@ pub(crate) struct AccountKeys {
 impl AccountKeys {
     /// The keys of someone's device, if known. This device knows itself, also while the server
     /// does not list it yet: right after signing up, before it was published.
+    /// Whether I knew this device before, or have been told about it: not one that just appeared.
+    pub(crate) fn is_familiar(&self, user: Id, device: &str) -> bool {
+        (user == self.me
+            && (device == self.identity.device_id() || self.ring.lock_any().holds_device(device)))
+            || self.directory.lock_any().is_familiar(user, device)
+    }
+
     pub(crate) fn known_device(&self, user: Id, device: &str) -> Option<DeviceKeys> {
         if user == self.me && device == self.identity.device_id() {
             return Some(self.identity.public(user));
@@ -265,14 +272,33 @@ impl Core {
         let (core, inst) = (self.clone(), inst.to_owned());
         tokio::spawn(async move {
             let request = keys.identity.registration(keys.me);
-            if let Err(err) = rest.register_device(&request).await {
+            let mut attempt = 0;
+            // Until it worked: nobody can write to this device before.
+            while let Err(err) = rest.register_device(&request).await {
+                attempt += 1;
                 tracing::warn!("could not publish this device's encryption keys: {err}");
-                core.emit(CoreEvent::Error(
-                    "This device's encryption keys could not be published; others may not be able \
-                     to write to it yet."
-                        .to_owned(),
-                ));
+                // The connection may just have gone again; that is no news.
+                if attempt == 3 || !err.is_temporary() {
+                    core.emit(CoreEvent::Error(
+                        "This device's encryption keys could not be published; others may not be \
+                         able to write to it yet."
+                            .to_owned(),
+                    ));
+                }
+                let current = core
+                    .rest(&inst)
+                    .ok()
+                    .and_then(|r| r.token().map(str::to_owned));
+                if !err.is_temporary() || current.as_deref() != rest.token() {
+                    break;
+                }
+                let (first, cap) = (
+                    std::time::Duration::from_secs(2),
+                    std::time::Duration::from_secs(120),
+                );
+                tokio::time::sleep(crate::retry::backoff(attempt, first, cap, 0.2)).await;
             }
+            core.say_clock(&inst, &rest);
             // My own other devices get a copy of what I send.
             let _ = core.fetch_devices(&inst, &keys, &[keys.me], 0).await;
             core.request_all_keys(&inst, &keys).await;
@@ -281,6 +307,35 @@ impl Core {
             core.catch_up_key_links(&inst).await;
             core.start_index_sync(&inst, &keys);
         });
+    }
+
+    /// The time to write into what is encrypted ([`crate::rest::Rest::now_ms`]).
+    pub(crate) fn server_now(&self, inst: &str) -> i64 {
+        self.rest(inst)
+            .map_or_else(|_| now_ms(), |rest| rest.now_ms())
+    }
+
+    /// Tells that this computer's clock or the server's is wrong, once per run.
+    fn say_clock(&self, inst: &str, rest: &crate::rest::Rest) {
+        static TOLD: AtomicBool = AtomicBool::new(false);
+        let Some(off) = rest.clock_off() else {
+            return;
+        };
+        tracing::warn!("the clock of {inst} is {off} ms ahead of this computer's");
+        if !TOLD.swap(true, Ordering::Relaxed) {
+            let minutes = off.unsigned_abs() / 60_000;
+            let far = if minutes < 120 {
+                format!("{minutes} minutes")
+            } else if minutes < 2880 {
+                format!("{} hours", minutes / 60)
+            } else {
+                format!("{} days", minutes / 1440)
+            };
+            self.emit(CoreEvent::Info(format!(
+                "This computer's clock and the server's are {far} apart. Messages go by the \
+                 server's; check the date and time here."
+            )));
+        }
     }
 
     /// Someone's devices changed. Pinned here, so a change is noticed even if I never write to them.
@@ -433,7 +488,7 @@ impl Core {
             attachments: attachments.iter().filter_map(inner_attachment).collect(),
             reply_to,
             reply_excerpt,
-            sent_at: Some(now_ms()),
+            sent_at: Some(self.server_now(inst)),
             edits,
             poll_options,
             controls: Vec::new(),
@@ -806,6 +861,14 @@ impl Core {
         let mut directory = keys.directory.lock_any();
         for user in users {
             directory.acknowledge(user);
+        }
+    }
+
+    /// I was asked about a new device of `user` and take it for theirs.
+    pub fn acknowledge_user(&self, inst: &str, user: Id) {
+        if let Some(keys) = self.account_keys(inst) {
+            keys.directory.lock_any().acknowledge(user);
+            self.changed(inst, [Changed::Users]);
         }
     }
 

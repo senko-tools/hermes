@@ -185,6 +185,7 @@ fn open_pop_out(shell: WeakEntity<Shell>, key: ChannelKey, title: String, cx: &m
     };
     let (popped, main) = (key.clone(), shell.clone());
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        crate::theme::scale_text(window);
         cx.new(|cx| {
             crate::window_place::remember(config_dir, "popout", window, cx);
             let focus = cx.focus_handle();

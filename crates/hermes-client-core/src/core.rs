@@ -142,6 +142,12 @@ pub enum CoreError {
     /// Encrypting or decrypting failed, or it is not safe to send yet (a new device, keys not
     /// shared with this device).
     Encryption(String),
+    /// Whoever runs a bot has a new device that stands for it: [`Core::acknowledge_user`] once the
+    /// person says it is theirs.
+    NewOwnerDevice {
+        owner: Id,
+        name: String,
+    },
     /// The account has a key backup this device cannot open: use its recovery key, or replace it
     /// on purpose ([`Core::replace_recovery_key`]).
     BackupExists,
@@ -158,6 +164,11 @@ impl fmt::Display for CoreError {
             CoreError::Rest(e) => e.fmt(f),
             CoreError::Config(e) => f.write_str(e),
             CoreError::UnknownInstance(id) => write!(f, "no instance {id}"),
+            CoreError::NewOwnerDevice { name, .. } => write!(
+                f,
+                "{name}, who runs this bot, has a new device that you have not confirmed, so \
+                 nothing was sent"
+            ),
             CoreError::BackupExists => f.write_str(
                 "This account already has a recovery key. Use it to bring your keys here.",
             ),
@@ -862,6 +873,31 @@ impl Core {
     }
 
     /// The signed-in REST client of an instance, for every endpoint without its own method.
+    /// Makes a channel with its rights. A server from before 1.6 makes it without them; there it
+    /// gets them right after, and goes again if that fails: a private channel must not end up
+    /// open to everyone.
+    pub async fn create_channel(
+        &self,
+        inst: &str,
+        space: Id,
+        request: &hermes_proto::api::CreateChannelRequest,
+    ) -> Result<hermes_proto::models::Channel> {
+        let rest = self.rest(inst)?;
+        let channel = rest.create_channel(space, request).await?;
+        for o in &request.overrides {
+            if channel.overrides.contains(o) {
+                continue;
+            }
+            let (allow, deny) = (o.allow, o.deny);
+            let rule = hermes_proto::api::OverrideRequest { allow, deny };
+            if let Err(err) = rest.set_override(channel.id, o.role_id, &rule).await {
+                let _ = rest.delete_channel(channel.id).await;
+                return Err(err.into());
+            }
+        }
+        Ok(channel)
+    }
+
     pub fn rest(&self, inst: &str) -> Result<Rest> {
         Ok(self.handle_or_err(inst)?.rest.clone())
     }

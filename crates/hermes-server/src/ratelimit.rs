@@ -65,6 +65,10 @@ pub enum Action {
     BotCommands,
     /// A bot removing or timing out someone.
     BotModerates,
+    /// Starting a channel's next key.
+    ChannelKey,
+    /// Making a new key pair for the account.
+    AccountKey,
 }
 
 impl Action {
@@ -77,8 +81,8 @@ impl Action {
             Action::Search => 4,
             Action::Upload => 5,
             Action::Friend | Action::CreateDm | Action::Invite => 6,
-            Action::Ring | Action::Report | Action::KeyLink => 12,
-            Action::BotCall | Action::BotModerates => 2,
+            Action::Ring | Action::Report | Action::KeyLink | Action::AccountKey => 12,
+            Action::BotCall | Action::BotModerates | Action::ChannelKey => 2,
             Action::KeyBackup | Action::BotCommands => 6,
             Action::Password => 24,
             Action::Export => 120,

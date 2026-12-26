@@ -15,6 +15,7 @@ impl Shell {
             images.active.retain(|k| &k.0 != host);
             images.failed.retain(|k| &k.0 != host);
             images.warmed.retain(|k| &k.0 != host);
+            images.profile_failed.retain(|k, _| &k.0 != host);
             images.thumb_order.retain(|k| &k.0 != host);
             images.thumb_arrived.retain(|k, _| &k.0 != host);
             let stale: Vec<_> = images
@@ -49,6 +50,7 @@ impl Shell {
             .as_ref()
             .map(|v| (v.inst.clone(), v.attachment.id));
         self.images.trim_originals(viewer.as_ref(), ORIGINALS_BYTES);
+        self.images.trim_profiles_now();
         let pictures: Vec<_> = self
             .images
             .visible
@@ -92,7 +94,7 @@ impl Shell {
         }
 
         for (key, (filename, max)) in drawn.profiles {
-            if self.images.avatars.contains_key(&key) {
+            if self.images.has_profile(&key) {
                 continue; // two users with the same avatar
             }
             self.images.avatars.insert(key.clone(), Img::Loading);
@@ -116,6 +118,8 @@ impl Shell {
                         Ok(image) => Img::Ready(image),
                         Err(err) => {
                             tracing::warn!("avatar {}: {err}", key.1);
+                            let now = std::time::Instant::now();
+                            this.images.profile_failed.insert(key.clone(), now);
                             Img::Failed
                         }
                     };
@@ -133,7 +137,7 @@ impl Shell {
     pub fn banner_picture(&self, inst: &str, user: Option<&User>) -> Option<Arc<RenderImage>> {
         let banner = user?.banner.as_ref()?;
         let key = (inst.to_owned(), banner.id);
-        match self.images.avatars.get(&key) {
+        match self.images.profile(inst, banner.id) {
             Some(Img::Ready(picture)) => {
                 let mut saved = self.images.banner_saved.borrow_mut();
                 if saved.as_ref().is_some_and(|(k, _)| k == &key)
@@ -164,7 +168,7 @@ impl Shell {
         else {
             return (None, None);
         };
-        let picture = match self.images.avatars.get(&(inst.to_owned(), icon.id)) {
+        let picture = match self.images.profile(inst, icon.id) {
             Some(Img::Ready(picture)) => Some(picture.shown(self.animating())),
             _ => None,
         };

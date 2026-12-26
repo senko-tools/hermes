@@ -59,7 +59,16 @@ pub fn allowed_line(bot: &SpaceBot) -> String {
 
 /// The channels a bot reads in a server, of those I see.
 pub fn reads_line(s: &InstanceStore, bot: &SpaceBot) -> Option<String> {
-    let names: Vec<String> = (bot.reads.iter())
+    channel_names(s, &bot.reads)
+}
+
+/// The channels a bot should read but lacks the key of.
+pub fn no_key_line(s: &InstanceStore, bot: &SpaceBot) -> Option<String> {
+    channel_names(s, &bot.lacks_key)
+}
+
+fn channel_names(s: &InstanceStore, channels: &[Id]) -> Option<String> {
+    let names: Vec<String> = (channels.iter())
         .filter_map(|id| s.channel(*id))
         .map(|c| format!("#{}", c.name.as_deref().unwrap_or("?")))
         .collect();

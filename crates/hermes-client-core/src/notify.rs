@@ -52,14 +52,42 @@ pub fn check(
     check_with(store, message, focused, my_status, now, false)
 }
 
+/// A time as people write it, in minutes since midnight: `22:00`, `22`, `7.30`, `10pm`,
+/// `10:30 PM`. `None` for anything else.
+pub fn minute_of_day(text: &str) -> Option<u32> {
+    let text = text.trim().to_lowercase();
+    let (time, half) = match text
+        .strip_suffix("am")
+        .or_else(|| text.strip_suffix("a.m."))
+    {
+        Some(time) => (time, Some(0)),
+        None => match text
+            .strip_suffix("pm")
+            .or_else(|| text.strip_suffix("p.m."))
+        {
+            Some(time) => (time, Some(12)),
+            None => (text.as_str(), None),
+        },
+    };
+    let time = time.trim();
+    let (hours, minutes) = time.split_once([':', '.']).unwrap_or((time, "0"));
+    let number = |text: &str| {
+        let digits = (1..=2).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| text.parse::<u32>().ok())?
+    };
+    let (hours, minutes) = (number(hours)?, number(minutes)?);
+    let hours = match half {
+        // 12 am is midnight, 12 pm is noon.
+        Some(half) => (1..=12).contains(&hours).then(|| hours % 12 + half)?,
+        None => hours,
+    };
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
+}
+
 /// Whether `local_minute` (of the day) falls in the quiet hours `from`..`to`, which may run past
 /// midnight. Unset or unreadable hours are never quiet.
 pub fn quiet(from: &str, to: &str, local_minute: u32) -> bool {
-    let minutes = |text: &str| {
-        let (hours, minutes) = text.trim().split_once(':')?;
-        Some(hours.parse::<u32>().ok()? * 60 + minutes.parse::<u32>().ok()?)
-    };
-    let (Some(from), Some(to)) = (minutes(from), minutes(to)) else {
+    let (Some(from), Some(to)) = (minute_of_day(from), minute_of_day(to)) else {
         return false;
     };
     if from <= to {
@@ -291,5 +319,27 @@ mod tests {
         );
         let dm = message(5, 50, &bob, "hey");
         assert!(check(&s, &dm, false, PresenceStatus::Online, 0).is_none());
+    }
+
+    #[test]
+    fn times_are_read_as_people_write_them() {
+        for (text, minute) in [
+            ("22:00", 1320),
+            ("7:05", 425),
+            ("07.30", 450),
+            ("22", 1320),
+            ("10pm", 1320),
+            ("10:30 PM", 1350),
+            ("12am", 0),
+            ("12 p.m.", 720),
+        ] {
+            assert_eq!(minute_of_day(text), Some(minute), "{text}");
+        }
+        for text in [
+            "", "24:00", "7:60", "13pm", "0am", "late", "7:", "+7:00", "1000",
+        ] {
+            assert_eq!(minute_of_day(text), None, "{text}");
+        }
+        assert!(quiet("10pm", "7:00", 1400) && !quiet("10pm", "7:00", 600));
     }
 }

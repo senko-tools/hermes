@@ -449,13 +449,20 @@ impl Voice {
                     }));
             }
         }
+        // What a moderator did stays, however often they come and go.
+        let (server_mute, server_deaf) = {
+            let cache = state.cache();
+            let space = (cache.channels.get(&channel_id)).and_then(|c| c.channel.space_id);
+            let member = space.and_then(|s| cache.spaces.get(&s)?.members.get(&user_id));
+            member.map_or((false, false), |m| (m.voice_mute, m.voice_deaf))
+        };
         let state_now = VoiceState {
             user_id,
             channel_id,
             self_mute: ticket.self_mute,
             self_deaf: ticket.self_deaf,
-            server_mute: false,
-            server_deaf: false,
+            server_mute,
+            server_deaf,
             joined_at: now,
         };
         room.members.insert(
@@ -488,6 +495,12 @@ impl Voice {
             sharing,
             share_audio: true,
         });
+        if server_mute || server_deaf {
+            conn.link.tell(ServerControl::ServerState {
+                server_mute,
+                server_deaf,
+            });
+        }
 
         state.cache_mut().voice_states.insert(user_id, state_now);
         state.publish(

@@ -457,7 +457,7 @@ impl Shell {
             },
             move |this, result, window, cx| {
                 if let Err((to, err)) = result {
-                    this.error(err.to_string(), cx);
+                    this.bot_error(&to.0, &err, cx);
                     this.give_back(&to, line, window, cx);
                 }
             },

@@ -551,6 +551,7 @@ impl App {
                     topic: None,
                     bitrate: None,
                     user_limit: None,
+                    overrides: Vec::new(),
                 };
                 self.rest(
                     &inst,

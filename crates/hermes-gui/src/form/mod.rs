@@ -7,7 +7,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div};
 use hermes_client_core::proto::api::{
-    BanRequest, CreateChannelRequest, CreateInviteRequest, OverrideRequest, UpdateChannelRequest,
+    BanRequest, CreateChannelRequest, CreateInviteRequest, UpdateChannelRequest,
     UpdateMemberRequest,
 };
 use hermes_client_core::proto::id::Id;
@@ -21,7 +21,7 @@ use crate::theme::{self, px};
 use crate::ui::ButtonKind;
 
 mod bots;
-pub use bots::{NewBotKey, allowed_line, reads_line};
+pub use bots::{NewBotKey, allowed_line, no_key_line, reads_line};
 mod fields;
 mod open;
 mod render;
@@ -306,6 +306,8 @@ pub struct Form {
     /// The submit button is red (ban).
     pub danger: bool,
     pub busy: bool,
+    /// Which submit it waits for ([`Shell::form_serial`]).
+    pub serial: u64,
     pub error: Option<String>,
     _inputs: Vec<Subscription>,
 }
@@ -320,6 +322,7 @@ impl Form {
             submit,
             danger: false,
             busy: false,
+            serial: 0,
             error: None,
             _inputs: Vec::new(),
         }

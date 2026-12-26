@@ -1321,6 +1321,8 @@ impl InstanceStore {
                     state.channels.remove(&id);
                 }
                 self.remove_channel_data(id);
+                // I may only have lost sight of it, and hear no more of who leaves.
+                self.voice_states.retain(|_, v| v.channel_id != id);
                 vec![C::Channel(id), C::Space(space_id)]
             }
             ServerEvent::SpaceCreate(snapshot) => {

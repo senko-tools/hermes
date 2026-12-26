@@ -82,6 +82,27 @@ How to write it:
 - Drafts are kept within a few seconds, so a crash loses little
 - After the computer slept for long, the cursor no longer jumps from a thread to the main chat, and open threads and chat windows load again
 - A file with your keys or sign-ins that can't be read for a moment is no longer replaced by an empty one, and a damaged one is set aside
+- A private channel is private from its first moment. Before, it was open to everyone until its rights were set, and stayed so if that failed
+- People no longer see who sits in voice channels that are hidden from them, and moderators no longer see reports from channels they can't read
+- A moderator's mute or deafen lasts until it is taken back, instead of ending when the person joins again
+- "About me" goes with a deleted account, also for accounts deleted before, and group chats of theirs get a new owner
+- After someone is removed from a channel, nothing more is written with the key they had, not even in the first seconds
+- In channels where new devices need approval, a device nobody approved can no longer start the next key
+- Hermes asks before it sends something to a bot whose owner signed with a new device, and a bot no longer answers an old command again after a restart
+- The Bots page says when a bot can't read a channel because it has no key
+- A wrong clock on your computer no longer makes messages unreadable to others. Hermes says when it is off
+- Search finds messages whose key arrived late
+- Encryption switches go back when saving failed
+- Videos and voice messages go on when a headset is unplugged
+- Loud sound in calls and shares is no longer distorted, and echo cancelling keeps working in long calls
+- Plugging in or switching to a slow microphone no longer interrupts what you hear
+- Screens standing upright are shared upright
+- Shares that the processor encodes (all on Linux) use less when your upload is slow, instead of freezing
+- Pictures of people that failed to load are tried again, and they no longer fill the memory over time
+- Text in chat, call and share windows follows the size chosen in the settings
+- Escape closes *Server info*, and quiet hours understand "10pm" and say when a time can't be read
+- An answer that comes after you closed a dialog no longer lands in the next one
+- Servers: the hourly clean-up could hold up every message for seconds, on big servers for minutes
 - One mistyped line in `config.toml` no longer keeps Hermes from starting without a word: a window shows the line, and Hermes can start without it. Your accounts and other settings stay
 - Servers behind nginx or Caddy: voice works when set up as the guide says. The app was sent to the web server's port, which can't carry voice
 - Link previews are never fetched from your home network, also not when a public name points there

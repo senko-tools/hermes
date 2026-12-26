@@ -14,12 +14,6 @@ pub enum KeyAction {
     PrevUnread,
     NextChannel,
     PrevChannel,
-    FocusNextPane,
-    FocusPrevPane,
-    SplitRight,
-    SplitDown,
-    ClosePane,
-    MaximizePane,
     ToggleMemberList,
     ToggleSidebar,
     Search,
@@ -33,7 +27,7 @@ pub enum KeyAction {
 }
 
 /// Every action: config name, default combo and the name shown in the command bar.
-pub const ACTIONS: [(KeyAction, &str, &str, &str); 21] = [
+pub const ACTIONS: [(KeyAction, &str, &str, &str); 15] = [
     (
         KeyAction::CommandBar,
         "command_bar",
@@ -63,37 +57,6 @@ pub const ACTIONS: [(KeyAction, &str, &str, &str); 21] = [
         "prev_channel",
         "Alt+Up",
         "Previous channel",
-    ),
-    (
-        KeyAction::FocusNextPane,
-        "focus_next_pane",
-        "Ctrl+Tab",
-        "Focus next pane",
-    ),
-    (
-        KeyAction::FocusPrevPane,
-        "focus_prev_pane",
-        "Ctrl+Shift+Tab",
-        "Focus previous pane",
-    ),
-    (
-        KeyAction::SplitRight,
-        "split_right",
-        "Ctrl+\\",
-        "Split pane right",
-    ),
-    (
-        KeyAction::SplitDown,
-        "split_down",
-        "Ctrl+Shift+\\",
-        "Split pane down",
-    ),
-    (KeyAction::ClosePane, "close_pane", "Ctrl+W", "Close pane"),
-    (
-        KeyAction::MaximizePane,
-        "maximize_pane",
-        "Ctrl+Shift+F",
-        "Maximize or restore pane",
     ),
     (
         KeyAction::ToggleMemberList,
@@ -145,8 +108,17 @@ const ALIASES: [(KeyAction, &str); 2] = [
 pub const GLOBAL_MUTE: &str = "toggle_mute_global";
 
 /// `[keys]` entries that were once read and are now left alone without a warning: the voice
-/// overlay's click-through key (clicks always go through it since 1.5.2).
-const RETIRED: [&str; 1] = ["overlay_click_through_global"];
+/// overlay's click-through key (clicks always go through it since 1.5.2), and split panes, which
+/// chats in windows of their own replaced.
+const RETIRED: [&str; 7] = [
+    "overlay_click_through_global",
+    "focus_next_pane",
+    "focus_prev_pane",
+    "split_right",
+    "split_down",
+    "close_pane",
+    "maximize_pane",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Combo {

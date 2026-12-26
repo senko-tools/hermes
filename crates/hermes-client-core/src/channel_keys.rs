@@ -1107,7 +1107,11 @@ impl Core {
             .channel_state(inst, keys, channel, self.inner.channel_state_max_age_ms)
             .await?;
         self.refuse_rollback(inst, keys, channel, state).await?;
-        if state.current == 0 || state.rotate_needed {
+        // In an approved channel only someone who was let in may go on with the next key; anyone
+        // else asks, or starts anew on purpose ([`Core::restart_channel_key`]).
+        let let_in = state.policy.handover == KeyHandover::Automatic
+            || keys.ring.lock_any().get(channel, state.current).is_some();
+        if state.current == 0 || (state.rotate_needed && let_in) {
             self.start_epoch(inst, keys, channel, state, Change::None)
                 .await?;
             state = self.channel_state(inst, keys, channel, 0).await?;
@@ -1284,6 +1288,7 @@ impl Core {
                     .load_history(&inst, channel, HistoryAnchor::Latest)
                     .await;
             }
+            core.search_again(&inst, &keys, Some(channel));
         });
     }
 

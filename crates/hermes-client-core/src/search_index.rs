@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hermes_proto::api::{HistoryQuery, SearchQuery, SearchResponse, SearchSort};
+use hermes_proto::e2ee::MessageLock;
 use hermes_proto::id::Id;
 use hermes_proto::models::Message;
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,9 @@ struct Progress {
     oldest: Option<Id>,
     /// Everything older than `oldest` is done: there is nothing more.
     complete: bool,
+    /// Some of it could not be opened, for lack of a key: read again once one arrives.
+    #[serde(default)]
+    missed: bool,
 }
 
 /// The index is written after this many pages of old messages.
@@ -493,6 +497,25 @@ impl Core {
         });
     }
 
+    /// Keys came, for `channel` and its threads or (`None`) for anything: reads again what could
+    /// not be opened before.
+    pub(crate) fn search_again(&self, inst: &str, keys: &Arc<AccountKeys>, channel: Option<Id>) {
+        let mut missed: Vec<Id> = (keys.index.lock_any().load().progress.iter())
+            .filter(|(_, at)| at.missed)
+            .map(|(id, _)| *id)
+            .collect();
+        missed.retain(|id| channel.is_none_or(|c| self.ruling_channel(inst, *id) == c));
+        let mut index = keys.index.lock_any();
+        for id in &missed {
+            index.load().progress.remove(id);
+        }
+        index.dirty |= !missed.is_empty();
+        drop(index);
+        if !missed.is_empty() {
+            self.start_index_sync(inst, keys);
+        }
+    }
+
     /// Reads every encrypted channel's history it has not seen yet, a page at a time.
     pub async fn index_history(&self, inst: &str) {
         if let Some(keys) = self.account_keys(inst) {
@@ -612,9 +635,11 @@ impl Core {
             return Ok(0);
         };
         self.open_messages(inst, &mut page).await;
+        let missed = page.iter().any(|m| m.lock == MessageLock::NotForThisDevice);
         if let Some(keys) = self.account_keys(inst) {
             let mut index = keys.index.lock_any();
             let at = index.load().progress.entry(channel).or_default();
+            at.missed |= missed;
             at.newest = at.newest.max(Some(newest));
             at.oldest = Some(at.oldest.map_or(oldest, |have| have.min(oldest)));
             index.dirty = true;

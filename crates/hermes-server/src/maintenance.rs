@@ -55,20 +55,23 @@ async fn retention(state: &AppState, now: i64) -> Result<(), sqlx::Error> {
         )
         .to_i64()
     };
-    let batched = async |sql: &'static str, cutoff: i64| -> Result<(), sqlx::Error> {
+    let batched = async |sql: &'static str, cutoff: i64| -> Result<u64, sqlx::Error> {
+        let mut all = 0;
         loop {
             let done = sqlx::query(sql)
                 .bind(cutoff)
                 .bind(RETENTION_BATCH)
                 .execute(&state.db.write)
                 .await?;
+            all += done.rows_affected();
             if done.rows_affected() < RETENTION_BATCH as u64 {
-                return Ok(());
+                return Ok(all);
             }
         }
     };
+    let mut gone = 0;
     if privacy.message_retention_days > 0 {
-        batched(
+        gone = batched(
             "DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE id < ? LIMIT ?)",
             id_at(privacy.message_retention_days),
         )
@@ -85,12 +88,43 @@ async fn retention(state: &AppState, now: i64) -> Result<(), sqlx::Error> {
     if privacy.message_retention_days > 0 || privacy.deleted_message_retention_days > 0 {
         let changed = crate::db::messages::refresh_stale_last_message_ids(&state.db.write).await?;
         crate::messages::publish_last_messages(state, &changed).await;
+        if gone > 0 {
+            crate::messages::recount_threads(state).await;
+        }
     }
     if privacy.audit_retention_days > 0 {
         batched(
             "DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE id < ? LIMIT ?)",
             id_at(privacy.audit_retention_days),
         )
+        .await?;
+    }
+    Ok(())
+}
+
+/// What is left of a person in a server they are no longer in. Found without holding up anyone who
+/// writes, and gone a batch at a time.
+async fn forget_read_states(state: &AppState) -> Result<(), sqlx::Error> {
+    let left: Vec<i64> = sqlx::query_scalar(
+        "SELECT r.rowid FROM read_states r CROSS JOIN channels c ON c.id = r.channel_id
+         WHERE c.space_id IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM space_members m WHERE m.space_id = c.space_id AND m.user_id = r.user_id
+         )",
+    )
+    .fetch_all(&state.db.read)
+    .await?;
+    for some in left.chunks(RETENTION_BATCH as usize) {
+        let ids = serde_json::to_string(some).unwrap_or_default();
+        // Looked at again: they may have come back meanwhile.
+        sqlx::query(
+            "DELETE FROM read_states WHERE rowid IN (SELECT value FROM json_each(?))
+               AND NOT EXISTS (
+                 SELECT 1 FROM channels c JOIN space_members m ON m.space_id = c.space_id
+                 WHERE c.id = read_states.channel_id AND m.user_id = read_states.user_id
+               )",
+        )
+        .bind(ids)
+        .execute(&state.db.write)
         .await?;
     }
     Ok(())
@@ -109,18 +143,7 @@ pub async fn run(state: &AppState, now: i64) -> Result<(), sqlx::Error> {
     )
     .execute(&state.db.write)
     .await?;
-    // What is left of a person in a server they are no longer in.
-    sqlx::query!(
-        "DELETE FROM read_states WHERE channel_id IN (
-           SELECT c.id FROM channels c
-           WHERE c.space_id IS NOT NULL AND NOT EXISTS (
-             SELECT 1 FROM space_members m
-             WHERE m.space_id = c.space_id AND m.user_id = read_states.user_id
-           )
-         )"
-    )
-    .execute(&state.db.write)
-    .await?;
+    forget_read_states(state).await?;
     sqlx::query!(
         "DELETE FROM notification_settings WHERE
            target_id NOT IN (SELECT id FROM channels)

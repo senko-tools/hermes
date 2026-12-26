@@ -314,6 +314,12 @@ fn unsealed(err: impl std::fmt::Display) -> CoreError {
 }
 
 impl InstanceStore {
+    /// Whether any bot is in the server of this channel.
+    pub fn has_bots(&self, channel: Id) -> bool {
+        let space = self.channel(channel).and_then(|c| c.space_id);
+        space.is_some_and(|space| self.space_bots.get(&space).is_some_and(|b| !b.is_empty()))
+    }
+
     /// A bot I have heard of: in a server of mine, or that I write with.
     pub fn bot(&self, bot: Id) -> Option<&BotProfile> {
         self.space_bots
@@ -443,20 +449,34 @@ impl Core {
         bot: Id,
         owner: Id,
     ) -> Result<Vec<DeviceKeys>> {
+        let mut stranger = false;
         for max_age in [DEVICES_MAX_AGE_MS, 0] {
             self.fetch_devices(inst, keys, &[bot, owner], max_age)
                 .await?;
             let live = keys.directory.lock_any().live_devices(bot);
+            stranger = false;
             let vouched: Vec<DeviceKeys> = live
                 .into_iter()
                 .filter(|device| {
                     let by = (device.vouch.as_ref()).and_then(|v| keys.known_device(owner, &v.by));
-                    by.is_some_and(|by| e2ee::bot_is_vouched(owner, bot, device, &by))
+                    let Some(by) = by.filter(|by| e2ee::bot_is_vouched(owner, bot, device, by))
+                    else {
+                        return false;
+                    };
+                    // A new device of the owner may be one the server made up.
+                    let known = keys.is_familiar(owner, &by.device_id);
+                    stranger |= !known;
+                    known
                 })
                 .collect();
             if !vouched.is_empty() {
                 return Ok(vouched);
             }
+        }
+        if stranger {
+            let name = (self.store().instance(inst))
+                .map_or_else(|| owner.to_string(), |s| s.display_name(None, owner));
+            return Err(CoreError::NewOwnerDevice { owner, name });
         }
         Err(CoreError::Encryption(
             "This bot's key is not confirmed by its owner, so nothing was sent. Its owner can \
@@ -494,7 +514,7 @@ impl Core {
         };
         let body = CallBody {
             call: call.to_owned(),
-            at: now_ms(),
+            at: self.server_now(inst),
             what,
             letterbox,
         };
@@ -855,6 +875,7 @@ mod tests {
                 effective: Permissions::empty(),
                 hears: Hears::default(),
                 reads: Vec::new(),
+                lacks_key: Vec::new(),
             }
         };
         let bots = vec![

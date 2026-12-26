@@ -677,6 +677,33 @@ async fn a_key_the_owner_does_not_stand_for_gets_nothing() {
     assert!(err.unwrap_err().contains("not confirmed by its owner"));
 }
 
+/// A device that just appeared under the owner's name stands for a new key of the bot. The server
+/// could have made both up, so nothing goes to it until I say that the device is the owner's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_of_the_owner_has_to_be_confirmed() {
+    let k = kitchen("bot-owner-device").await;
+    let running = k.run();
+    let (bob, _events, b) = join(&k.server, &k.invite).await;
+    wait_for_window(&bob, &b, k.channel, "before the bot").await;
+    k.known(&bob, &b).await;
+    k.ask(&bob, &b, k.channel, "/add 1 2").await.unwrap();
+    running.abort();
+
+    let (laptop, _le, l) = common::new_device(&k.server, "alice").await;
+    laptop.new_bot_key(&l, k.bot).await.unwrap();
+    let owner = k.alice.store().instance(&k.a).unwrap().me_id().unwrap();
+    let ask = async || k.ask(&bob, &b, k.channel, "/add 1 2").await;
+    let err = ask().await.unwrap_err();
+    assert!(
+        err.contains("new device that you have not confirmed"),
+        "{err}"
+    );
+    bob.acknowledge_user(&b, owner);
+    // Nobody runs it with the new key here; the message was sealed for it and passed on.
+    let err = ask().await.unwrap_err();
+    assert!(err.contains("not running"), "{err}");
+}
+
 #[test]
 fn a_new_bot_is_whole_and_starts_from_the_example() {
     let dir = std::env::temp_dir().join(format!("hermes-bot-new-{}", std::process::id()));

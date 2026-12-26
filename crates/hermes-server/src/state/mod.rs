@@ -381,6 +381,32 @@ pub struct MemberState {
     pub joined_at: i64,
     /// Until when they may only read (Unix milliseconds).
     pub timeout_until: Option<i64>,
+    /// Muted or deafened by a moderator, in voice or not.
+    pub voice_mute: bool,
+    pub voice_deaf: bool,
+}
+
+/// Which channels belong to something, so that nothing has to look through all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Belong(HashMap<Id, HashSet<Id>>);
+
+impl Belong {
+    fn put(&mut self, to: Id, channel: Id) {
+        self.0.entry(to).or_default().insert(channel);
+    }
+
+    fn take(&mut self, to: Id, channel: Id) {
+        if let Some(there) = self.0.get_mut(&to) {
+            there.remove(&channel);
+            if there.is_empty() {
+                self.0.remove(&to);
+            }
+        }
+    }
+
+    fn of(&self, to: Id) -> impl Iterator<Item = Id> + '_ {
+        self.0.get(&to).into_iter().flatten().copied()
+    }
 }
 
 /// What a bot hears of. Anything else would tell every bot in a server who is in it and when they
@@ -462,7 +488,14 @@ pub struct ChannelState {
 pub struct Cache {
     pub users: HashMap<Id, CachedUser>,
     pub spaces: HashMap<Id, SpaceState>,
+    /// Added, removed and given recipients only through the methods, which keep the lists below.
     pub channels: HashMap<Id, ChannelState>,
+    /// By space, without threads.
+    in_space: Belong,
+    /// By channel.
+    threads_in: Belong,
+    /// By recipient, closed ones too.
+    dms_with: Belong,
     /// Runtime only, keyed by user. Users without an entry are offline.
     pub presences: HashMap<Id, PresenceStatus>,
     /// Runtime only, keyed by user (one voice room per user).
@@ -614,6 +647,8 @@ impl Cache {
                     role_ids: Vec::new(),
                     joined_at: m.joined_at,
                     timeout_until: m.timeout_until,
+                    voice_mute: m.voice_mute,
+                    voice_deaf: m.voice_deaf,
                 };
                 space.members.insert(m.user_id, member);
             }
@@ -671,8 +706,70 @@ impl Cache {
             state.closed.sort();
             state.requests.sort();
         }
+        let ids: Vec<Id> = cache.channels.keys().copied().collect();
+        for id in ids {
+            cache.list_channel(id);
+        }
 
         cache
+    }
+
+    fn list_channel(&mut self, id: Id) {
+        let Some(state) = self.channels.get(&id) else {
+            return;
+        };
+        let channel = &state.channel;
+        if channel.kind == ChannelKind::Thread {
+            if let Some(parent) = channel.parent_id {
+                self.threads_in.put(parent, id);
+            }
+        } else if let Some(space) = channel.space_id {
+            self.in_space.put(space, id);
+        }
+        for &user in &state.recipient_ids {
+            self.dms_with.put(user, id);
+        }
+    }
+
+    /// Takes out a channel, and the threads in it.
+    pub fn remove_channel(&mut self, id: Id) {
+        let threads: Vec<Id> = self.threads_in.of(id).collect();
+        for id in threads.into_iter().chain([id]) {
+            let Some(state) = self.channels.remove(&id) else {
+                continue;
+            };
+            if let Some(parent) = state.channel.parent_id {
+                self.threads_in.take(parent, id);
+            }
+            if let Some(space) = state.channel.space_id {
+                self.in_space.take(space, id);
+            }
+            for user in state.recipient_ids {
+                self.dms_with.take(user, id);
+            }
+        }
+    }
+
+    pub fn add_recipient(&mut self, channel: Id, user: Id, request: bool) {
+        let Some(c) = self.channels.get_mut(&channel) else {
+            return;
+        };
+        if let Err(at) = c.recipient_ids.binary_search(&user) {
+            c.recipient_ids.insert(at, user);
+        }
+        if request && let Err(at) = c.requests.binary_search(&user) {
+            c.requests.insert(at, user);
+        }
+        self.dms_with.put(user, channel);
+    }
+
+    pub fn remove_recipient(&mut self, channel: Id, user: Id) {
+        if let Some(c) = self.channels.get_mut(&channel) {
+            for list in [&mut c.recipient_ids, &mut c.closed, &mut c.requests] {
+                list.retain(|&id| id != user);
+            }
+        }
+        self.dms_with.take(user, channel);
     }
 
     pub fn insert_user(&mut self, user: CachedUser) {
@@ -688,8 +785,9 @@ impl Cache {
         channel.recipients.clear();
         channel.overrides.sort_by_key(|o| o.role_id);
         recipient_ids.sort();
+        let id = channel.id;
         self.channels.insert(
-            channel.id,
+            id,
             ChannelState {
                 channel,
                 recipient_ids,
@@ -698,6 +796,7 @@ impl Cache {
                 messages: 0,
             },
         );
+        self.list_channel(id);
     }
 
     /// Adds a member without roles. Does nothing if the space is not cached.
@@ -710,16 +809,22 @@ impl Cache {
                     role_ids: Vec::new(),
                     joined_at,
                     timeout_until: None,
+                    voice_mute: false,
+                    voice_deaf: false,
                 },
             );
         }
     }
 
-    /// Removes a space and its channels.
+    /// Removes a space, its channels and its bots' places in it.
     pub fn remove_space(&mut self, space_id: Id) {
         self.spaces.remove(&space_id);
-        self.channels
-            .retain(|_, c| c.channel.space_id != Some(space_id));
+        let channels: Vec<Id> = self.in_space.of(space_id).collect();
+        for id in channels {
+            self.remove_channel(id);
+        }
+        self.space_bots.retain(|(space, _), _| *space != space_id);
+        self.bot_reads.retain(|_, r| r.space_id != space_id);
     }
 
     pub fn remove_member(&mut self, space_id: Id, user_id: Id) {
@@ -867,10 +972,9 @@ impl Cache {
 
     /// The channels of a space without its threads, in no particular order.
     pub fn space_channels(&self, space_id: Id) -> impl Iterator<Item = &Channel> {
-        self.channels
-            .values()
-            .map(|c| &c.channel)
-            .filter(move |c| c.space_id == Some(space_id) && c.kind != ChannelKind::Thread)
+        self.in_space
+            .of(space_id)
+            .filter_map(|id| Some(&self.channels.get(&id)?.channel))
     }
 
     pub fn thread(&self, id: Id) -> Option<Thread> {
@@ -883,12 +987,9 @@ impl Cache {
 
     /// The threads in a channel, in no particular order.
     pub fn threads_of(&self, channel_id: Id) -> impl Iterator<Item = Thread> + '_ {
-        self.channels
-            .values()
-            .filter(move |c| {
-                c.channel.kind == ChannelKind::Thread && c.channel.parent_id == Some(channel_id)
-            })
-            .filter_map(|c| self.thread(c.channel.id))
+        self.threads_in
+            .of(channel_id)
+            .filter_map(|id| self.thread(id))
     }
 
     /// The channel whose permissions, slow mode and keys count for `id`: a thread's parent.
@@ -921,15 +1022,12 @@ impl Cache {
     pub fn space_snapshot(&self, space_id: Id, user_id: Id) -> Option<SpaceSnapshot> {
         let state = self.spaces.get(&space_id)?;
         let mut channels: Vec<Channel> = self
-            .channels
-            .values()
-            .filter(|c| c.channel.space_id == Some(space_id))
-            .filter(|c| c.channel.kind != ChannelKind::Thread)
+            .space_channels(space_id)
             .filter(|c| {
-                self.channel_permissions(c.channel.id, user_id)
+                self.channel_permissions(c.id, user_id)
                     .contains(Permissions::VIEW_CHANNEL)
             })
-            .map(|c| c.channel.clone())
+            .cloned()
             .collect();
         channels.sort_by_key(|c| (c.position, c.id));
         let threads = self.recent_threads(&channels);
@@ -944,14 +1042,12 @@ impl Cache {
             .take(SNAPSHOT_MEMBER_CAP)
             .filter_map(|(_, id)| self.member(space_id, id))
             .collect();
+        // Who sits in a channel they do not see is not for them.
+        let visible: HashSet<Id> = channels.iter().map(|c| c.id).collect();
         let voice_states = self
             .voice_states
             .values()
-            .filter(|v| {
-                self.channels
-                    .get(&v.channel_id)
-                    .is_some_and(|c| c.channel.space_id == Some(space_id))
-            })
+            .filter(|v| visible.contains(&v.channel_id))
             .copied()
             .collect();
         Some(SpaceSnapshot {
@@ -968,12 +1064,10 @@ impl Cache {
     /// The threads of these channels someone wrote in lately, the latest first.
     pub fn recent_threads(&self, channels: &[Channel]) -> Vec<Thread> {
         let since = u64::try_from(crate::time::now_ms() - RECENT_THREAD_MS).unwrap_or(0);
-        let visible: HashSet<Id> = channels.iter().map(|c| c.id).collect();
-        let mut recent: Vec<&ChannelState> = self
-            .channels
-            .values()
-            .filter(|c| c.channel.kind == ChannelKind::Thread)
-            .filter(|c| c.channel.parent_id.is_some_and(|p| visible.contains(&p)))
+        let mut recent: Vec<&ChannelState> = channels
+            .iter()
+            .flat_map(|c| self.threads_in.of(c.id))
+            .filter_map(|id| self.channels.get(&id))
             .filter(|c| {
                 let last = c.channel.last_message_id;
                 last.is_some_and(|last| last.timestamp_ms() >= since)
@@ -1096,12 +1190,7 @@ impl Cache {
 
     /// The DMs and group DMs `user_id` is a recipient of, in no particular order.
     pub fn dm_ids(&self, user_id: Id) -> impl Iterator<Item = Id> + '_ {
-        self.channels
-            .values()
-            .filter(move |c| {
-                c.channel.kind.is_private() && c.recipient_ids.binary_search(&user_id).is_ok()
-            })
-            .map(|c| c.channel.id)
+        self.dms_with.of(user_id)
     }
 
     /// The DMs `user_id` lists: [`Cache::dm_ids`] without the ones they closed.

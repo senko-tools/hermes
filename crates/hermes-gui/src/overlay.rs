@@ -31,6 +31,7 @@ pub enum Overlay {
     KeyLinkPrompt,
     UpdateNotes,
     TimeCodes,
+    SpaceInfo,
     Form,
     NewDm,
     AddInstance,
@@ -40,7 +41,7 @@ pub enum Overlay {
 
 impl Overlay {
     /// Every overlay, in the order Escape closes them: what sits on top first.
-    pub const ESCAPE_ORDER: [Overlay; 25] = [
+    pub const ESCAPE_ORDER: [Overlay; 26] = [
         Overlay::KeysDialog,
         Overlay::Crop,
         Overlay::MediaFull,
@@ -61,6 +62,7 @@ impl Overlay {
         Overlay::KeyLinkPrompt,
         Overlay::UpdateNotes,
         Overlay::TimeCodes,
+        Overlay::SpaceInfo,
         Overlay::PluginQuestion,
         Overlay::PluginPanel,
         Overlay::Form,
@@ -106,6 +108,7 @@ impl Shell {
                 self.update_notes_open && self.update.is_some() && !gone("update-notes")
             }
             Overlay::TimeCodes => self.time_codes_open && !gone(crate::time_codes::POPUP),
+            Overlay::SpaceInfo => self.space_info.is_some() && !gone(crate::space_info::POPUP),
             Overlay::PluginQuestion => self.plugin_question_open() && !gone(crate::plugins::DIALOG),
             Overlay::PluginPanel => self.plugin_panel_open() && !gone(crate::plugins::PANEL),
             Overlay::Form => self.form.is_some() && !gone("form"),
@@ -161,6 +164,7 @@ impl Shell {
             Overlay::TimeCodes => {
                 self.close_later(crate::time_codes::POPUP, |s| s.time_codes_open = false, cx);
             }
+            Overlay::SpaceInfo => self.close_space_info(cx),
             Overlay::PluginQuestion => self.close_plugin_question(cx),
             Overlay::PluginPanel => self.close_plugin_panel(cx),
             Overlay::Form => self.close_later("form", |s| s.form = None, cx),
@@ -197,6 +201,6 @@ mod tests {
         }
         // Adding a variant without placing it here fails to compile in `overlay_open`'s
         // match, and this length keeps the two together.
-        assert_eq!(order.len(), 25);
+        assert_eq!(order.len(), 26);
     }
 }

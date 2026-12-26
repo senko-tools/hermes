@@ -29,6 +29,7 @@ mod mentions_inbox;
 mod messages;
 mod pages;
 mod polls;
+mod privacy;
 mod reactions;
 mod roles;
 mod spaces;

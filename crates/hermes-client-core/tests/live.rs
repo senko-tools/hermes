@@ -16,9 +16,9 @@ use hermes_client_core::store::{Changed, PendingState};
 use hermes_client_core::{CertStatus, Core, CoreError, CoreEvent, CoreEvents, Draft, InstanceId};
 
 use common::{
-    CHANNEL_STATE_MAX_AGE, TestServer, WAIT, channel_owner, channel_pair, core, core_in,
-    core_kept_in, draft, eventually, general, join, new_device, reads, say, shown, sign_up, start,
-    start_with, wait_for, wait_for_device, wait_for_window, wait_links, wait_status,
+    TestServer, WAIT, channel_owner, channel_pair, core, core_in, core_kept_in, draft, eventually,
+    general, join, new_device, reads, say, shown, sign_up, start, start_with, wait_for,
+    wait_for_device, wait_for_window, wait_links, wait_status,
 };
 
 #[tokio::test]
@@ -372,6 +372,7 @@ async fn slow_mode_holds_up_only_its_own_channel() {
             topic: None,
             bitrate: None,
             user_limit: None,
+            overrides: Vec::new(),
         };
         let rest = alice.rest(&a).unwrap();
         rest.create_channel(space, &request).await.unwrap().id
@@ -1046,6 +1047,7 @@ async fn a_feed_shows_what_webhooks_post_and_takes_nothing_from_people() {
         topic: None,
         bitrate: None,
         user_limit: None,
+        overrides: Vec::new(),
     };
     let feed = rest.create_channel(space, &request).await.unwrap().id;
     eventually(&alice, "the feed", |s| {
@@ -1206,8 +1208,7 @@ async fn someone_who_leaves_loses_the_keys_of_what_comes_after() {
     let bob_id = bob.store().instance(&b).unwrap().me_id().unwrap();
 
     alice.rest(&a).unwrap().kick(space, bob_id).await.unwrap();
-    // Past what clients remember of the channel's keys.
-    tokio::time::sleep(CHANNEL_STATE_MAX_AGE + Duration::from_millis(500)).await;
+    // At once: the server turns the old key down, whatever this app remembers of it.
     say(&alice, &a, channel, "without bob").await;
     let raw = alice
         .rest(&a)
@@ -1263,10 +1264,28 @@ async fn in_an_approved_channel_nobody_gets_in_until_someone_approves() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
     assert!(!shown(&bob, &b, channel).iter().any(|t| t == "members only"));
+    // Read for the search before there was a key: nothing in it could be opened.
+    bob.index_history(&b).await;
+    let found = async || {
+        let rest = bob.rest(&b).unwrap();
+        let query = hermes_client_core::proto::api::SearchQuery {
+            q: "members".into(),
+            ..Default::default()
+        };
+        let found = bob.search_with(&rest, &b, &query).await.unwrap();
+        found.messages.len()
+    };
+    assert_eq!(found().await, 0);
 
     alice.approve_key_request(&a, &request).await.unwrap();
     assert!(alice.key_requests(&a).is_empty());
     wait_for_window(&bob, &b, channel, "members only").await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while found().await == 0 {
+        let now = tokio::time::Instant::now();
+        assert!(now < deadline, "the search never learned of it");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test]
